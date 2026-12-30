@@ -31,24 +31,33 @@ fn stored_policy(page: &Page, cx: &App) -> Policy {
 }
 
 /// The speech model of this computer, with the memory it takes once loaded.
-fn speech_model(page: &Page, cx: &App) -> (String, String) {
+fn speech_model(page: &Page, cx: &App) -> (String, Option<String>) {
     let stored = page.settings.read(cx).stored_str("dictation.modelId");
     let language = page.settings.read(cx).stored_str("dictation.language");
     hushpen_engine::speech_choice(&stored, &language).map_or_else(
-        || ("The speech model".to_owned(), "N/A".to_owned()),
+        || ("The speech model".to_owned(), None),
         |entry| {
             let name = entry.name.as_str();
             let name = name.split_once(" by ").map_or(name, |(model, _)| model);
-            (
-                name.to_owned(),
-                if entry.bytes() < 100_000_000 {
-                    format!("{} MB", entry.bytes() / 1_000_000)
-                } else {
-                    format!("{:.1} GB", entry.bytes() as f64 / 1e9)
-                },
-            )
+            (name.to_owned(), idle_memory(entry))
         },
     )
+}
+
+fn idle_memory(entry: &hushpen_core::catalog::ModelEntry) -> Option<String> {
+    let bytes = entry.info.as_ref()?.ram_idle_bytes;
+    (bytes > 0).then(|| crate::models::panel::format_size(bytes))
+}
+
+#[test]
+fn loaded_model_uses_resident_memory_instead_of_download_size() {
+    let mut entry = hushpen_engine::speech_choice("tinyasr-en", "en")
+        .unwrap()
+        .clone();
+    entry.info.as_mut().unwrap().ram_idle_bytes = 320_000_000;
+    assert_eq!(idle_memory(&entry).as_deref(), Some("320 MB"));
+    entry.info = None;
+    assert_eq!(idle_memory(&entry), None);
 }
 
 /// Load before you speak (D-59): on keeps the speech model loaded at all times, so dictation
@@ -57,11 +66,14 @@ fn speech_model(page: &Page, cx: &App) -> (String, String) {
 pub fn load_before_speak(page: &Page, cx: &mut App) -> AnyElement {
     let on = stored_policy(page, cx) == Policy::Keep;
     let (name, size) = speech_model(page, cx);
-    let detail = if on {
-        format!("{name} stays loaded, so dictation starts at once. Uses about {size}.")
+    let mut detail = if on {
+        format!("{name} stays loaded, so dictation starts at once.")
     } else {
-        format!("Keeps {name} loaded so dictation starts at once. Uses about {size} while on.")
+        format!("Keeps {name} loaded so dictation starts at once.")
     };
+    if let Some(size) = size {
+        detail.push_str(&format!(" Uses about {size} of RAM while idle."));
+    }
     page.toggle(
         "engine.loadBeforeSpeak",
         "Keep the speech model loaded",
