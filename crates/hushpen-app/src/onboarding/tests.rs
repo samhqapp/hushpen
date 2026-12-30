@@ -1239,7 +1239,7 @@ fn the_mac_rows_follow_the_system_without_a_restart(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_page_has_five_steps_in_order_and_no_step_can_be_skipped(cx: &mut TestAppContext) {
+fn the_page_has_five_steps_in_order_and_continue_waits_for_each(cx: &mut TestAppContext) {
     let fixture = mac_with(cx, FakeSystem::all(Access::Denied));
 
     let refused = fixture.act(cx, |me, cx| me.advance(cx));
@@ -1260,6 +1260,86 @@ fn the_page_has_five_steps_in_order_and_no_step_can_be_skipped(cx: &mut TestAppC
     assert!(
         fixture.act(cx, |me, cx| me.advance(cx)).is_err(),
         "the mic test has to pass first"
+    );
+}
+
+#[gpui_kit::test]
+fn every_step_but_the_last_can_be_skipped_and_stays_undone(cx: &mut TestAppContext) {
+    let fixture = mac_with(cx, FakeSystem::all(Access::Denied));
+    let missing = rig(cx, &[], "base");
+    let bare = start(cx, missing, Platform::Mac, FakeSystem::all(Access::Denied));
+    for fixture in [&fixture, &bare] {
+        for next in [Step::MicTest, Step::Model] {
+            fixture.act(cx, |me, cx| me.skip(cx));
+            assert_eq!(fixture.step(cx), next);
+        }
+    }
+    // The first one has its model, so there is nothing to skip on that step.
+    fixture.act(cx, |me, cx| me.skip(cx));
+    assert_eq!(fixture.step(cx), Step::Model);
+    for next in [Step::Practice, Step::Updates, Step::Updates] {
+        bare.act(cx, |me, cx| me.skip(cx));
+        assert_eq!(bare.step(cx), next);
+    }
+    assert_eq!(bare.mode(cx), Mode::Setup, "Finish ends the setup");
+    assert!(!bare.read(cx, |me, _| me.mic_test().passed));
+}
+
+#[gpui_kit::test]
+fn skipping_the_setup_opens_the_main_window_for_good(cx: &mut TestAppContext) {
+    for step in Step::ALL {
+        let empty = rig(cx, &[], "base");
+        let fixture = start(cx, empty, Platform::Mac, FakeSystem::all(Access::Denied));
+        go_to_unchecked(cx, &fixture, step);
+        fixture.act(cx, |me, cx| me.skip_all(cx));
+
+        assert_eq!(fixture.mode(cx), Mode::Hidden, "{step:?}");
+        assert_eq!(fixture.gate(cx), KeyGate::Open);
+        assert_eq!(fixture.settings().get(UPDATES), Some(json!(false)));
+        let again = start(
+            cx,
+            fixture.rig,
+            Platform::Mac,
+            FakeSystem::all(Access::Denied),
+        );
+        settle_start(cx);
+        assert_eq!(again.mode(cx), Mode::Hidden, "{step:?} after a restart");
+    }
+}
+
+#[gpui_kit::test]
+fn a_skip_ends_a_running_microphone_test(cx: &mut TestAppContext) {
+    for all in [false, true] {
+        let fixture = mac(cx, &["base"], "base");
+        go_to(cx, &fixture, Step::MicTest);
+        fixture.act(cx, |me, cx| me.toggle_mic_test(cx)).unwrap();
+        level(cx, &fixture, 0.4);
+        fixture.act(cx, |me, cx| if all { me.skip_all(cx) } else { me.skip(cx) });
+        cx.run_until_parked();
+
+        fixture.read(cx, |me, cx| {
+            assert_eq!(me.mic_test().phase, MicPhase::Idle);
+            assert_ne!(me.mic.read(cx).state(), crate::mic::CaptureState::Listening);
+            assert_eq!(me.notice(), None);
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn a_skip_drops_a_running_practice_dictation(cx: &mut TestAppContext) {
+    let fixture = mac(cx, &["base"], "base");
+    go_to_unchecked(cx, &fixture, Step::Practice);
+    fixture
+        .act(cx, |me, cx| me.toggle_practice_record(cx))
+        .unwrap();
+    assert!(fixture.read(cx, |me, cx| me.practice_listening(cx)));
+    fixture.act(cx, |me, cx| me.skip_all(cx));
+    cx.run_until_parked();
+
+    assert!(!fixture.read(cx, |me, cx| me.practice_listening(cx)));
+    assert!(
+        fixture.rig.specs.lock().unwrap().is_empty(),
+        "nothing is read"
     );
 }
 
@@ -1825,7 +1905,7 @@ mod window {
     }
 
     #[gpui_kit::test]
-    fn onboarding_takes_the_window_and_has_no_skip_control(cx: &mut TestAppContext) {
+    fn onboarding_takes_the_window_and_can_be_skipped(cx: &mut TestAppContext) {
         let fixture = mac(cx, &["base"], "base");
         let handle = open(cx, &fixture);
 
@@ -1835,9 +1915,24 @@ mod window {
             !present(cx, handle, "sidebar.home"),
             "no sidebar to leave by"
         );
-        for id in ["onboarding.skip", "onboarding.back", "onboarding.later"] {
-            assert!(!present(cx, handle, id), "{id}");
-        }
+        assert!(!present(cx, handle, "onboarding.back"), "the first step");
+        assert!(!present(cx, handle, "onboarding.skip"), "the step is done");
+        go_to_unchecked(cx, &fixture, Step::MicTest);
+        frame(cx, handle);
+        let page = rect(cx, handle, "onboarding.page".into());
+        let all = rect(cx, handle, "onboarding.skip-all".into());
+        let title = rect(cx, handle, "onboarding.title".into());
+        assert_eq!(
+            all.0 + all.2 - crate::theme::size::BUTTON_PADDING,
+            page.0 + page.2
+        );
+        assert!(
+            all.1 >= page.1 && all.1 + all.3 <= title.1 + 4.0,
+            "above the title"
+        );
+        tab_to(cx, handle, "onboarding.skip");
+        press(cx, handle, "enter");
+        assert_eq!(fixture.step(cx), Step::Model);
         assert_eq!(
             present(cx, handle, "window.close"),
             Platform::current() != Platform::Mac,

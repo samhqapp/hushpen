@@ -4,6 +4,9 @@
 
 ### New
 
+- **Skip the first setup, on every platform.** Each step has Skip, and Skip Setup
+  at the top right opens the app at once. What you skipped waits in Settings and
+  Models on the computer, and under Finish Setup on the phone's Home page.
 - **Read aloud in your own voice, on a computer.** Record one or two sentences or
   choose an audio file, and NeuTTS Mini 1 reads in that voice. The recording and
   the voice stay on your computer. It needs one more download of 49 MB.

@@ -686,7 +686,7 @@ It added these pages and controls:
 | Screen | How to get there | What is on it |
 |---|---|---|
 | Start page | While the app loads, or when it could not load | Hushpen, a spinner or the error, Try Again |
-| First steps | First start | Welcome, Microphone, Keyboard, Model, Try Dictation. Each with one large button, most with Not Now. |
+| First steps | First start | Welcome, Microphone, Keyboard, Model, Try Dictation. Each with one large button, most with Skip. Skip Setup at the top right opens Home. |
 | Try Dictation | Home, History or Stats > Try Dictation, once the setup is done | The last page of the first steps: a text field to dictate into, Done |
 | Tab bar | Always | Home, Notes, History, Stats, Settings |
 | Home | Home tab | Quick Settings button, notices, Finish setup, Voice Note, Meeting, Recent, This week, Try Dictation |
@@ -833,7 +833,7 @@ describe the code of this branch.
 
 | Screen | How to get there | What is on it |
 |---|---|---|
-| Welcome | First start | Microphone, keyboard, switch to Hushpen, speech model, Try It. Each step with Not Now. |
+| Welcome | First start | Microphone, keyboard, switch to Hushpen, speech model, Try It. Each step with Skip. Skip Setup at the top right opens Home. |
 | Home | Home tab | The rows in section 4. While a note records, its card takes the place of the two record buttons. |
 | Notes | Notes tab, or Home > See All | The rows in section 4 |
 | Note | Notes > a note, or a note on Home | The rows in section 4. After a problem: the reason, Download a Speech Model (only when that is the reason), Try Again. |

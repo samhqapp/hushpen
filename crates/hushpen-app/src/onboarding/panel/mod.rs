@@ -1,5 +1,6 @@
 //! The onboarding page: a step header, one grouped panel for the step, and the Continue button.
-//! There is no skip control and no way back: each step has to pass before the next one opens.
+//! Continue waits until the step is done. Skip leaves one step, and the quiet button at the top
+//! right leaves the whole setup.
 
 mod mic_test;
 mod model;
@@ -8,7 +9,7 @@ mod practice;
 mod updates;
 
 use super::{Mode, Onboarding};
-use crate::theme::{self, BODY, Palette, SECONDARY, StyledType, TITLE, space};
+use crate::theme::{self, BODY, Palette, SECONDARY, StyledType, TITLE, size, space};
 use crate::ui::{self, Kind, Notice};
 use crate::{hook, motion};
 use gpui_kit::TestSupportExt as _;
@@ -43,6 +44,17 @@ pub fn render(
     );
     let continue_focus = onboarding.read(cx).continue_focus.clone();
     let back_focus = onboarding.read(cx).back_focus.clone();
+    let skip_focus = onboarding.read(cx).skip_focus.clone();
+    let skip_all_focus = onboarding.read(cx).skip_all_focus.clone();
+    let can_skip = onboarding.read(cx).can_skip(cx);
+    let skip = {
+        let onboarding = onboarding.clone();
+        move |_: &mut Window, cx: &mut App| onboarding.update(cx, |me, cx| me.skip(cx))
+    };
+    let skip_all = {
+        let onboarding = onboarding.clone();
+        move |_: &mut Window, cx: &mut App| onboarding.update(cx, |me, cx| me.skip_all(cx))
+    };
     let can_go_back = onboarding.read(cx).previous(cx).is_some();
     let back = {
         let onboarding = onboarding.clone();
@@ -121,6 +133,17 @@ pub fn render(
                         back,
                     )
                 }))
+                .children(can_skip.then(|| {
+                    ui::button(
+                        palette,
+                        hook::id("onboarding", "skip"),
+                        "Skip",
+                        Kind::Plain,
+                        Some(&skip_focus),
+                        true,
+                        skip,
+                    )
+                }))
                 .child(ui::button(
                     palette,
                     hook::id("onboarding", "continue"),
@@ -129,6 +152,28 @@ pub fn render(
                     Some(&continue_focus),
                     can_continue,
                     advance,
+                )),
+        )
+        // Last in the page, so Tab reaches the step first. It sits on the line of "Step 1 of 5",
+        // and its label ends at the edge of the panels.
+        .child(
+            div()
+                .absolute()
+                .top(px(space::SM
+                    - (size::BUTTON_HEIGHT
+                        - SECONDARY.size * SECONDARY.line_height)
+                        / 2.0))
+                .right(px(-size::BUTTON_PADDING))
+                .child(ui::faint_button(
+                    palette,
+                    hook::id("onboarding", "skip-all"),
+                    if mode == Mode::Repair {
+                        "Skip"
+                    } else {
+                        "Skip Setup"
+                    },
+                    &skip_all_focus,
+                    skip_all,
                 )),
         );
     motion::arrive(page, arrival, motion::TRAVEL)

@@ -78,7 +78,7 @@ fun WelcomeScreen(onboarding: OnboardingViewModel, models: ModelsViewModel, acti
 
     Column(Modifier.fillMaxSize().background(ios.page).safeDrawingPadding().testTag("welcome"), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 520.dp).fillMaxSize().padding(horizontal = 24.dp)) {
-            Progress(step.ordinal, SetupStep.entries.size)
+            Progress(step.ordinal, SetupStep.entries.size, onDone)
             AnimatedContent(step, Modifier.weight(1f).fillMaxWidth(), { fadeIn(tween(220, 90)) togetherWith fadeOut(tween(90)) }, label = "step") { shown ->
                 // During a transition the outgoing page can still receive a tap.
                 val skip = { if (shown == step && shown !in skipped) skipped = skipped + shown }
@@ -99,11 +99,14 @@ fun WelcomeScreen(onboarding: OnboardingViewModel, models: ModelsViewModel, acti
 }
 
 @Composable
-private fun Progress(done: Int, of: Int) {
+private fun Progress(done: Int, of: Int, onSkipAll: () -> Unit) {
     val ios = LocalIos.current
     val part by animateFloatAsState((done + 1f) / of, tween(300), label = "progress")
-    Box(Modifier.padding(top = 20.dp).fillMaxWidth().height(4.dp).clip(CircleShape).background(ios.fill).semantics { contentDescription = "Step ${done + 1} of $of" }) {
-        Box(Modifier.fillMaxWidth(part).fillMaxHeight().background(ios.tint, CircleShape))
+    Row(Modifier.padding(top = 4.dp).fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(ios.fill).semantics { contentDescription = "Step ${done + 1} of $of" }) {
+            Box(Modifier.fillMaxWidth(part).fillMaxHeight().background(ios.tint, CircleShape))
+        }
+        Box(Modifier.heightIn(min = 48.dp).tap(onClick = onSkipAll).testTag("welcome.skipAll"), Alignment.Center) { Text("Skip Setup", color = ios.secondary, style = MaterialTheme.typography.bodyMedium, softWrap = false) }
     }
 }
 
@@ -124,12 +127,12 @@ private fun Step(icon: Int, title: String, text: String, action: String, onActio
         if (problem != null) Text(problem, color = ios.orange, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp))
     }
     MainButton(action, Modifier.fillMaxWidth().testTag("welcome.action"), enabled = enabled, onClick = onAction)
-    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp)) { NotNow("Not Now", onSkip) }
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp)) { SkipStep(onSkip) }
 }
 
 @Composable
-private fun NotNow(text: String, onClick: () -> Unit) =
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).tap(onClick = onClick), Arrangement.Center, Alignment.CenterVertically) { Text(text, color = LocalIos.current.tint) }
+private fun SkipStep(onClick: () -> Unit) =
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).tap(onClick = onClick), Arrangement.Center, Alignment.CenterVertically) { Text("Skip", color = LocalIos.current.tint) }
 
 /** The practice field. It is the end of the setup, so the first sentence is already a success. */
 @Composable
@@ -156,5 +159,5 @@ private fun Try(words: String, onWords: (String) -> Unit, setup: OnboardingState
     val written = words.isNotBlank()
     MainButton("Get Started", Modifier.fillMaxWidth().testTag("welcome.done"), enabled = written, onClick = onDone)
     // The room stays, so the button does not jump with the first letter.
-    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).heightIn(min = 48.dp)) { if (!written) NotNow("Skip", onDone) }
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).heightIn(min = 48.dp)) { if (!written) SkipStep(onDone) }
 }
