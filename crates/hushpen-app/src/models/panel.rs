@@ -277,13 +277,19 @@ pub fn render(
             div()
                 // While a server reads its list, the list it had last time shows dimmed.
                 .opacity(if dimmed { 0.45 } else { 1.0 })
-                .child(ui::titled_section(
-                    palette,
-                    hook::id("models", &format!("heading.{key}")),
-                    title,
-                    ui::group(hook::id("models", &format!("list.{key}")), palette, rows),
-                    Some((hook::id("models", &format!("help.{key}")), help.to_owned())),
-                )),
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .gap(px(space::XS + space::XXS))
+                        .child(model_heading(palette, kind, title))
+                        .child(ui::section(
+                            palette,
+                            ui::group(hook::id("models", &format!("list.{key}")), palette, rows),
+                            Some((hook::id("models", &format!("help.{key}")), help.to_owned())),
+                        )),
+                ),
         );
     }
     // The models come first; how long they stay loaded is set once, so it sits below them.
@@ -581,6 +587,12 @@ fn row_view(index: usize, row: &Row, default: &str, models: &Models) -> RowView 
             };
         }
     }
+    if view.state != ModelState::Failed
+        && let Some(info) = &row.entry.info
+        && !info.recommended_for.is_empty()
+    {
+        view.detail.clone_from(&info.recommended_for);
+    }
     view
 }
 
@@ -838,7 +850,7 @@ pub(super) fn badge_place(top: f32, cap: f32, ascent: f32, descent: f32, scale: 
 
 /// The provider icon of a row in the Models view, and the space above and below its two lines.
 const PROVIDER_ICON: f32 = 18.0;
-const ROW_SPACE: f32 = space::SM + space::XXS;
+const ROW_SPACE: f32 = 9.0;
 
 /// The one-color icon of the company behind the model. The name beside it says the same, so it
 /// has no label of its own.
@@ -969,30 +981,78 @@ fn line_height(token: theme::TextToken) -> f32 {
     token.size * token.line_height
 }
 
-/// Accuracy over speed, each a label and five dots, lined up with the name and the description.
-fn meters(palette: Palette, place: Place, index: usize, accuracy: u8, speed: u8) -> AnyElement {
+const DOTS_WIDTH: f32 = 5.0 * size::MODEL_DOT + 4.0 * size::MODEL_DOT_GAP;
+const BETWEEN_METERS: f32 = size::MODEL_METER_WIDTH - 2.0 * DOTS_WIDTH;
+
+fn model_heading(palette: Palette, kind: ModelKind, title: &'static str) -> impl IntoElement {
+    let label = |text: &'static str| {
+        div()
+            .whitespace_nowrap()
+            .text_token(SECONDARY)
+            .text_color(palette.label_secondary)
+            .child(text)
+    };
     div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .w_full()
+        .child(ui::heading(
+            palette,
+            hook::id("models", &format!("heading.{}", kind.key())),
+            title,
+        ))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::SM))
+                .pr(px(size::ROW_PADDING
+                    + space::SM
+                    + ui::icon_group_width(SLOTS, size::MODEL_ICON_GAP)))
+                .children(
+                    matches!(kind, ModelKind::Speech | ModelKind::Cleanup).then(|| {
+                        div()
+                            .flex()
+                            .gap(px(BETWEEN_METERS))
+                            .child(label("Accuracy").w(px(DOTS_WIDTH)).text_center())
+                            .child(label("Speed").w(px(DOTS_WIDTH)).text_center())
+                    }),
+                )
+                .child(label("Size").w(px(size::MODEL_SIZE_WIDTH)).text_right()),
+        )
+}
+
+/// Models shares one header across rows. Onboarding keeps the labels by each meter.
+fn meters(palette: Palette, place: Place, index: usize, accuracy: u8, speed: u8) -> AnyElement {
+    let stacked = place == Place::Onboarding;
+    let pair = div()
         .flex_none()
         .flex()
-        .flex_col()
-        .w(px(size::MODEL_METER_WIDTH))
-        .child(meter(
-            palette,
-            place.id("accuracy", index),
-            ("Accuracy", ACCURACY),
-            accuracy,
-            palette.accent,
-            line_height(BODY),
-        ))
-        .child(meter(
-            palette,
-            place.id("speed", index),
-            ("Speed", SPEED),
-            speed,
-            palette.label_secondary,
-            line_height(SECONDARY),
-        ))
-        .into_any_element()
+        .items_center()
+        .w(px(size::MODEL_METER_WIDTH));
+    let pair = if stacked {
+        pair.flex_col()
+    } else {
+        pair.gap(px(BETWEEN_METERS))
+    };
+    pair.child(meter(
+        palette,
+        place.id("accuracy", index),
+        ("Accuracy", ACCURACY),
+        accuracy,
+        palette.accent,
+        (stacked, line_height(BODY)),
+    ))
+    .child(meter(
+        palette,
+        place.id("speed", index),
+        ("Speed", SPEED),
+        speed,
+        palette.label_secondary,
+        (stacked, line_height(SECONDARY)),
+    ))
+    .into_any_element()
 }
 
 /// One meter: its label, then five dots with `halves` half dots filled in `fill`. Its name and
@@ -1003,7 +1063,7 @@ fn meter(
     (label, words): (&'static str, [&'static str; 5]),
     halves: u8,
     fill: Rgba,
-    height: f32,
+    (show_label, height): (bool, f32),
 ) -> impl IntoElement {
     let text = format!("{label}: {}", scale(halves, words));
     // Much dimmer than a filled gray Speed dot, so 3 of 5 never reads as 5 in Dark.
@@ -1034,15 +1094,15 @@ fn meter(
         .items_center()
         .gap(px(size::MODEL_METER_GAP))
         .h(px(height))
-        .child(
+        .children(show_label.then(|| {
             div()
                 .flex_none()
                 .w(px(size::MODEL_METER_LABEL))
                 .whitespace_nowrap()
                 .text_token(SECONDARY)
                 .text_color(palette.label_secondary)
-                .child(label),
-        )
+                .child(label)
+        }))
         .child(
             div()
                 .flex_none()
