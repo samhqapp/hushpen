@@ -1,6 +1,6 @@
 //! When the app offers to record a call, and when a recording ends.
 //!
-//! Nothing is recorded before the user says yes, unless the user chose [`Mode::Auto`]. This is
+//! Linux requires a yes for each call. Other platforms also allow [`Mode::Auto`]. This is
 //! a pure state machine: what happens goes in with a clock, and [`Effect`]s come out.
 
 use super::{App, Event};
@@ -12,7 +12,7 @@ pub enum Mode {
     /// Offer to record.
     #[default]
     Ask,
-    /// Record without a question.
+    /// Record without a question on platforms that allow it.
     Auto,
 }
 
@@ -167,7 +167,7 @@ impl Prompter {
                     || self.snoozed.get(&app).is_some_and(|until| now < *until)
                 {
                     None
-                } else if mode == Mode::Auto {
+                } else if mode == Mode::Auto && !cfg!(target_os = "linux") {
                     Some(self.record(now, Some(app)))
                 } else if ask {
                     // The next update shows it, unless a dictation runs.
@@ -509,11 +509,38 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_requires_consent_even_with_a_saved_auto_setting() {
+        for mode in [Mode::Ask, Mode::from_key("auto")] {
+            let mut p = Prompter::default();
+            assert_eq!(p.call(0, START, mode, false), None);
+            assert_eq!(p.update(0, idle()), Some(Effect::Offer(App::Zoom)));
+            assert!(!p.recording());
+            assert_eq!(p.reply(1_000, Reply::NotNow), Some(Effect::Withdraw));
+            assert_eq!(run(&mut p, 2, 60, idle()), []);
+            assert!(!p.recording());
+
+            let mut p = Prompter::default();
+            assert_eq!(p.call(0, START, mode, false), None);
+            assert_eq!(p.update(0, idle()), Some(Effect::Offer(App::Zoom)));
+            assert_eq!(
+                p.reply(1_000, Reply::Record),
+                Some(Effect::Record(Some(App::Zoom)))
+            );
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn only_auto_records_without_a_yes() {
         let mut p = Prompter::default();
         let effect = p.call(0, START, Mode::Auto, false);
         assert_eq!(effect, Some(Effect::Record(Some(App::Zoom))));
+    }
+
+    #[test]
+    fn unknown_settings_require_consent() {
         assert_eq!(Mode::from_key("garbage"), Mode::Ask);
         assert_eq!(Mode::from_key(""), Mode::Ask);
     }
@@ -682,13 +709,14 @@ mod tests {
     }
 
     /// Any order of events: one thing on screen at a time, a recording only after a yes or
-    /// with Auto, starts and stops in turns, and a declined call stays declined.
+    /// with supported Auto, starts and stops in turns, and a declined call stays declined.
     #[test]
     fn any_order_of_events_keeps_the_promises() {
         let mut seed = 0xdead_beef_cafe_f00d_u64;
         let mut starts = 0;
         for round in 0..400 {
             let mode = [Mode::Ask, Mode::Auto, Mode::Off][round % 3];
+            let automatic = cfg!(not(target_os = "linux")) && mode == Mode::Auto;
             let mut p = Prompter::default();
             let (mut shown, mut on, mut call, mut declined) = (false, false, false, false);
             let mut now = 0;
@@ -727,7 +755,8 @@ mod tests {
                 };
                 match effect {
                     Some(Effect::Offer(_)) => {
-                        assert!(!shown && !on && call && !declined && mode == Mode::Ask);
+                        assert!(!shown && !on && call && !declined);
+                        assert!(mode != Mode::Off && !automatic);
                         shown = true;
                     }
                     Some(Effect::AskStop(_)) => {
@@ -739,7 +768,7 @@ mod tests {
                         shown = false;
                     }
                     Some(Effect::Record(_)) => {
-                        assert!(!on && (yes || mode == Mode::Auto));
+                        assert!(!on && (yes || automatic));
                         (on, shown, starts) = (true, false, starts + 1);
                     }
                     Some(Effect::Stop(_)) => {

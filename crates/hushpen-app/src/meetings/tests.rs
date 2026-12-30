@@ -156,11 +156,13 @@ fn restarting_during_open_keeps_the_first_recording(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn automatic_recording_waits_for_a_manual_retry_after_a_data_move(cx: &mut TestAppContext) {
+fn recording_waits_for_a_manual_retry_after_a_data_move(cx: &mut TestAppContext) {
     let fixture = Fixture::new(cx);
     fixture.set(MODE_SETTING, json!("auto"));
     fixture.rig.storage.moving.set(true);
     fixture.pass(cx, 10, &zoom());
+    #[cfg(target_os = "linux")]
+    fixture.answer(cx, true);
     assert!(fixture.list().is_empty());
     assert_eq!(fixture.ask(cx), None);
     fixture.rig.storage.moving.set(false);
@@ -388,10 +390,17 @@ fn the_end_of_the_call_asks_and_then_stops_the_recording(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn only_automatic_records_without_a_question(cx: &mut TestAppContext) {
+fn automatic_recording_respects_platform_consent_and_ignored_apps(cx: &mut TestAppContext) {
     let fixture = Fixture::new(cx);
     fixture.set(MODE_SETTING, json!("auto"));
     fixture.pass(cx, 10, &zoom());
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(fixture.ask(cx), Some(Ask::Record(Call::Zoom)));
+        assert!(fixture.world.lock().unwrap().asked.is_empty());
+        assert!(fixture.list().is_empty());
+        fixture.answer(cx, true);
+    }
     assert_eq!(fixture.world.lock().unwrap().asked, [Some(42)]);
     assert!(fixture.meetings.read_with(cx, |me, _| me.recording()));
 
