@@ -1,8 +1,6 @@
 package com.mandalsuraj.hushpen.screens
 
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -20,17 +18,11 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.mandalsuraj.hushpen.PhoneRepository
-import com.mandalsuraj.hushpen.core.RemoteDesktop
-import com.mandalsuraj.hushpen.core.SyncPhase
-import com.mandalsuraj.hushpen.core.SyncStatus
 import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.Notices
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
-import java.text.DateFormat
-import java.util.Date
 import kotlin.coroutines.resume
 
 private const val CHECKING = "Checking"
@@ -95,7 +87,6 @@ fun RemoteScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
 
     ListScreen("Remote Devices", onBack) {
         Notices(listOfNotNull(work.notice))
-        SyncGroup(repository, computers)
         val idle = prefs.enabled && computers.isNotEmpty() && prefs.speechDesktop() == null && prefs.cleanupDesktop() == null
         ListGroup(footer = if (computers.isEmpty()) "Pair a computer first. It can then run speech or cleanup for this $device." else null) {
             toggle("Use a Computer", prefs.enabled, if (idle) "Not used yet. Turn on Speech or Cleanup for a computer below." else "It runs speech or cleanup for you", enabled = computers.isNotEmpty() || prefs.enabled) { on -> work.run { repository.setRemote(prefs.copy(enabled = on)) } }
@@ -114,85 +105,6 @@ fun RemoteScreen(repository: PhoneRepository, onBack: (() -> Unit)?) {
             field("Code", code, { code = it.filter(Char::isDigit).take(8) }, "8 digits", keyboard = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.testTag("remote.code"))
             field("Address", address, { address = it.trim() }, "192.168.1.20:47321", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri), modifier = Modifier.testTag("remote.address"))
             button("Pair", enabled = code.length == 8 && address.isNotBlank(), busy = pairing) { pair() }
-        }
-    }
-}
-
-internal val SyncStatus.actionTitle: String?
-    get() = when (phase) {
-        SyncPhase.OFF, SyncPhase.RUNNING -> null
-        else -> if (canRetry) "Retry" else "Sync Now"
-    }
-
-@Composable
-private fun SyncGroup(repository: PhoneRepository, computers: List<RemoteDesktop>) {
-    val work = rememberWork("Could not sync. Try again.")
-    var status by remember { mutableStateOf<SyncStatus?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var code by remember { mutableStateOf("") }
-    var revealed by remember { mutableStateOf<String?>(null) }
-    var syncing by remember { mutableStateOf(false) }
-
-    suspend fun refresh() {
-        status = repository.syncStatus()
-        while (status?.phase == SyncPhase.RUNNING) {
-            delay(500)
-            status = repository.syncStatus()
-        }
-    }
-    fun perform(message: String, action: suspend () -> Unit) = work.run {
-        if (busy) return@run
-        busy = true
-        try {
-            action()
-            refresh()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            throw IllegalStateException(message)
-        } finally {
-            busy = false
-            syncing = false
-        }
-    }
-    fun load() = perform("Could not check sync. Try again.") {}
-    LaunchedEffect(repository) { load() }
-    val current = status
-    val running = busy || current?.phase == SyncPhase.RUNNING
-    ListGroup("Encrypted Sync", if (syncing) "Syncing…" else work.notice ?: current?.text) {
-        if (current == null) {
-            button(if (busy) "Checking…" else "Retry", busy = busy) { load() }
-        } else if (current.phase == SyncPhase.OFF) {
-            field("Sync code", code, { code = it }, "From another device", secret = true)
-            button(if (code.isBlank()) "Start New Sync" else "Join Sync", busy = busy) {
-                perform("Could not start sync. Check the code and try again.") {
-                    repository.startSync(code.trim().ifEmpty { null })
-                    code = ""
-                }
-            }
-        } else {
-            val last = repository.lastSynced
-            reading("Last synced", if (last == 0L) "Never" else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(last)))
-            if (computers.isEmpty()) reading("Pair a computer below", "")
-            current.actionTitle?.let { title ->
-                computers.forEach { computer ->
-                    button("$title · ${computer.name}", busy = busy) {
-                        perform("Could not sync. Try again.") {
-                            syncing = true
-                            status = repository.syncNow(computer.id)
-                        }
-                    }
-                }
-            }
-            button(if (revealed == null) "Show Sync Code" else "Hide Sync Code", enabled = !running) {
-                perform("Could not read the code. Try again.") {
-                    revealed = if (revealed == null) repository.syncCode() else null
-                }
-            }
-            revealed?.let { value -> row("Sync code") { SelectionContainer { Text(value) } } }
-            danger("Stop Sync", "Stop syncing this device?", "Your history stays here. Keep the code to join again.", "Stop", enabled = !running) {
-                perform("Could not stop sync. Try again.") { repository.stopSync(); revealed = null }
-            }
         }
     }
 }

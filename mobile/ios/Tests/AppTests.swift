@@ -216,18 +216,6 @@ final class AppTests: XCTestCase {
         XCTAssertTrue(remote.desktops().isEmpty)
     }
 
-    func testSyncActionsFollowTheCurrentStatus() {
-        func title(_ phase: SyncPhase, retry: Bool = false) -> String? {
-            SyncStatus(phase: phase, text: "", canRetry: retry, report: nil).actionTitle
-        }
-        XCTAssertNil(title(.off))
-        XCTAssertNil(title(.running))
-        XCTAssertEqual(title(.ready), "Sync Now")
-        XCTAssertEqual(title(.synced), "Sync Now")
-        XCTAssertEqual(title(.partial, retry: true), "Retry")
-        XCTAssertEqual(title(.offline, retry: true), "Retry")
-    }
-
     func testNativeNoteEditsAndDeletesReachAnotherStore() async throws {
         let peer = try History(dataDir: folder.appendingPathComponent("peer").path)
         let key = Data(repeating: 9, count: 32)

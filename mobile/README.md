@@ -114,7 +114,7 @@ open in place. The round button at the top has the quick settings and a field to
 try the keyboard in.
 
 The Android app has no notes. What an earlier version saved stays in
-`files/notes`, and sync still merges it (`notes/`).
+`files/notes` (`notes/`). The app has no sync options and starts no sync.
 
 `ScreensTest` lays out and draws Home, the voices and the first launch on the
 build machine: phone, tablet, Light, Dark, and large text. The pictures are in
@@ -222,8 +222,8 @@ When a dictation ends without text, the app keeps its recording in
 `notes/<id>/` in its data folder, outside backups. The recording becomes text
 in parts of at most a minute while the app is in front. The text then goes to
 History and the recording is deleted. The iPhone app has no Notes page. Notes
-and meetings from earlier versions stay in the same folder and still sync with
-a paired computer. The package `mobile/ios/Speakers` uses
+and meetings from earlier versions stay in the same folder. The app has no sync
+options and starts no sync. The package `mobile/ios/Speakers` uses
 [FluidAudio](https://github.com/FluidInference/FluidAudio) to label the speakers
 of an old meeting that has no text yet, if its model is still on the phone.
 
