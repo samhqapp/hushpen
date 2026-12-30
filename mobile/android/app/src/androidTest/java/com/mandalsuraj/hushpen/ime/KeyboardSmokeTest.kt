@@ -479,32 +479,34 @@ class KeyboardSmokeTest {
     /** Downloads the cleanup model when it is missing. */
     @Test fun aTurnKeepsTheCleanupOfSelectedText() = withPrefs({ it.copy(pins = listOf(ToolbarItem.Presets, ToolbarItem.Undo)) }) {
         enableKeyboard()
-        useCleanupModel()
-        val written = List(4) { "i has went to the store yesterday and buyed three apple" }.joinToString("\n\n")
-        openEditor().use { scenario ->
-            fun page(): ImeTestActivity {
-                lateinit var page: ImeTestActivity
-                scenario.onActivity { page = it }
-                return page
-            }
-            try {
-                scenario.onActivity { it.editor.setText(written); it.editor.selectAll() }
-                click("Keyboard settings")
-                click("Clean Up Selected Text")
-                waitFor("the first part") { pill("Cleaning up, 1 of 4") }
-                assertTrue("Quick Settings closed.", find("All Keyboard Settings") == null)
-                assertFalse("No dictation can start.", reveal("Voice key", enabled = false).isEnabled)
-                val before = page()
-                assertTrue(instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_90))
-                waitFor("the page built again", 60_000) { page().let { it !== before && it.keyboardUp } }
-                waitFor("the end", 180_000) { !pill("Cleaning up") && (1..4).none { pill("Cleaning up, $it of 4") } }
-                val cleaned = page().editor.text.toString()
-                assertFalse("All parts are cleaned: $cleaned", cleaned.contains("buyed"))
-                assertEquals(written.count { it == '\n' }, cleaned.count { it == '\n' })
-                click("Undo")
-                expectText(scenario, written)
-            } finally {
-                straighten()
+        // Multi-part rotation needs a generative model that rewrites grammar and stays in flight across the turn.
+        withCleanupModel("s1-mini") {
+            val written = List(4) { "i has went to the store yesterday and buyed three apple" }.joinToString("\n\n")
+            openEditor().use { scenario ->
+                fun page(): ImeTestActivity {
+                    lateinit var page: ImeTestActivity
+                    scenario.onActivity { page = it }
+                    return page
+                }
+                try {
+                    scenario.onActivity { it.editor.setText(written); it.editor.selectAll() }
+                    click("Keyboard settings")
+                    click("Clean Up Selected Text")
+                    waitFor("the first part") { pill("Cleaning up, 1 of 4") }
+                    assertTrue("Quick Settings closed.", find("All Keyboard Settings") == null)
+                    assertFalse("No dictation can start.", reveal("Voice key", enabled = false).isEnabled)
+                    val before = page()
+                    assertTrue(instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_90))
+                    waitFor("the page built again", 60_000) { page().let { it !== before && it.keyboardUp } }
+                    waitFor("the end", 180_000) { !pill("Cleaning up") && (1..4).none { pill("Cleaning up, $it of 4") } }
+                    val cleaned = page().editor.text.toString()
+                    assertFalse("All parts are cleaned: $cleaned", cleaned.contains("buyed"))
+                    assertEquals(written.count { it == '\n' }, cleaned.count { it == '\n' })
+                    click("Undo")
+                    expectText(scenario, written)
+                } finally {
+                    straighten()
+                }
             }
         }
     }
@@ -512,16 +514,18 @@ class KeyboardSmokeTest {
     /** Downloads the cleanup model when it is missing. */
     @Test fun aCleanupLeavesTheSameWordsInAnotherPlaceAlone() = withPrefs({ it.copy(pins = listOf(ToolbarItem.Presets)) }) {
         enableKeyboard()
-        useCleanupModel()
-        val words = "i has went to the store yesterday and buyed three apple"
-        val written = "$words\n\n$words"
-        openEditor().use { scenario ->
-            scenario.onActivity { it.editor.setText(written); it.editor.setSelection(0, words.length) }
-            click("Clean Up Selected Text")
-            waitFor("the cleanup") { pill("Cleaning up") }
-            scenario.onActivity { it.editor.setSelection(words.length + 2, written.length) }
-            waitFor("the end", 120_000) { !pill("Cleaning up") }
-            expectText(scenario, written)
+        // Moving the selection mid-cleanup requires the model to stay in flight longer than a single-pass tagger.
+        withCleanupModel("s1-mini") {
+            val words = "i has went to the store yesterday and buyed three apple"
+            val written = "$words\n\n$words"
+            openEditor().use { scenario ->
+                scenario.onActivity { it.editor.setText(written); it.editor.setSelection(0, words.length) }
+                click("Clean Up Selected Text")
+                waitFor("the cleanup") { pill("Cleaning up") }
+                scenario.onActivity { it.editor.setSelection(words.length + 2, written.length) }
+                waitFor("the end", 120_000) { !pill("Cleaning up") }
+                expectText(scenario, written)
+            }
         }
     }
 
@@ -767,10 +771,28 @@ class KeyboardSmokeTest {
         }
     }
 
-    private fun useCleanupModel() = runBlocking {
+    private fun useCleanupModel(modelId: String? = null) = runBlocking {
         app.repository.initialize()
-        val chosen = app.repository.selectedCleanupModel.value
+        val chosen = modelId ?: app.repository.selectedCleanupModel.value
         if (app.repository.models.value.none { it.id == chosen && it.status == ModelStatus.READY }) app.repository.download(chosen)
+        if (modelId != null && app.repository.selectedCleanupModel.value != chosen) app.repository.selectModel(chosen)
+    }
+
+    private fun withCleanupModel(modelId: String, body: () -> Unit) {
+        val before = runBlocking {
+            app.repository.initialize()
+            app.repository.selectedCleanupModel.value
+        }
+        useCleanupModel(modelId)
+        try {
+            body()
+        } finally {
+            runBlocking {
+                if (app.repository.selectedCleanupModel.value != before && app.repository.models.value.any { it.id == before && it.status == ModelStatus.READY }) {
+                    app.repository.selectModel(before)
+                }
+            }
+        }
     }
 
     private fun useSpeechModel() = runBlocking {
@@ -1020,6 +1042,7 @@ class KeyboardSmokeTest {
     /** Downloads the cleanup model when it is missing. */
     @Test fun theCleanupToolCleansSelectedTextWithoutTheMicrophone() = withPrefs({ it.copy(pins = listOf(ToolbarItem.Presets, ToolbarItem.Undo)) }) {
         enableKeyboard()
+        val spoken = "um so I think we should uh meet on tuesday no wait wednesday at like three pm to go over the the budget you know"
         val written = "i has went to the store yesterday and buyed three apple"
         val before = app.repository.cleanupEnabled.value
         fun text(scenario: ActivityScenario<ImeTestActivity>): String {
@@ -1031,31 +1054,33 @@ class KeyboardSmokeTest {
         runBlocking { app.repository.setCleanup(false) }
         try {
             openEditor().use { scenario ->
-                scenario.onActivity { it.editor.setText("Hello. $written"); it.editor.setSelection(7, 7 + written.length) }
+                scenario.onActivity { it.editor.setText("Hello. $spoken"); it.editor.setSelection(7, 7 + spoken.length) }
                 click("Clean Up Selected Text")
                 waitFor("cleaned text", 180_000) {
                     assertFalse("The microphone must stay off.", pill("Listening"))
-                    text(scenario) != "Hello. $written"
+                    text(scenario) != "Hello. $spoken"
                 }
                 assertTrue("Only the selected text changes: ${text(scenario)}", text(scenario).startsWith("Hello. ") && text(scenario).length > 30)
                 click("Undo")
-                expectText(scenario, "Hello. $written")
+                expectText(scenario, "Hello. $spoken")
 
-                val first = "she have two brother and they lives in pune"
-                val rest = List(5) { written }.joinToString("\n\n")
-                val all = "Hello. $first\n\n$rest"
-                scenario.onActivity { it.editor.setText(all); it.editor.setSelection(7, all.length) }
-                click("Clean Up Selected Text")
-                waitFor("the second part", 180_000) { pill("Cleaning up, 2 of 6") }
-                assertTrue("The first part is in its place already: ${text(scenario)}", text(scenario).let { !it.contains(first) && it.endsWith("\n\n$written") })
-                click("Cancel")
-                waitFor("how many parts stayed") { (1..5).any { find(barNotice(cleanedNotice(it, 6))!!) != null } }
-                assertTrue("Finished parts stay, and the others keep their words: ${text(scenario)}", text(scenario).let { !it.contains(first) && it.endsWith("\n\n$written") })
-                click("Undo")
-                expectText(scenario, all)
-                click("Cleanup Preset")
-                reveal("Show the Keyboard")
-                assertEquals("Without a selection the tool only shows the presets.", all, text(scenario))
+                withCleanupModel("s1-mini") {
+                    val first = "she have two brother and they lives in pune"
+                    val rest = List(5) { written }.joinToString("\n\n")
+                    val all = "Hello. $first\n\n$rest"
+                    scenario.onActivity { it.editor.setText(all); it.editor.setSelection(7, all.length) }
+                    click("Clean Up Selected Text")
+                    waitFor("the second part", 180_000) { pill("Cleaning up, 2 of 6") }
+                    assertTrue("The first part is in its place already: ${text(scenario)}", text(scenario).let { !it.contains(first) && it.endsWith("\n\n$written") })
+                    click("Cancel")
+                    waitFor("how many parts stayed") { (1..5).any { find(barNotice(cleanedNotice(it, 6))!!) != null } }
+                    assertTrue("Finished parts stay, and the others keep their words: ${text(scenario)}", text(scenario).let { !it.contains(first) && it.endsWith("\n\n$written") })
+                    click("Undo")
+                    expectText(scenario, all)
+                    click("Cleanup Preset")
+                    reveal("Show the Keyboard")
+                    assertEquals("Without a selection the tool only shows the presets.", all, text(scenario))
+                }
             }
         } finally {
             runBlocking { app.repository.setCleanup(before) }
