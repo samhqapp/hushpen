@@ -626,6 +626,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     private fun endCleanup(here: SystemCleanup) {
         here.cancel()
+        if (here === editSystem) editNative.cancel() else nativeSystem.cancel()
         if (localHolder.isInitialized()) local.cancel()
         if (remoteHolder.isInitialized()) remoteClient.cancelCleanup()
         cancelOnlineCleanup()

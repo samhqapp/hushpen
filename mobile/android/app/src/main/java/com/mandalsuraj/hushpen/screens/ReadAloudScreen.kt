@@ -91,7 +91,7 @@ fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, bef
         }
         ListGroup(footer = if (ready) null else "Each voice model has its own voices. Download one to choose a voice.", lone = true) {
             val choices = listOf(VoiceChoice("", "Default")) + voices
-            menu("Voice", choices, choices.firstOrNull { it.id == prefs.voice } ?: choices.first(), VoiceChoice::name, enabled = ready) { save(prefs.copy(voice = it.id)) }
+            menu("Voice", choices, choices.firstOrNull { it.id == prefs.voice } ?: choices.first(), VoiceChoice::name, enabled = ready, singleLineValue = true) { save(prefs.copy(voice = it.id)) }
             menu("Speed", ReadAloudPrefs.Speeds, prefs.speed, { "${"%.2f".format(it).trimEnd('0').trimEnd('.', ',')}\u00D7" }) { save(prefs.copy(speed = it)) }
         }
         ListGroup("Other Apps", "Select text in any app and tap Speak with Hushpen. Android decides where that stands in the menu. With Hushpen as the preferred engine, apps that read with the system voice use these voices too, at the speed set there.") {

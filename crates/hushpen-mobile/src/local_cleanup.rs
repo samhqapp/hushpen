@@ -335,14 +335,14 @@ impl LocalCleanup {
         if !warm {
             timing.load_ms = millis(began);
         }
-        if !matches!(loaded, Some(Ok(_))) {
+        if watch.cancelled() || !matches!(loaded, Some(Ok(_))) {
             self.client.unload();
             // The load may still be queued, before the worker publishes Loading.
             if loaded.is_none() && watch.cancelled() {
                 let _ = load.wait_timeout(LOAD_TIMEOUT);
             }
             self.wait_for_unload();
-            let outcome = if loaded.is_none() {
+            let outcome = if loaded.is_none() || watch.cancelled() {
                 Outcome::Timeout
             } else {
                 Outcome::Error
@@ -543,6 +543,13 @@ mod tests {
         assert!(took >= Duration::from_secs(3), "{took:?}");
         assert!(local.client.status().model.is_none());
         assert_eq!(jobs.load(Ordering::Acquire), 0);
+        assert!(
+            local.client.wait_for(Duration::from_secs(6), |status| {
+                status.model.is_none() && status.state.as_str() == "ready"
+            }),
+            "worker stayed {} after cancellation",
+            local.client.status().state.as_str()
+        );
         local.shutdown();
     }
 

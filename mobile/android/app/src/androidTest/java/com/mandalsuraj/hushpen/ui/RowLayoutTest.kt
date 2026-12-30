@@ -70,6 +70,14 @@ class RowLayoutTest {
         assertEquals(with(compose.density) { row.right - 16.dp.toPx() }, switch.right, 1f)
     }
 
+    @Test fun aLongVoiceNameStaysBesideItsTitle() {
+        val name = "A long voice name that cannot fit beside its title"
+        show(320, 2f) { ListRow("Voice", value = name, singleLineValue = true) { Chevron() } }
+        assertEquals(1, lines(name).lineCount)
+        assertTrue(place(name).left >= place("Voice").right)
+        assertTrue(endsInDots(name))
+    }
+
     @Test fun aNarrowPhoneKeepsAChoiceBesideItsTitle() {
         show(360) { ListGroup { segments("One-Handed", listOf("Left", "Off", "Right").map { it to it }, "Off") { } } }
         assertEquals(1, lines("One-Handed").lineCount)

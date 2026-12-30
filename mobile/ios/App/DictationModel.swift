@@ -324,11 +324,9 @@ final class DictationModel {
         // The words over a selection are an instruction and no text to keep.
         var saved = false
         if state == "transcribing" || state == "cleaning", flow?.selection == nil {
-            for (session, file) in audio {
-                if rescue?(file) == true { saved = true }
-                // A recording that could not be kept now stays where the next start of the app finds it.
-                audio[session] = nil
-            }
+            for file in audio.values where rescue?(file) == true { saved = true }
+            // A recording that could not be kept now stays in the recovery folder for the next launch.
+            audio.removeAll()
         }
         let code = saved ? "RECORDING_SAVED" : code
         notice = keyboardNotice(code)

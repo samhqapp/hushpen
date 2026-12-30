@@ -267,11 +267,18 @@ final class NotesModel {
 
     /// Recordings that are left when iOS ends the app in the middle of a dictation.
     func keepLeft(in folder: URL) {
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey]) else { return }
         for file in files {
+            if let seconds = try? Recording.seconds(file), seconds < 0.5 {
+                try? FileManager.default.removeItem(at: file)
+                continue
+            }
             keep(recording: file, createdAt: (try? file.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? Date())
         }
-        try? FileManager.default.removeItem(at: folder)
+        // A locked recording or a failed note write must survive until the next launch.
+        if (try? FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty) == true {
+            try? FileManager.default.removeItem(at: folder)
+        }
     }
 
     func rename(_ id: UUID, _ title: String) {

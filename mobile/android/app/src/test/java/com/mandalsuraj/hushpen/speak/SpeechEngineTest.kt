@@ -76,9 +76,22 @@ class SpeechEngineTest {
         assertEquals("A late stop must not end what the app reads.", 2, data.stops)
     }
 
-    @Test fun onlyTheFirstQuestionReadsTheVoices() {
+    @Test fun longRequestsKeepEveryCharacterAndFitTheVoice() {
+        val text = "a".repeat(4999) + "🚀界".repeat(5000)
+        val parts = speechParts(text).toList()
+        assertEquals(text, parts.joinToString(""))
+        for (part in parts) {
+            assertEquals(false, part.first().isLowSurrogate())
+            assertEquals(true, part.toByteArray().size <= 20_000)
+        }
+    }
+
+    @Test fun coldQuestionsNeverStartARead() {
         val data = Fake()
         val engine = SpeechEngine(data)
+        assertEquals(0, engine.voices().all.size)
+        assertEquals(0, data.reads)
+        engine.readVoices()
         repeat(3) { assertEquals(installed, engine.voices()) }
         assertEquals(1, data.reads)
         // A deleted voice model shows at once, without another reading.
@@ -91,7 +104,7 @@ class SpeechEngineTest {
         val data = Fake()
         val engine = SpeechEngine(data)
         assertEquals("Nothing is known on the main thread.", TextToSpeech.LANG_MISSING_DATA, engine.load("deu", "DEU", mayWait = false))
-        assertArrayEquals(arrayOf("deu", "DEU", ""), engine.language)
+        assertArrayEquals(arrayOf("eng", "", ""), engine.language)
         assertEquals(0, data.reads)
         assertEquals(TextToSpeech.LANG_COUNTRY_AVAILABLE, engine.load("eng", "USA", mayWait = true))
         assertArrayEquals(arrayOf("eng", "USA", ""), engine.language)
@@ -104,11 +117,11 @@ class SpeechEngineTest {
         val data = Fake()
         val engine = SpeechEngine(data)
         engine.load("hin", "IND", mayWait = false)
-        engine.voices()
+        engine.readVoices()
         assertArrayEquals(arrayOf("eng", "", ""), engine.language)
         val other = SpeechEngine(Fake().also { it.knownVoices = null })
         other.load("eng", "USA", mayWait = false)
-        other.voices()
+        other.readVoices()
         assertArrayEquals(arrayOf("eng", "USA", ""), other.language)
     }
 
