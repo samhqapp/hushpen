@@ -3,6 +3,7 @@ package com.mandalsuraj.hushpen.ime
 import android.content.Intent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import com.mandalsuraj.hushpen.MainActivity
 import com.mandalsuraj.hushpen.NO_CLEANUP_MODEL
@@ -10,6 +11,7 @@ import com.mandalsuraj.hushpen.NO_EDIT_MODEL
 import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
 import com.mandalsuraj.hushpen.download.DownloadService
 import com.mandalsuraj.hushpen.selectionProblem
+import com.mandalsuraj.hushpen.ui.menuConstraints
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -26,6 +28,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyboardPartsTest {
+    @Test fun menuMarginsCannotMakeNegativeBounds() {
+        val narrow = menuConstraints(Constraints(maxWidth = 9, maxHeight = 4), 8)
+        assertEquals(0, narrow.maxWidth)
+        assertEquals(0, narrow.maxHeight)
+        val phone = menuConstraints(Constraints(maxWidth = 320), 8)
+        assertEquals(304, phone.maxWidth)
+        assertFalse(phone.hasBoundedHeight)
+        assertFalse(menuConstraints(Constraints(maxHeight = 320), 8).hasBoundedWidth)
+    }
+
     @Test fun aPasteNoticeExpiresBackToRetryTranscription() = runTest {
         val state = MutableStateFlow(KeyboardState())
         assertNull(state.postNotice(this, "Speech recognition failed."))

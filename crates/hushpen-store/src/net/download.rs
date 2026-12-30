@@ -27,8 +27,6 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(50);
 const REPORT_EVERY: Duration = Duration::from_millis(100);
 const CHUNK: usize = 64 * 1024;
-/// The most of a redirect's own text that is read. Read to its end, its connection serves the
-/// next request too.
 const REDIRECT_TEXT: u64 = 64 * 1024;
 
 #[derive(Debug, Clone)]
@@ -83,7 +81,7 @@ pub enum Outcome {
 
 pub struct Downloader {
     policy: Box<dyn HostPolicy>,
-    fetcher: Box<dyn Fetcher>,
+    fetcher: std::sync::Arc<dyn Fetcher>,
     idle: Duration,
     purpose: Purpose,
     observer: fn(Purpose, &str, &str),
@@ -105,7 +103,7 @@ impl Downloader {
     pub fn new(policy: Policy, fetcher: Box<dyn Fetcher>) -> Self {
         Self {
             policy: Box::new(policy),
-            fetcher,
+            fetcher: fetcher.into(),
             idle: IDLE_TIMEOUT,
             purpose: Purpose::ModelDownload,
             observer: |_, _, _| {},
@@ -117,7 +115,7 @@ impl Downloader {
     pub fn for_update(policy: UpdatePolicy, fetcher: Box<dyn Fetcher>) -> Self {
         Self {
             policy: Box::new(policy),
-            fetcher,
+            fetcher: fetcher.into(),
             idle: IDLE_TIMEOUT,
             purpose: Purpose::UpdateDownload,
             observer: |_, _, _| {},
@@ -379,7 +377,41 @@ impl Downloader {
             if cancel.load(Ordering::Relaxed) {
                 return Ok(None);
             }
-            let mut response = match self.fetcher.get(&current.url, range) {
+            // Waiting for headers can take as long as reading the body. The request owns
+            // no file, so a cancelled caller can leave it to expire at the HTTP deadline.
+            let fetcher = self.fetcher.clone();
+            let url = current.url.clone();
+            let (send, receive) = sync_channel(1);
+            std::thread::Builder::new()
+                .name("download-headers".into())
+                .spawn(move || {
+                    let mut reply = fetcher.get(&url, range);
+                    // Reading short redirects lets the next request reuse the connection.
+                    // Keep this in the cancellable wait in case the redirect itself stalls.
+                    if let Ok(response) = &mut reply
+                        && matches!(response.status, 301 | 302 | 303 | 307 | 308)
+                    {
+                        let _ = std::io::copy(
+                            &mut response.body.by_ref().take(REDIRECT_TEXT),
+                            &mut std::io::sink(),
+                        );
+                    }
+                    let _ = send.send(reply);
+                })
+                .map_err(|error| Failure::failed(error.to_string()))?;
+            let response = loop {
+                if cancel.load(Ordering::Acquire) {
+                    return Ok(None);
+                }
+                match receive.recv_timeout(POLL) {
+                    Ok(answer) => break answer,
+                    Err(RecvTimeoutError::Timeout) => continue,
+                    Err(RecvTimeoutError::Disconnected) => {
+                        return Err(Failure::failed("download request stopped"));
+                    }
+                }
+            };
+            let response = match response {
                 Ok(response) => response,
                 Err(FetchError(error)) => {
                     self.record(&current.host, "error");
@@ -401,10 +433,6 @@ impl Downloader {
                             format!("more than {MAX_REDIRECTS} redirects"),
                         )));
                     }
-                    let _ = std::io::copy(
-                        &mut response.body.by_ref().take(REDIRECT_TEXT),
-                        &mut std::io::sink(),
-                    );
                     let target = response
                         .location
                         .as_deref()
