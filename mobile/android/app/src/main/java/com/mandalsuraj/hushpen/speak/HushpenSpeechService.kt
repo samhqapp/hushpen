@@ -1,6 +1,5 @@
 package com.mandalsuraj.hushpen.speak
 
-import android.os.Looper
 import android.speech.tts.SynthesisCallback
 import android.speech.tts.SynthesisRequest
 import android.speech.tts.TextToSpeech
@@ -25,14 +24,14 @@ class HushpenSpeechService : TextToSpeechService() {
 
     override fun onCreate() {
         // Reading the model list takes a moment. The first request then waits less for it.
-        (application as PhoneApplication).background.launch { engine.voices() }
+        (application as PhoneApplication).background.launch { engine.readVoices() }
         super.onCreate()
     }
 
     override fun onIsLanguageAvailable(lang: String?, country: String?, variant: String?): Int = engine.voices().support(lang.orEmpty(), country.orEmpty())
 
     /** Android calls this on the main thread while it creates the service, and on other threads later. */
-    override fun onLoadLanguage(lang: String?, country: String?, variant: String?): Int = engine.load(lang.orEmpty(), country.orEmpty(), mayWait = Looper.myLooper() != Looper.getMainLooper())
+    override fun onLoadLanguage(lang: String?, country: String?, variant: String?): Int = engine.load(lang.orEmpty(), country.orEmpty(), mayWait = false)
 
     override fun onGetLanguage(): Array<String> = engine.language
 
