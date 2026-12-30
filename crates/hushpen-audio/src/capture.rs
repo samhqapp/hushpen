@@ -991,11 +991,27 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("in.wav");
         padded_tone(&input, 500);
-        let (sink, log) = events();
+        // Measure delivery cadence independently of worker startup and test-thread scheduling.
+        let (tx, rx) = mpsc::channel();
+        let sink: EventSink = Arc::new(move |event| {
+            if let CaptureEvent::Level(_) = event {
+                let _ = tx.send(Instant::now());
+            }
+        });
         let capture = Capture::start_without_mic(dir.path().join("a.wav"), sink).unwrap();
         capture.feeder().feed_wav(&input).unwrap();
-        thread::sleep(Duration::from_millis(700));
-        let seen = log.lock().unwrap().len();
+        let first = rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("first level");
+        let mut seen = 1;
+        while rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("next level")
+            .duration_since(first)
+            < Duration::from_millis(700)
+        {
+            seen += 1;
+        }
         assert!(
             (10..=16).contains(&seen),
             "about 0.7 s of 50 ms levels, got {seen}"
