@@ -30,10 +30,6 @@
 - **More of Hushpen on the iPhone.** A custom dictionary, cleanup presets, your
   own server, pairing with a computer by its code, history export, and editing
   selected text by voice.
-- **Notes and history on all your computers.** In Devices, start sync on one
-  computer and enter its sync key on the others. A server you added passes the
-  notes and dictations along sealed with that key and cannot read them.
-  Recordings stay on the device that made them.
 - **Try Again where things stopped.** A failed model download and a failed
   setup of a remote computer can be run again or closed.
 - **Quick settings on Home.** On a computer, change the language, the speech
@@ -100,8 +96,9 @@
   calendar shows your streak, and the trends cover 30 days.
 - **Search in Settings.** On Android and iPhone, a field at the top finds each
   setting by its name.
-- **More speech models on Android.** Whisper Base and Small, Parakeet TDT CTC 110M, Parakeet v3, Cohere Transcribe 2 Nano, and Nemotron
-  Unified. Cohere Transcribe 2 Nano is the suggested model.
+- **More speech models on Android.** Telegram TinyASR, Whisper Base and Small,
+  Parakeet TDT CTC 110M, Parakeet v3, Cohere Transcribe 2 Nano, and Nemotron
+  Unified.
 
 ### Improved
 
