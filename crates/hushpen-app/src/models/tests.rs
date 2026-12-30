@@ -948,6 +948,33 @@ mod search_tests {
     }
 
     #[gpui_kit::test]
+    fn more_languages_expands_in_place_and_search_still_finds_hidden_packs(
+        cx: &mut TestAppContext,
+    ) {
+        let rig = testkit::rig(cx, hushpen_core::catalog::embedded(), instant(), |_| {});
+        let handle = window(cx, &rig);
+        let (index, name) = rig.models.read_with(cx, |data, _| {
+            let (index, row) = data
+                .all_rows()
+                .iter()
+                .enumerate()
+                .find(|(_, row)| !data.listed(row))
+                .unwrap();
+            (index, row.entry.name.clone())
+        });
+        let id = format!("models.row.{index}");
+        assert!(!present(cx, handle, &id));
+        click(cx, handle, "models.packs");
+        assert!(present(cx, handle, &id));
+        click(cx, handle, "models.packs");
+        assert!(!present(cx, handle, &id));
+        rig.models.update(cx, |data, cx| data.set_query(name, cx));
+        render(cx, handle);
+        assert!(present(cx, handle, &id));
+        assert!(!present(cx, handle, "models.packs"));
+    }
+
+    #[gpui_kit::test]
     fn the_search_field_sits_at_the_right_end_of_the_title_row(cx: &mut TestAppContext) {
         let rig = rig(cx);
         let handle = window(cx, &rig);

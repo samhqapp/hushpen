@@ -142,6 +142,7 @@ pub fn render(
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let palette = theme::palette(cx);
+    let mut extra_packs = Vec::new();
     let (sections, notice, query, clear_focus, any_rows, server) = {
         let models = models.read(cx);
         let remote = models.remote();
@@ -160,8 +161,11 @@ pub fn render(
             // A server holds speech and cleanup models, never voices.
             if (remote.is_some() && models.remote_state(row).is_none())
                 || !search::matches(row, &query)
-                || (query.trim().is_empty() && !models.listed(row))
             {
+                continue;
+            }
+            if query.trim().is_empty() && !models.listed(row) {
+                extra_packs.push(index);
                 continue;
             }
             let mut view = row_view(index, row, &default, models);
@@ -170,7 +174,9 @@ pub fn render(
                 views.push(view);
             }
         }
-        sections.retain(|(_, views)| !views.is_empty());
+        sections.retain(|(kind, views)| {
+            !views.is_empty() || (*kind == ModelKind::Speech && !extra_packs.is_empty())
+        });
         for (_, views) in &mut sections {
             installed_first(views, |view| (view.state, view.updating));
         }
@@ -214,10 +220,59 @@ pub fn render(
     for (kind, views) in sections {
         let (title, help) = section_text(kind);
         let key = kind.key();
-        let rows = views
+        let after_pack = views
+            .iter()
+            .rposition(|view| models.read(cx).all_rows()[view.index].entry.is_tinyasr())
+            .map_or(views.len(), |index| index + 1);
+        let mut rows: Vec<_> = views
             .into_iter()
             .map(|view| model_row(palette, models, view, Place::Models))
             .collect();
+        if kind == ModelKind::Speech && !extra_packs.is_empty() {
+            let expanded = models.read(cx).search.show_packs;
+            let target = models.clone();
+            let toggle = ui::button(
+                palette,
+                hook::id("models", "packs"),
+                if expanded {
+                    "Fewer TinyASR languages"
+                } else {
+                    "More TinyASR languages"
+                },
+                Kind::Plain,
+                models.read(cx).search.packs.as_ref(),
+                true,
+                move |_, cx| {
+                    target.update(cx, |models, cx| {
+                        models.search.show_packs = !models.search.show_packs;
+                        cx.notify();
+                    })
+                },
+            );
+            let count = extra_packs.len();
+            let label = if count == 1 {
+                "1 pack".to_owned()
+            } else {
+                format!("{count} packs")
+            };
+            let mut packs = vec![
+                ui::row(palette)
+                    .gap(px(space::MD))
+                    .child(provider_icon(palette, "TinyASR "))
+                    .child(toggle)
+                    .child(label)
+                    .into_any_element(),
+            ];
+            if expanded {
+                let data = models.read(cx);
+                let default = data.remote_default().unwrap_or_else(|| data.effective());
+                packs.extend(extra_packs.iter().map(|&index| {
+                    let view = row_view(index, &data.all_rows()[index], &default, data);
+                    model_row(palette, models, view, Place::Models)
+                }));
+            }
+            rows.splice(after_pack..after_pack, packs);
+        }
         page = page.child(
             div()
                 // While a server reads its list, the list it had last time shows dimmed.
