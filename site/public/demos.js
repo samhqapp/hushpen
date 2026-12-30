@@ -50,13 +50,13 @@
   D.mix = (el, p, { $, ic }) => {
     // Real clips, spoken by Hushpen's own Kokoro voice worker (_build/voices.zsh): one for each step of the slider.
     const V = window.VOICES, play = ic('play'), pause = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/></svg>';
-    el.innerHTML = `<div class="vo"><button type="button" class="vo-b"></button><div class="vo-w"><span></span><span></span><input type="range" min="0" max="1000" value="0" aria-label="Position in the sample"></div><time></time></div>
+    el.innerHTML = `<div class="vo"><button type="button" class="vo-b">${play}${pause}</button><div class="vo-w"><span></span><span></span><input type="range" min="0" max="1000" value="0" aria-label="Position in the sample"></div><time></time></div>
       <p class="vo-t">"This is Hushpen reading your text aloud. Move the slider to blend the two voices."</p>
       <p class="mix-n" aria-live="polite"></p><input type="range" class="rng" min="0" max="100" step="10" value="30" aria-label="How much of Adam the voice has"><p class="mix-l"><span>Heart</span><span>Adam</span></p>`;
     const r = $('.rng', el), b = $('.vo-b', el), w = $('.vo-w', el), pos = $('input', w), a = new Audio(); let at = 0, raf = 0;
     a.preload = 'none';
     const len = () => V[r.value].d, show = () => { w.style.setProperty('--p', at * 100 + '%'); pos.value = at * 1000; pos.setAttribute('aria-valuetext', `${(at * len()).toFixed(1)} of ${len().toFixed(1)} seconds`); $('time', el).textContent = `0:0${Math.floor(at * len())} / 0:0${Math.round(len())}`; };
-    const state = () => { const on = !a.paused; b.innerHTML = on ? pause : play; b.setAttribute('aria-label', on ? 'Pause the sample' : 'Play the sample'); el.dataset.playing = on; };
+    const state = () => { const on = !a.paused; b.setAttribute('aria-label', on ? 'Pause the sample' : 'Play the sample'); el.dataset.playing = on; };
     const run = () => { if (!el.isConnected) return a.pause(); if (a.paused) return; at = Math.min(1, a.currentTime / len()); show(); raf = requestAnimationFrame(run); };
     const start = () => { a.currentTime = at >= 1 ? 0 : at * len(); return a.play().catch(state); };
     const load = () => {
