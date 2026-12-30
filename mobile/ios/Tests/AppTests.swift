@@ -106,6 +106,20 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(try store.current()?.message, "Download a speech model in Hushpen.")
     }
 
+    func testACleanupWithoutAModelLeavesTheTextAndSaysWhatIsMissing() async throws {
+        let store = try FlowSessionStore(root: folder)
+        let dictation = try DictationModel(repository: repository, store: store)
+        let session = try store.begin()
+        try store.edit(id: session.id, selection: "um old words", cleanup: true)
+        guard !repository.canClean else { throw XCTSkip("Apple's model works here.") }
+        await dictation.open(url: session.url)
+        XCTAssertTrue(dictation.needsModel)
+        XCTAssertTrue(dictation.cleansSelection)
+        XCTAssertFalse(dictation.microphoneOn)
+        XCTAssertEqual(try store.current()?.state, .failed)
+        XCTAssertEqual(try store.current()?.message, "Download a cleanup model in Hushpen.")
+    }
+
     func testKeyboardOnlyGetsNamedSnippetsAndForgetsDeletedOnes() throws {
         _ = try repository.words.add(phrase: "Hushpen", heardAs: "hush pen")
         let entry = try repository.words.add(phrase: "Kind regards", heardAs: "Snippet signature")
@@ -400,17 +414,25 @@ final class AppTests: XCTestCase {
         }
     }
 
-    func testARetiredSpeechModelMovesTheChoiceOnceAndSaysSo() async throws {
+    func testARetiredSpeechModelIsNamedUntilAnotherOneIsReady() async throws {
         let root = folder.appendingPathComponent("retired-speech", isDirectory: true)
         try FileManager.default.createDirectory(at: root.appendingPathComponent("config"), withIntermediateDirectories: true)
         try Data("{\"speechModel\":\"large-v3-turbo-q5_0\",\"cleanup\":false,\"cleanupModel\":\"s1-mini\"}".utf8).write(to: root.appendingPathComponent("config/phone.json"))
-        for first in [true, false] {
+        // At the last start a server turns speech into text.
+        for ready in [false, false, true] {
+            let file = root.appendingPathComponent("config/phone.json")
+            if ready {
+                var saved = try JSONDecoder().decode(PhoneSettings.self, from: Data(contentsOf: file))
+                XCTAssertEqual(saved.speechRetired, true)
+                saved.server = ServerChoice(url: "http://localhost:1", speechModel: "whisper-1", usesSpeech: true)
+                try JSONEncoder().encode(saved).write(to: file)
+            }
             let phone = try await Task.detached { try PhoneRepository(data: root) }.value
             defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
-            XCTAssertEqual(phone.speechMoved, first, "the message shows once")
+            XCTAssertEqual(phone.speechMoved, !ready, "the message stays until speech works")
             XCTAssertEqual(phone.selectedModel, "", "nothing else is downloaded")
             let models = ModelsModel(repository: phone)
-            XCTAssertEqual(models.notice.contains("Choose another one in Models."), first)
+            XCTAssertEqual(models.notice.contains("Choose another one in Models."), !ready)
             XCTAssertFalse(models.notice.contains("Storage"), "there is no file to delete")
         }
     }

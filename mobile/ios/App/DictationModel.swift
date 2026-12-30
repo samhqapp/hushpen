@@ -28,6 +28,8 @@ final class DictationModel {
     private(set) var busy = false
     /// No speech model is ready, so nothing was recorded.
     private(set) var needsModel = false
+    /// The page is about the selected text of another app: nothing listens, and nothing listened.
+    private(set) var cleansSelection = false
     var notice = ""
     /// Called after a finished dictation is kept in the phone history, with its text.
     var kept: (@MainActor (String) -> Void)?
@@ -183,6 +185,8 @@ final class DictationModel {
             machine = try Dictation(maxMinutes: 5)
             result = ""
             notice = ""
+            cleansSelection = requested.cleansSelection
+            if cleansSelection, let selection = requested.selection { return clean(selection, for: requested) }
             // Asked before the microphone opens: words spoken without a model would be lost.
             needsModel = !repository.speechReady
             if needsModel { abort(failure: keyboardNotice("ENGINE_NO_MODEL")); return }
@@ -208,6 +212,54 @@ final class DictationModel {
         }
     }
 
+    /// Cleans up the text that is selected in another app. It never opens the microphone.
+    private func clean(_ selection: String, for request: FlowSession) {
+        needsModel = !repository.canClean
+        if needsModel { return abort(failure: "Download a cleanup model in Hushpen.") }
+        state = "cleaning"
+        busy = true
+        beat()
+        PhoneActivity.actions = nil
+        activity.show(.dictation, id: request.id, state: .init(phase: state), stale: request.expiresAt)
+        updateBackgroundTask()
+        scheduleWake()
+        let token = generation
+        jobs[0] = Task { [weak self, repository] in
+            do {
+                let cleaned = try await repository.clean(selection: selection)
+                guard let self, self.generation == token, !Task.isCancelled else { return }
+                guard cleaned != selection else {
+                    self.notice = "There is nothing to clean up in this text."
+                    self.abort(failure: self.notice)
+                    // A good text is no failure.
+                    self.state = "done"
+                    return
+                }
+                try self.store.complete(id: request.id, text: cleaned)
+                self.result = cleaned
+                self.notice = "Swipe right along the bottom edge. The new text replaces the one you selected."
+                self.state = "done"
+                self.handedOver()
+            } catch {
+                guard let self, self.generation == token, !Task.isCancelled else { return }
+                self.notice = phoneError(error)
+                self.abort(failure: self.notice)
+            }
+        }
+    }
+
+    /// The keyboard has the text, or will read it when it shows again.
+    private func handedOver() {
+        jobs.removeAll()
+        flow = nil
+        observation = nil
+        busy = false
+        endBackgroundTask()
+        timer?.cancel()
+        timer = nil
+        rest()
+    }
+
     private func openMicrophone() throws {
         #if DEBUG
         // An open microphone keeps the app running in the background, so a test of that asks for it.
@@ -217,7 +269,7 @@ final class DictationModel {
     }
 
     func finish() { send(.toggle) }
-    func cancel() { send(.cancel) }
+    func cancel() { if flow?.cleansSelection == true { abort() } else { send(.cancel) } }
     func recover() { send(.recover) }
 
     func setActive(_ value: Bool) {
@@ -262,6 +314,13 @@ final class DictationModel {
 
     /// Ends a dictation whose text does not come, and keeps its recording for the notes.
     private func giveUp(_ code: String) {
+        // The words are there. Only the cleanup did not end in time, so they go in as they were spoken.
+        if state == "cleaning", flow?.selection == nil, let (session, run) = notes.first, !run.raw.isEmpty {
+            jobs.values.forEach { $0.cancel() }
+            generation = UUID()
+            notes[session]?.cleanup = "timeout"
+            return send(.cleaned(session: session, text: repository.ruleText(run.raw)))
+        }
         // The words over a selection are an instruction and no text to keep.
         var saved = false
         if state == "transcribing" || state == "cleaning", flow?.selection == nil, let rescue {
@@ -305,7 +364,7 @@ final class DictationModel {
         do {
             switch try Self.signal(for: flow.id, state: state, read: { try store.current() }) {
             case .superseded: abort()
-            case .cancel: send(.cancel)
+            case .cancel: cancel()
             case .finish: finish()
             case nil: break
             }

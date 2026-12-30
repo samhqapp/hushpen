@@ -9,6 +9,8 @@ import com.mandalsuraj.hushpen.NO_EDIT_MODEL
 import com.mandalsuraj.hushpen.NO_SPEECH_MODEL
 import com.mandalsuraj.hushpen.download.DownloadService
 import com.mandalsuraj.hushpen.selectionProblem
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -16,6 +18,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyboardPartsTest {
+    @Test fun aPasteNoticeExpiresBackToRetryTranscription() = runTest {
+        val state = MutableStateFlow(KeyboardState())
+        assertNull(state.postNotice(this, "Speech recognition failed."))
+        state.value = state.value.copy(retrySession = 7uL, retryNotice = state.value.noticed)
+        assertTrue(state.value.offersRetry)
+        val expiry = requireNotNull(state.postNotice(this, "Nothing to paste yet."))
+        assertFalse(state.value.offersRetry)
+        expiry.join()
+        assertTrue(state.value.offersRetry)
+        assertEquals("", state.value.notice)
+    }
+
+    @Test fun onlyTheLatestNoticeCanRestoreTheFailedDictation() {
+        val failed = KeyboardState(retrySession = 7uL, noticed = 1, retryNotice = 1, notice = "Speech recognition failed.")
+        assertTrue(failed.offersRetry)
+        val first = failed.copy(noticed = 2, notice = "Cleaned up.", canUndo = true)
+        val next = first.copy(noticed = 3)
+        assertEquals(next, next.expireNotice(first.noticed))
+        assertFalse(next.offersRetry)
+        assertFalse(next.copy(notice = "The cleanup took too long, so the text was kept.").offersRetry)
+        assertTrue(next.expireNotice(next.noticed).offersRetry)
+        assertEquals(4_000L, noticeMs(next.notice))
+    }
+
     @Test fun aHeldKeyOffersItsAccentsWithTheLetterInItsPlace() {
         for (key in listOf("e", "E", "a", "$", ".")) {
             val choices = KeyboardLayout.choices(key)!!
@@ -116,20 +142,27 @@ class KeyboardPartsTest {
 
     @Test fun aCleanupOfSelectedTextShowsItsStepsAndItsResult() {
         val works = KeyboardState(hasSelection = true, cleaning = true)
+        assertFalse("The voice keys wait.", canStart(works.voicePhase))
+        assertTrue(canStart(KeyboardState().voicePhase))
         for (phase in listOf("idle", "done", "cancelled", "failed")) assertEquals(Strip.Working, strip(works.copy(phase = phase), passing = false, search = false))
         assertEquals("Cleaning up", voiceState(works))
         assertEquals("The microphone cannot start meanwhile.", VoiceGlyph.Busy, voiceLook(works, KeyboardStyle.Light).glyph)
         assertEquals("Cleaned up", barNotice(CLEANED))
+        assertEquals("Cleaning up", voiceState(works.copy(part = 1, parts = 1)))
+        assertEquals("Cleaning up, 2 of 5", voiceState(works.copy(part = 2, parts = 5)))
+        assertEquals(CLEANED, cleanedNotice(kept = 0, parts = 5))
+        assertEquals("Cleaned up. 1 of 5 parts stayed as it was", barNotice(cleanedNotice(kept = 1, parts = 5)))
+        assertEquals("Cleaned up. 2 of 5 parts stayed as they were", barNotice(cleanedNotice(kept = 2, parts = 5)))
         assertEquals(Strip.Notice, strip(KeyboardState(notice = CLEANED), passing = true, search = false))
     }
 
     @Test fun onlyAFinishedCleanupReplacesTheSelectedText() {
-        assertNull(selectionProblem("used", here = true))
-        val missing = selectionProblem("unavailable", here = true)!!
+        assertNull(selectionProblem("used", here = true, installed = true))
+        val missing = selectionProblem("unavailable", here = true, installed = false)!!
         assertEquals("Download a cleanup model in Hushpen", barNotice(missing))
         assertEquals("The notice has a button to the models.", DownloadService.OPEN_MODELS, pageFor(missing))
-        assertNull("Another computer has its own models.", pageFor(selectionProblem("unavailable", here = false)!!))
-        for (outcome in listOf("guard_rejected", "timeout", "error")) assertTrue(outcome, selectionProblem(outcome, here = true)!!.endsWith("so the text was kept."))
+        assertNull("Another computer has its own models.", pageFor(selectionProblem("unavailable", here = false, installed = true)!!))
+        for (outcome in listOf("unavailable", "guard_rejected", "timeout", "error")) assertTrue(outcome, selectionProblem(outcome, here = true, installed = true)!!.endsWith("so the text was kept."))
     }
 
     @Test fun theSearchTypesIntoItsFieldAndNeverIntoTheApp() {

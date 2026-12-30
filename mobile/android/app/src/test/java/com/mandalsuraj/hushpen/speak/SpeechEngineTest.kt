@@ -6,6 +6,9 @@ import com.mandalsuraj.hushpen.core.SpeechSink
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 class SpeechEngineTest {
     private val heart = SystemVoice("kokoro-82m-int8", "af_heart", "Heart", "en-US")
@@ -95,6 +98,47 @@ class SpeechEngineTest {
         assertEquals(TextToSpeech.LANG_MISSING_DATA, engine.load("deu", "DEU", mayWait = true))
         assertEquals(TextToSpeech.LANG_NOT_SUPPORTED, engine.load("hin", "IND", mayWait = true))
         assertArrayEquals(arrayOf("eng", "USA", ""), engine.language)
+    }
+
+    @Test fun aLanguageFromBeforeTheVoicesWereKnownCountsOnlyWithAVoice() {
+        val data = Fake()
+        val engine = SpeechEngine(data)
+        engine.load("hin", "IND", mayWait = false)
+        engine.voices()
+        assertArrayEquals(arrayOf("eng", "", ""), engine.language)
+        val other = SpeechEngine(Fake().also { it.knownVoices = null })
+        other.load("eng", "USA", mayWait = false)
+        other.voices()
+        assertArrayEquals(arrayOf("eng", "USA", ""), other.language)
+    }
+
+    @Test fun aDelayedLanguageReadCannotRestoreAnEarlierChoice() {
+        val entered = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val fake = Fake()
+        val data = object : SpeechEngineData by fake {
+            override val knownVoices: SystemVoices?
+                get() {
+                    if (fake.knownVoices != null && entered.count > 0) {
+                        entered.countDown()
+                        resume.await(3, TimeUnit.SECONDS)
+                    }
+                    return fake.knownVoices
+                }
+        }
+        val engine = SpeechEngine(data)
+        engine.load("eng", "USA", mayWait = false)
+        val german = SystemVoice("german", "de", "German", "de")
+        fake.knownVoices = SystemVoices(listOf(heart, german), heart, setOf("en-US", "de"))
+        val reader = thread { engine.language }
+        try {
+            assertEquals(true, entered.await(3, TimeUnit.SECONDS))
+            engine.load("deu", "DEU", mayWait = true)
+        } finally {
+            resume.countDown()
+            reader.join()
+        }
+        assertArrayEquals(arrayOf("deu", "", ""), engine.language)
     }
 
     @Test fun withoutAVoiceTheOtherAppGetsTheReason() {

@@ -54,6 +54,7 @@ private extension KeyboardPill {
         case .starting: "starting"
         case .listening: "listening"
         case .transcribing: "transcribing"
+        case .cleaning: "cleaning"
         case .inserted: "inserted"
         case let .pasteFailed(copied): "pasteFailed.\(copied)"
         case let .notice(text): "notice.\(text)"
@@ -66,6 +67,7 @@ private extension KeyboardPill {
         case .starting: "Starting"
         case .listening: "Listening"
         case .transcribing: "Transcribing"
+        case .cleaning: "Cleaning up"
         case .inserted: "Inserted"
         case .pasteFailed(copied: true): "Paste failed. Copied to clipboard."
         case .pasteFailed(copied: false): "Paste failed."
@@ -126,11 +128,11 @@ private struct Strip: View {
                 }
                 .padding(.leading, 8)
             }
-        case .transcribing:
+        case .transcribing, .cleaning:
             HStack(spacing: 0) {
-                Part(order: 0) { round("xmark", label: "Cancel dictation", id: "keyboard.cancel", action: model.cancel) }
+                Part(order: 0) { round("xmark", label: pill == .cleaning ? "Cancel cleanup" : "Cancel dictation", id: "keyboard.cancel", action: model.cancel) }
                 Spacer(minLength: 0)
-                Part(order: 1) { text("Transcribing") }
+                Part(order: 1) { text(pill.label) }
                 Spacer(minLength: 0)
             }
         case .inserted:
@@ -173,7 +175,8 @@ private struct Strip: View {
                 tool("arrow.uturn.backward", label: "Undo typing", id: "keyboard.edit.undo", enabled: model.canUndoEdit, action: model.undoEdit)
                 tool("arrow.uturn.forward", label: "Redo typing", id: "keyboard.edit.redo", enabled: model.canRedoEdit, action: model.redoEdit)
                 if model.hasSelection && model.fullAccess {
-                    tool("wand.and.stars", label: "Edit by voice", id: "keyboard.edit.voice") { model.editByVoice { openURL($0) } }
+                    tool("wand.and.sparkles", label: "Clean up", id: "keyboard.edit.cleanup") { model.cleanSelection { openURL($0) } }
+                    tool("waveform.and.mic", label: "Edit by voice", id: "keyboard.edit.voice") { model.editByVoice { openURL($0) } }
                 } else if model.fullAccess {
                     PasteButton(payloadType: String.self) { strings in
                         if let text = strings.first { model.controller?.insertVerbatim(text) }
@@ -381,8 +384,8 @@ struct VoicePill: View {
                     .accessibilityLabel("Finish dictation")
                     .accessibilityValue(look.label)
                     .accessibilityIdentifier("keyboard.finish")
-            case .starting, .transcribing:
-                face(.waiting).accessibilityLabel(model.pill == .starting ? "Starting" : "Transcribing").accessibilityIdentifier("keyboard.busy")
+            case .starting, .transcribing, .cleaning:
+                face(.waiting).accessibilityLabel(model.pill.label).accessibilityIdentifier("keyboard.busy")
             default:
                 DictateLink(model: model) { face(look) }.accessibilityValue(look.label)
             }
@@ -395,7 +398,7 @@ struct VoicePill: View {
         return Capsule()
             .fill(gray ? Palette.waiting : Palette.action)
             .overlay {
-                if model.pill == .starting || model.pill == .transcribing {
+                if model.pill == .starting || model.pill == .transcribing || model.pill == .cleaning {
                     ProgressView().tint(.white)
                 } else {
                     Image(systemName: model.pill == .listening ? "checkmark" : "mic.fill")

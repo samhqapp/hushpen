@@ -195,6 +195,19 @@ final class FlowSessionTests: XCTestCase {
         XCTAssertNil(try store.begin(now: now).selection)
     }
 
+    func testACleanupStaysOneWhenTheAppTakesItAndTheNextDictationIsNone() throws {
+        let session = try store.begin(now: now)
+        XCTAssertThrowsError(try store.edit(id: session.id, selection: String(repeating: "a", count: FlowSessionStore.cleanupLimit + 1), cleanup: true, now: now))
+        try store.edit(id: session.id, selection: "um old words", cleanup: true, now: now)
+        XCTAssertTrue(try store.request(for: session.url, now: now).cleansSelection)
+        try store.complete(id: session.id, text: "Old words.", now: now)
+        XCTAssertEqual(try store.consume(id: session.id, now: now), "Old words.")
+        XCTAssertFalse(try store.begin(now: now).cleansSelection)
+        let edit = try store.begin(now: now)
+        try store.edit(id: edit.id, selection: "old words", now: now)
+        XCTAssertFalse(try store.request(for: edit.url, now: now).cleansSelection)
+    }
+
     func testCancelledSessionResumesOnlyBeforeReplacement() throws {
         let session = try store.begin(now: now)
         _ = try store.request(for: session.url, now: now)

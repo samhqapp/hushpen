@@ -38,8 +38,8 @@ pub fn run(root: &Path, args: &[String]) -> Result<(), String> {
         if options.native {
             // llama-cpp-sys-2 turns GGML_NATIVE on only for this flag. Without it, ggml gets no
             // AVX2/FMA/F16C on x86 and plain armv8-a (no dot product) on arm64: cleanup ran
-            // twice as slow on oci2 (a sentence 0.96 s, native 0.48 s). lin1 (x86) kept its
-            // 0.52 s median; only its slowest jobs got faster.
+            // twice as slow on an arm64 server (a sentence 0.96 s, native 0.48 s). On x86, the
+            // 0.52 s median stayed the same; only its slowest jobs got faster.
             cargo.env("RUSTFLAGS", "-C target-cpu=native");
         }
         cargo.current_dir(root).args([

@@ -1,10 +1,9 @@
+use crate::cancels::{Cancels, Watch};
 use crate::downloads::{self, Downloads};
 use crate::{DownloadProgress, MobileError, lock};
-use hushpen_audio::voice_clip::Clip;
 use hushpen_core::catalog::{self, ModelEntry, ModelKind};
 use hushpen_core::endpoint::key_is_valid;
 use hushpen_core::error::MODEL_ACCESS_NEEDED;
-use hushpen_core::neutts::Reference;
 use hushpen_core::tts_protocol::TtsEngine;
 use hushpen_core::{kokoro, language, neutts, phonon};
 use hushpen_engine::{
@@ -16,10 +15,9 @@ use hushpen_store::voices::{Library, VoiceEntry};
 use hushpen_tts::backend::Backend;
 use hushpen_tts::server::ServerConfig;
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const PIECE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -54,16 +52,8 @@ pub struct VoiceChoice {
     pub language: String,
 }
 
-/// A recording that a voice can be made from. Its file is 24 kHz; the speech engine takes only
-/// 16 kHz, so the app transcribes a copy at that rate.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct VoiceClip {
-    pub duration_ms: u64,
-    /// The speech was longer than a voice needs, so only its start is kept.
-    pub cut: bool,
-}
-
-/// A voice that the person made from a recording. It is only on this phone.
+/// A voice that the person made from a recording with an earlier version. It is only on this
+/// phone. New voices are made on a computer.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ClonedVoice {
     /// Also the id in [`Speaker::voices`] of NeuTTS and the voice for [`Speaker::speak`].
@@ -74,13 +64,6 @@ pub struct ClonedVoice {
     /// The recording it was made from, a WAV file.
     pub clip_path: String,
     pub duration_ms: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct NewVoice {
-    pub voice: ClonedVoice,
-    /// What could be better about the recording, in words for the person. The voice works anyway.
-    pub warning: Option<String>,
 }
 
 #[uniffi::export(with_foreign)]
@@ -95,7 +78,7 @@ pub struct Speaker {
     client: TtsClient,
     loaded: Mutex<Option<String>>,
     speaking: Mutex<()>,
-    stop: AtomicBool,
+    stops: Cancels,
     downloads: Downloads,
 }
 
@@ -141,29 +124,20 @@ impl Speaker {
             .collect()
     }
 
-    /// The parts of a voice model that only some people need, such as the one that makes voices
-    /// and the Japanese dictionary. They download and delete like a model.
+    /// The parts of a voice model that only some people need, such as the Japanese dictionary.
+    /// They download and delete like a model. The phone apps make no voices, so the part for that
+    /// shows only where it is downloaded already.
     pub fn extras(&self, model_id: String) -> Vec<VoiceModel> {
         catalog::embedded()
             .voice_extras
             .iter()
             .filter(|entry| entry.voice_folder() == model_id)
+            .filter(|entry| entry.id != neutts::ENCODER_ID || self.ready(entry))
             .map(|entry| self.model(entry))
             .collect()
     }
 
-    /// What must be downloaded before a voice can be made from a recording: NeuTTS, its voice
-    /// encoder, or nothing.
-    pub fn missing_for_cloning(&self) -> Vec<VoiceModel> {
-        [neutts::MODEL_ID, neutts::ENCODER_ID]
-            .into_iter()
-            .filter_map(|id| entry(id).ok())
-            .filter(|entry| !self.ready(entry))
-            .map(|entry| self.model(entry))
-            .collect()
-    }
-
-    /// The languages a recording can be in, by code and English name.
+    /// The languages of the voices a person made, by code and English name.
     pub fn voice_languages(&self) -> Vec<VoiceChoice> {
         neutts::LANGUAGES
             .iter()
@@ -175,78 +149,7 @@ impl Speaker {
             .collect()
     }
 
-    /// Reads a take of the microphone or an audio file, removes the quiet around the speech, and
-    /// writes at most 8 s of it to `clip_path` as a WAV file. The error is for the person.
-    pub fn make_clip(
-        &self,
-        source_path: String,
-        clip_path: String,
-    ) -> Result<VoiceClip, MobileError> {
-        let (source, dest) = (Path::new(&source_path), Path::new(&clip_path));
-        if !source.is_absolute() || !dest.is_absolute() {
-            return Err(MobileError::invalid("the paths must be absolute"));
-        }
-        let clip = Clip::read(source).map_err(MobileError::failed)?;
-        clip.write(dest).map_err(MobileError::failed)?;
-        Ok(VoiceClip {
-            duration_ms: clip.duration_ms(),
-            cut: clip.cut,
-        })
-    }
-
-    /// Makes a voice from a clip of [`Speaker::make_clip`]. `transcript` is every word in it and
-    /// `language` a code of [`Speaker::voice_languages`]. It takes a few seconds, and everything
-    /// stays on the phone. The error is for the person.
-    pub fn make_voice(
-        &self,
-        name: String,
-        transcript: String,
-        language: String,
-        clip_path: String,
-    ) -> Result<NewVoice, MobileError> {
-        let reference = Reference::new(&transcript, &language).map_err(MobileError::invalid)?;
-        let library = self.library();
-        library
-            .check_name(&name, None)
-            .map_err(|problem| MobileError::invalid(problem.text()))?;
-        if let Some(missing) = self.missing_for_cloning().first() {
-            return Err(MobileError::failed(format!(
-                "Download {} first.",
-                missing.name
-            )));
-        }
-        let clip = Clip::read(Path::new(&clip_path)).map_err(MobileError::failed)?;
-        let _speaking = self
-            .speaking
-            .try_lock()
-            .map_err(|_| MobileError::failed("Stop reading aloud first."))?;
-        // The model loads again for this, and a phone has no room for two.
-        self.unload();
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |time| u64::try_from(time.as_millis()).unwrap_or(0));
-        let draft = library
-            .begin(&name, reference, clip.duration_ms(), now)
-            .map_err(MobileError::failed)?;
-        clip.write(&draft.folder().join(neutts::CLIP_FILE))
-            .map_err(MobileError::failed)?;
-        let dir = self.data.join("models/tts").join(neutts::MODEL_ID);
-        let warnings = hushpen_tts::neutts::make_voice(
-            &hushpen_tts::runtime::neutts_path(),
-            &dir,
-            &dir.join(neutts::ENCODER_FILE),
-            draft.folder(),
-            crate::threads::auto_threads(),
-        )
-        .map_err(MobileError::failed)?;
-        let voice = draft.finish().map_err(MobileError::failed)?;
-        Ok(NewVoice {
-            voice: self.cloned(voice),
-            warning: neutts::warning(warnings).map(str::to_owned),
-        })
-    }
-
-    /// The voices the person made, oldest first.
+    /// The voices the person made with an earlier version, oldest first.
     pub fn cloned_voices(&self) -> Vec<ClonedVoice> {
         let voices = self.library().list().into_iter();
         voices.map(|voice| self.cloned(voice)).collect()
@@ -397,6 +300,27 @@ impl Speaker {
         speed: f32,
         sink: Arc<dyn SpeechSink>,
     ) -> Result<(), MobileError> {
+        self.speak_since(self.stop_generation(), model_id, text, voice, speed, sink)
+    }
+
+    /// Capture before registering the playback stop handler.
+    pub fn stop_generation(&self) -> u64 {
+        self.stops.watch().generation()
+    }
+
+    pub fn speak_since(
+        &self,
+        generation: u64,
+        model_id: String,
+        text: String,
+        voice: Option<String>,
+        speed: f32,
+        sink: Arc<dyn SpeechSink>,
+    ) -> Result<(), MobileError> {
+        let stops = self.stops.watch();
+        if stops.generation() != generation {
+            return Ok(());
+        }
         let text = text.trim();
         if text.is_empty() || text.len() > TEXT_MAX {
             return Err(MobileError::invalid(
@@ -411,11 +335,13 @@ impl Speaker {
             .speaking
             .try_lock()
             .map_err(|_| MobileError::failed("Read aloud is already speaking."))?;
-        self.stop.store(false, Ordering::Release);
         if !self.ready(entry) {
             return Err(MobileError::failed("Download this voice first."));
         }
-        self.load(entry)?;
+        self.load(entry, stops)?;
+        if stops.cancelled() {
+            return Ok(());
+        }
         // A voice kept from another model falls back to the default voice of this one.
         let voices = self.voices(model_id);
         let voice = voice
@@ -427,11 +353,12 @@ impl Speaker {
                     .map_or(id, |folder| folder.to_string_lossy().into_owned()),
                 _ => id,
             });
-        self.play(text, voice.as_deref(), speed.clamp(0.5, 2.0), &*sink)
+        let speed = speed.clamp(0.5, 2.0);
+        self.play(text, voice.as_deref(), speed, stops, &*sink)
     }
 
     pub fn stop(&self) {
-        self.stop.store(true, Ordering::Release);
+        self.stops.cancel();
     }
 
     pub fn unload(&self) {
@@ -466,7 +393,7 @@ impl Speaker {
             client,
             loaded: Mutex::new(None),
             speaking: Mutex::new(()),
-            stop: AtomicBool::new(false),
+            stops: Cancels::new(),
             downloads: Downloads::default(),
         })
     }
@@ -477,8 +404,12 @@ impl Speaker {
         text: &str,
         voice: Option<&str>,
         speed: f32,
+        stops: Watch<'_>,
         sink: &dyn SpeechSink,
     ) -> Result<(), MobileError> {
+        if stops.cancelled() {
+            return Ok(());
+        }
         let make = |piece: &str| {
             self.client.run(TtsWork {
                 text: piece.to_owned(),
@@ -489,7 +420,7 @@ impl Speaker {
         let mut pieces = hushpen_speech::text::chunks_within(text, PIECE_BYTES).into_iter();
         let mut jobs: VecDeque<_> = pieces.by_ref().take(PIECES_AHEAD).map(make).collect();
         while let Some(job) = jobs.front() {
-            let played = self.play_piece(job, sink);
+            let played = self.play_piece(job, stops, sink);
             if !matches!(played, Ok(true)) {
                 jobs.iter().for_each(TtsJobHandle::cancel);
                 jobs.iter().for_each(drain);
@@ -502,9 +433,14 @@ impl Speaker {
     }
 
     /// Hands the audio of one piece to `sink`. False when the person stopped it.
-    fn play_piece(&self, job: &TtsJobHandle, sink: &dyn SpeechSink) -> Result<bool, MobileError> {
+    fn play_piece(
+        &self,
+        job: &TtsJobHandle,
+        stops: Watch<'_>,
+        sink: &dyn SpeechSink,
+    ) -> Result<bool, MobileError> {
         let mut deadline = Instant::now() + PIECE_TIMEOUT;
-        while !self.stop.load(Ordering::Acquire) {
+        while !stops.cancelled() {
             match job.next(STOP_CHECK) {
                 Some(TtsReply::Progress(audio)) => {
                     let pcm = audio
@@ -579,9 +515,9 @@ impl Speaker {
         downloads::ready(&self.dir(entry), &entry.files)
     }
 
-    fn load(&self, entry: &ModelEntry) -> Result<(), MobileError> {
+    fn load(&self, entry: &ModelEntry, stops: Watch<'_>) -> Result<(), MobileError> {
         let mut loaded = lock(&self.loaded);
-        if loaded.as_deref() == Some(entry.id.as_str()) {
+        if stops.cancelled() || loaded.as_deref() == Some(entry.id.as_str()) {
             return Ok(());
         }
         let engine = TtsEngine::of_model(&entry.id)
@@ -590,7 +526,16 @@ impl Speaker {
             threads: crate::threads::auto_threads(),
             ..TtsSpec::new(engine, self.dir(entry))
         };
-        match self.client.load_model(spec).wait_timeout(LOAD_TIMEOUT) {
+        *loaded = None;
+        let load = self.client.load_model(spec);
+        let answer = stops.wait(LOAD_TIMEOUT, |time| load.wait_timeout(time));
+        if stops.cancelled() || answer.is_none() {
+            self.client.unload();
+            if stops.cancelled() {
+                return Ok(());
+            }
+        }
+        match answer {
             Some(Ok(_)) => {
                 *loaded = Some(entry.id.clone());
                 Ok(())
@@ -713,7 +658,9 @@ mod tests {
             pieces: pieces.len(),
             heard: Mutex::default(),
         };
-        speaker.play(text.trim(), None, 1.0, &player).unwrap();
+        speaker
+            .play(text.trim(), None, 1.0, speaker.stops.watch(), &player)
+            .unwrap();
         assert!(pieces.len() > PIECES_AHEAD);
         assert_eq!(*lock(&said), pieces);
         let lengths: Vec<_> = pieces.iter().map(|piece| piece.len()).collect();
@@ -727,7 +674,8 @@ mod tests {
         let (speaker, said) = fake_speaker(folder.path());
         let text = "forever ".repeat(60);
         thread::scope(|scope| {
-            let playing = scope.spawn(|| speaker.play(text.trim(), None, 1.0, &Silent));
+            let playing = scope
+                .spawn(|| speaker.play(text.trim(), None, 1.0, speaker.stops.watch(), &Silent));
             while lock(&said).is_empty() {
                 thread::sleep(Duration::from_millis(2));
             }
@@ -739,19 +687,97 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_before_entry_or_during_a_cold_load_releases_playback() {
+        struct Slow(std::sync::mpsc::Sender<()>, Said);
+        impl Backend for Slow {
+            fn load(&self, _: &LoadSpec) -> Result<Box<dyn Session>, LoadError> {
+                self.0.send(()).unwrap();
+                thread::sleep(Duration::from_secs(2));
+                Ok(Box::new(FakeVoice(Arc::clone(&self.1))))
+            }
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let log = EngineLog::open_scoped(&folder.path().join("tts.log"), "tts").unwrap();
+        let (send, started) = std::sync::mpsc::channel();
+        let said = Said::default();
+        let speaker = Speaker::start(
+            folder.path().to_owned(),
+            u64::MAX,
+            log,
+            Arc::new(Slow(send, Arc::clone(&said))),
+        );
+        let model = entry(kokoro::MODEL_ID).unwrap();
+        for file in &model.files {
+            let path = speaker.dir(model).join(&file.file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::File::create(&path)
+                .unwrap()
+                .set_len(file.bytes)
+                .unwrap();
+            model_files::write_stamp(&path, &file.sha256).unwrap();
+        }
+        let generation = speaker.stop_generation();
+        speaker.stop();
+        speaker
+            .speak_since(
+                generation,
+                model.id.clone(),
+                "Hello.".into(),
+                None,
+                1.0,
+                Arc::new(Silent),
+            )
+            .unwrap();
+        assert!(started.try_recv().is_err());
+        thread::scope(|scope| {
+            let job = scope.spawn(|| {
+                speaker.speak(
+                    model.id.clone(),
+                    "Hello.".into(),
+                    None,
+                    1.0,
+                    Arc::new(Silent),
+                )
+            });
+            started.recv_timeout(Duration::from_secs(5)).unwrap();
+            let at = Instant::now();
+            speaker.stop();
+            job.join().unwrap().unwrap();
+            assert!(at.elapsed() < Duration::from_secs(1));
+            assert!(speaker.speaking.try_lock().is_ok());
+            assert!(lock(&speaker.loaded).is_none());
+        });
+        assert!(lock(&said).is_empty());
+        speaker.shutdown();
+    }
+
+    #[test]
+    fn a_stop_before_the_first_word_is_not_forgotten() {
+        let folder = tempfile::tempdir().unwrap();
+        let (speaker, said) = fake_speaker(folder.path());
+        let stops = speaker.stops.watch();
+        speaker.stop();
+        speaker.play("Hello.", None, 1.0, stops, &Silent).unwrap();
+        assert!(lock(&said).is_empty());
+        speaker.shutdown();
+    }
+
+    #[test]
     fn the_next_text_needs_no_new_worker_after_a_stop_that_was_heard_late() {
         let folder = tempfile::tempdir().unwrap();
         let (speaker, said) = fake_speaker(folder.path());
         thread::scope(|scope| {
-            let playing = scope.spawn(|| speaker.play("deaf", None, 1.0, &Silent));
+            let playing =
+                scope.spawn(|| speaker.play("deaf", None, 1.0, speaker.stops.watch(), &Silent));
             while lock(&said).is_empty() {
                 thread::sleep(Duration::from_millis(2));
             }
             speaker.stop();
             playing.join().unwrap().unwrap();
         });
-        speaker.stop.store(false, Ordering::Release);
-        speaker.play("Hello.", None, 1.0, &Silent).unwrap();
+        speaker
+            .play("Hello.", None, 1.0, speaker.stops.watch(), &Silent)
+            .unwrap();
         assert_eq!(*lock(&said), ["deaf", "Hello."]);
         assert_eq!(speaker.client.status().restarts, 0);
         speaker.shutdown();
@@ -784,31 +810,12 @@ mod tests {
         let data = folder.path().to_string_lossy().into_owned();
         let speaker = Speaker::new(data).unwrap();
         let model = || neutts::MODEL_ID.to_owned();
-        let missing: Vec<_> = speaker.missing_for_cloning();
-        assert_eq!(missing.len(), 2);
-        assert!(missing.iter().all(|part| part.gated && !part.ready));
         let refused = speaker.download(model(), None, None).unwrap_err();
         assert!(refused.to_string().starts_with(MODEL_ACCESS_NEEDED));
 
-        let take = folder.path().join("take.wav");
-        let tone: Vec<f32> = (0..24_000 * 3)
-            .map(|n| 0.3 * (n as f32 * 0.06).sin())
-            .collect();
-        hushpen_audio::write_wav(&take, 24_000, &tone).unwrap();
-        let path = |path: &Path| path.to_string_lossy().into_owned();
-        let clip = folder.path().join("clip.wav");
-        let made = speaker.make_clip(path(&take), path(&clip)).unwrap();
-        assert!((2_900..=3_000).contains(&made.duration_ms) && !made.cut);
-        let make =
-            |words: &str| speaker.make_voice("Me".into(), words.into(), "en".into(), path(&clip));
-        assert!(make(" ").unwrap_err().to_string().contains("words"));
-        let refused = make("Hello there.").unwrap_err();
-        assert_eq!(refused.to_string(), "Download NeuTTS Mini 1 first.");
-        assert!(speaker.cloned_voices().is_empty());
-
-        let reference = Reference::new("Hello there.", "en").unwrap();
+        let reference = neutts::Reference::new("Hello there.", "en").unwrap();
         let draft = speaker.library().begin("Me", reference, 3_000, 1).unwrap();
-        std::fs::copy(&clip, draft.folder().join(neutts::CLIP_FILE)).unwrap();
+        std::fs::write(draft.folder().join(neutts::CLIP_FILE), b"c").unwrap();
         std::fs::write(draft.folder().join(neutts::VOICE_FILE), b"v").unwrap();
         let id = draft.finish().unwrap().id;
         let voices = speaker.voices(model());

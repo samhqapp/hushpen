@@ -22,12 +22,14 @@ internal class TextAround {
 
     /** Where each key put the cursor, until the app confirms it. */
     private val passed = ArrayDeque<Int>()
+    private val replacements = ArrayDeque<Pair<Int, Int>>()
 
     /** False while the app may still refuse what the last keys did, such as an emoji too many for a full field. */
     val settled get() = passed.isEmpty()
 
     /** The cursor may already be somewhere else than the field said when it started. */
-    private var old = false
+    var old = false
+        private set
 
     /** [whole] when the text goes to the edge of the field, so there is no more to ask for. */
     private class Side(val text: String, val whole: Boolean) {
@@ -41,12 +43,18 @@ internal class TextAround {
 
     private fun Side?.known(reach: Int) = this?.takeIf { it.whole || it.text.length >= reach }?.text
 
-    /** The app's answer to a question for [ASK] characters, asked when [change] was [since]. */
-    fun learnBefore(answer: CharSequence?, since: Int) {
+    /**
+     * The app's answer to a question for [ASK] characters, asked when [change] was [since]. [chosen] is the length of
+     * the text the app said is selected at the same time, so an old place can become the selection it really is.
+     */
+    fun learnBefore(answer: CharSequence?, since: Int, chosen: Int = 0) {
         if (since != change) return
-        // All the text before the cursor is as long as its place.
+        // All the text before the cursor is as long as its place, and a selection goes on from there.
         // shortcut: with ASK characters or more before it an old place stays until the app's next report, ask the app for the place when Undo fails there
-        if (old && start >= 0 && !selected && answer != null && answer.length < ASK) open(answer.length, answer.length)
+        if (old && start >= 0 && answer != null && answer.length < ASK) {
+            if (chosen > 0) open(answer.length, answer.length + chosen)
+            else if (!selected) open(answer.length, answer.length)
+        }
         left = side(answer)
     }
 
@@ -58,6 +66,18 @@ internal class TextAround {
     private fun side(answer: CharSequence?) = if (start < 0 || answer == null) null else Side(answer.toString(), answer.length < ASK)
 
     fun open(start: Int, end: Int, old: Boolean = false) {
+        replacements.clear()
+        reset(start, end, old)
+    }
+
+    /** A batch can be acknowledged after several more parts have already been placed. */
+    fun placed(from: Int, to: Int) {
+        val range = minOf(from, to) to maxOf(from, to)
+        if (replacements.lastOrNull() != range) replacements.addLast(range)
+        reset(from, to, false)
+    }
+
+    private fun reset(start: Int, end: Int, old: Boolean) {
         this.start = start
         this.end = end
         this.old = old
@@ -120,6 +140,14 @@ internal class TextAround {
      * only a part of the text.
      */
     fun reported(newStart: Int, newEnd: Int) {
+        if (replacements.isNotEmpty()) {
+            val index = replacements.indexOf(minOf(newStart, newEnd) to maxOf(newStart, newEnd))
+            if (index >= 0) {
+                repeat(index + 1) { replacements.removeFirst() }
+                return
+            }
+            replacements.clear()
+        }
         val place = if (newStart == newEnd) passed.indexOf(newStart) else -1
         if (place >= 0) {
             repeat(place + 1) { passed.removeFirst() }

@@ -211,15 +211,14 @@ workspace tests, dependency checks, and all four program version checks.
 
 ## Linux checks and release test install
 
-Use the closer of `ssh oci1` and `ssh oci2`. Oci2 is selected: 0.46 s versus
-3.25 s. Run Linux clippy and changed-crate tests in `hushpen-val:noble` there.
-The permanent checkout is `/mnt/sdb/data/hushpen/repo`; reuse
+Run Linux clippy and changed-crate tests in `hushpen-val:noble` on a Linux test
+host. Set `HUSHPEN_TEST_HOST` to its SSH alias. Keep a reusable checkout under `<data-root>/repo` and reuse
 `target/linux-arm64` and `cache/{cargo,rustup,tmp}` under the same data root.
 
-Before a major or minor release is complete, run:
+Before a major or minor release is complete, substitute the remote checkout path and run:
 
 ```sh
-ssh oci2 'cd /mnt/sdb/data/hushpen/repo && bash packaging/linux/install-on-test-host.sh'
+ssh "$HUSHPEN_TEST_HOST" 'cd /path/to/data/repo && bash packaging/linux/install-on-test-host.sh'
 ```
 
 The host needs the read-only key `~/.ssh/samhq-telemetry-rs_deploy` and GitHub's
@@ -233,7 +232,7 @@ First installation is required. Patch-only changes skip the build; use
 `--force` for a requested patch install. `--skip-build` installs already built
 packages from that version's download folder after verification.
 
-Oci2 has no desktop. The installer checks package contents, checksums,
+A headless Linux test host has no desktop. The installer checks package contents, checksums,
 versions, and the desktop entry. It skips desktop startup, tray, global
 keys, microphone, and paste checks. Run UI-only checks in the Xvfb container
 with the existing harness. The native `hushpen-host` user service is the
@@ -246,12 +245,13 @@ and connects through `ssh -L` to that port instead, so the server needs only
 SSH open. The device row then says "Through SSH".
 
 The real-host test covers add, re-add, a health probe, a restart after the
-ssh child is killed, and one speech job through the tunnel:
+ssh child is killed, and one speech job through the tunnel. Set `HUSHPEN_TEST_KEY`
+to the path of the scratch key for this test.
 
 ```sh
-HUSHPEN_SSH_TEST_HOST=oci2 \
+HUSHPEN_SSH_TEST_HOST="$HUSHPEN_TEST_HOST" \
 HUSHPEN_SSH_TEST_BUNDLES=/Applications/Hushpen.app/Contents/Resources/host \
-HUSHPEN_SSH_TEST_KEY=<scratch key file> HUSHPEN_SSH_TEST_MODEL=ggml-base-q5_1.bin \
+HUSHPEN_SSH_TEST_KEY="$HUSHPEN_TEST_KEY" HUSHPEN_SSH_TEST_MODEL=ggml-base-q5_1.bin \
 cargo test -p hushpen-app --lib ssh_setup_pairs_a_real_host -- --ignored --nocapture
 ```
 `specs/decisions.md` D-02 names the retained setup.
@@ -292,9 +292,9 @@ cargo xtask package-host --target linux-x64
 
 Use `linux-arm64` on arm64. `--out <folder>` changes the destination;
 `--skip-build` packages existing Release binaries. `--native` builds for the
-build machine's own CPU into `dist/host-<target>-native`, for our own fixed
-servers (lin1, oci2). On oci2 (arm64) AI cleanup runs about 2x faster, because
-the portable llama.cpp build has no dot product there. On lin1 (x86) the
+build machine's own CPU into `dist/host-<target>-native`, for fixed
+servers. On an arm64 server AI cleanup runs about 2x faster, because
+the portable llama.cpp build has no dot product there. On an x86 server the
 median stayed the same and only the slowest jobs got faster. A
 native archive can crash on another CPU, so it never ships. The archive includes
 `hushpen-host`, `hushpen-asr`, `hushpen-llm`, the speech detector, the user
@@ -326,8 +326,11 @@ for native build and emulator checks.
 ## iOS archive and owner upload
 
 `mobile/ios/project.yml` owns the Release archive configuration for team
-`GF57JXJF5A`. The app embeds `HushpenKeyboard.appex`; the extension links no
-Rust engine. Both targets share `group.com.mandalsuraj.hushpen`.
+`GF57JXJF5A`. The app embeds four extensions: `HushpenKeyboard.appex`,
+`HushpenVoices.appex` (the voices for iOS), `HushpenSpeak.appex` (the Share sheet
+action) and `HushpenActivity.appex` (the Live Activity). Only the app and the
+voices link the Rust core. The app, the keyboard, the voices and the Share sheet
+action share `group.com.mandalsuraj.hushpen`.
 
 Build the core and generate the project, then check an unsigned device archive:
 
@@ -347,14 +350,14 @@ cannot be uploaded. No archive command here uploads a build or creates an app re
 The owner must complete these steps before App Store or TestFlight distribution:
 
 1. Sign in to [Apple Developer](https://developer.apple.com/account/) with team `GF57JXJF5A`.
-2. Register explicit App IDs `com.mandalsuraj.hushpen` and `com.mandalsuraj.hushpen.keyboard` if absent.
-3. Register `group.com.mandalsuraj.hushpen` and enable it for both App IDs.
+2. Register the explicit App ID `com.mandalsuraj.hushpen` and the same name with `.keyboard`, `.voices`, `.speak` and `.activity` if absent.
+3. Register `group.com.mandalsuraj.hushpen` and enable it for all of them except `.activity`.
 4. In [App Store Connect](https://appstoreconnect.apple.com/), accept any required agreements as the Account Holder.
 5. Open Apps, click `+`, and select New App.
 6. Select iOS, name `Hushpen`, primary language English (U.S.), and bundle ID `com.mandalsuraj.hushpen`.
 7. Set SKU `hushpen-ios`, choose the required User Access, and click Create.
-8. Set a new `CURRENT_PROJECT_VERSION` in `project.yml` for each upload, then regenerate the project.
-9. Confirm signing profiles for both targets include the App Group and use the selected team.
+8. Set a new `CURRENT_PROJECT_VERSION` in `project.yml` for each upload, then regenerate the project. The version itself comes from `Cargo.toml`.
+9. Confirm the signing profiles of the app and its extensions use the selected team, and include the App Group for all except `.activity`.
 10. Repeat the archive command without `CODE_SIGNING_ALLOWED=NO`, using authorized distribution signing.
 11. In Xcode's Archives organizer, select Hushpen, then Distribute App, App Store Connect, and Upload.
 12. Review signing, profiles, and entitlements before the final Upload action.

@@ -13,6 +13,14 @@
   Hugging Face first, and Hushpen shows the steps.
 - **Word suggestions on the Android keyboard.** Up to three words from the
   phone's spell checker show over the keys. Turn them off in Keyboard Settings.
+- **Clean up selected text on the iPhone.** Select text and tap the new cleanup
+  button on the Hushpen keyboard. The cleaned text takes the place of the old
+  one, and Undo brings the old one back. It takes up to 20,000 characters, needs
+  a cleanup model, does not use the microphone, and works while Text Cleanup is
+  off.
+- **Hushpen voices in every iPhone and iPad app.** Turn on Speak Selection in iOS
+  Settings, under Accessibility and Read & Speak, choose a Hushpen voice there,
+  and tap Speak over any selected text. Hushpen is in the Share sheet, too.
 - **More of Hushpen on the iPhone.** A custom dictionary, cleanup presets, your
   own server, pairing with a computer by its code, history export, and editing
   selected text by voice.
@@ -61,8 +69,10 @@
   transcribe it, change text by voice, and use the models of a paired computer or
   an online service.
 - **Clean up text you select on Android.** Select text and tap the cleanup tool in
-  the Hushpen keyboard. The cleaned text takes its place, and Undo brings yours
-  back. It also works while cleanup after dictation is off, and it needs a
+  the Hushpen keyboard. A long text is cleaned part by part: each part takes its
+  place as soon as it is ready, and the bar counts them, such as "2 of 5". A part
+  that fails keeps your words, Cancel keeps the finished ones, and Undo brings
+  all of your text back. It also works while cleanup after dictation is off, and it needs a
   cleanup model, a paired computer, or an online model.
 - **A new iPhone and iPad keyboard.** It has the keys of Apple's keyboard on every
   screen size, and a touch between two keys always types one of them. The bar
@@ -88,8 +98,7 @@
   calendar shows your streak, and the trends cover 30 days.
 - **Search in Settings.** On Android and iPhone, a field at the top finds each
   setting by its name.
-- **More speech models on Android.** Whisper Base, Small, and Large v3 Turbo,
-  Parakeet TDT CTC 110M, Parakeet v3, Cohere Transcribe 2 Nano, and Nemotron
+- **More speech models on Android.** Whisper Base and Small, Parakeet TDT CTC 110M, Parakeet v3, Cohere Transcribe 2 Nano, and Nemotron
   Unified. Cohere Transcribe 2 Nano is the suggested model.
 
 ### Improved
@@ -104,6 +113,8 @@
   **1.6 s** for 5 seconds of speech on a Galaxy Tab S9 FE, down from **2.2 s**.
 - Speech and text cleanup are faster on Android phones with only two fast cores.
   The slow cores no longer hold up the fast ones.
+- Text cleanup on Android no longer waits for the keyboard's own animations, which
+  could stop it at its time limit.
 - Cohere Transcribe 2 Nano and Nemotron Labs Unified ASR take about 18% less time
   on an ARM Linux computer with 4 equal cores and no GPU.
 - The iPhone app loads the speech model while you talk, so the text comes sooner.
@@ -150,6 +161,11 @@
 
 ### Fixed
 
+- A dictation of some minutes finishes on an iPhone while you use another app.
+  With a slow speech model the recording goes to Notes and becomes text there.
+- Downloads on iPhone and iPad go on while you use another app and show how far
+  they are.
+- A double tap on a word right after a dictation selects it on iPhone and iPad.
 - AI cleanup works on long dictations on phones. A text over about 1500
   characters did not fit the cleanup model and got only the basic rules.
 - Every key vibrates on Android phones. On Android 13 and later that includes
@@ -161,6 +177,16 @@
   up to 5 seconds of sound until the phone has time for it.
 - On phones, the next dictation, cleanup, or read aloud starts right after you
   stop the one before. It could wait up to **30 seconds**.
+- Cancel really stops a text cleanup on phones, also in its first moment, while
+  the model loads, and with the phone's own model. Before, the model could work on
+  or stay in memory.
+- The Android keyboard asks you to download a cleanup model only when there is
+  none. When the model is busy or needs more free memory, it says that.
+- When an online model cannot clean up the text you selected, the Android keyboard
+  says why, such as a refused API key or a wrong address.
+- Turning the phone while the Android keyboard cleans up selected text no longer
+  ends the cleanup, and the same words in another place are never changed.
+- Stop works at once when Read Aloud has just started on a phone.
 - On phones, speech that is being turned into text is no longer lost when the
   phone pauses Hushpen in the background.
 - A failed download on a phone says why in plain words, such as too little free

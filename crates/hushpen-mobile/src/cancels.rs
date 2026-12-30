@@ -36,6 +36,10 @@ pub(crate) struct Watch<'a> {
 }
 
 impl Watch<'_> {
+    pub(crate) fn generation(&self) -> u64 {
+        self.start as u64
+    }
+
     pub(crate) fn cancelled(&self) -> bool {
         self.count.load(Ordering::Acquire) != self.start
     }
@@ -48,7 +52,7 @@ impl Watch<'_> {
     ) -> Option<T> {
         let began = Instant::now();
         while !self.cancelled() && began.elapsed() < limit {
-            let answer = poll(POLL);
+            let answer = poll(POLL.min(limit.saturating_sub(began.elapsed())));
             if answer.is_some() {
                 return answer;
             }

@@ -4,7 +4,59 @@ import UIKit
 @main
 struct HushpenKeyboardTestHostApp: App {
     var body: some Scene {
-        WindowGroup { PlaceholderEditor() }
+        WindowGroup {
+            if let text = ProcessInfo.processInfo.environment["EDITOR_TEXT"] { SelectedTextPage(text: text) }
+            else if ProcessInfo.processInfo.arguments.contains("selection") { SelectionPage() } else { PlaceholderEditor() }
+        }
+    }
+}
+
+/// A given text and a button that selects all of it, however long it is.
+struct SelectedTextPage: UIViewControllerRepresentable {
+    let text: String
+
+    func makeUIViewController(context: Context) -> UIViewController {
+        let page = UIViewController(), view = UITextView()
+        view.font = .preferredFont(forTextStyle: .body)
+        view.text = text
+        view.accessibilityIdentifier = "editor.text"
+        let select = UIButton(configuration: .plain(), primaryAction: UIAction(title: "Select everything") { _ in
+            view.becomeFirstResponder()
+            // Or only the given part of the text.
+            let all = view.text as NSString
+            view.selectedRange = ProcessInfo.processInfo.environment["EDITOR_SELECTION"].map { all.range(of: $0) } ?? NSRange(location: 0, length: all.length)
+        })
+        let stack = UIStackView(arrangedSubviews: [select, view])
+        stack.axis = .vertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        page.view.backgroundColor = .systemBackground
+        page.view.addSubview(stack)
+        let safe = page.view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: safe.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            view.heightAnchor.constraint(equalToConstant: 260),
+        ])
+        return page
+    }
+
+    func updateUIViewController(_ page: UIViewController, context: Context) {}
+}
+
+/// Two texts to select words in: one that stays where it is when the keyboard opens, and one that has to move up for it.
+struct SelectionPage: View {
+    @State private var selection = ""
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            LongEditor(name: "editor.long", selection: $selection).frame(height: 120)
+            Text(selection).font(.caption).lineLimit(1).accessibilityIdentifier("editor.selection")
+            Button("Close keyboard") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+            Spacer()
+            LongEditor(name: "editor.low", selection: $selection).frame(height: 120)
+        }
+        .padding()
     }
 }
 
@@ -34,6 +86,39 @@ struct PlaceholderEditor: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidChangeFrameNotification)) { note in
             guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
             keyboard = "\(frame.height)"
+        }
+    }
+}
+
+/// A text with words to select. It says what is selected now, and every change since the last cursor.
+private struct LongEditor: UIViewRepresentable {
+    let name: String
+    @Binding var selection: String
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.font = .preferredFont(forTextStyle: .body)
+        view.text = "Yesterday afternoon seven friendly neighbours planted several beautiful flowers beside the railway station. Another gardener brought plenty of water."
+        view.accessibilityIdentifier = name
+        view.delegate = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {}
+
+    func makeCoordinator() -> Reporter { Reporter { selection = $0 } }
+
+    final class Reporter: NSObject, UITextViewDelegate {
+        private let report: (String) -> Void
+        private var changes: [String] = []
+        init(report: @escaping (String) -> Void) { self.report = report }
+
+        func textViewDidChangeSelection(_ view: UITextView) {
+            let range = view.selectedRange
+            let words = range.length == 0 ? "" : (view.text as NSString).substring(with: range)
+            if range.length == 0, range.location >= (view.text as NSString).length - 3 { changes = [] }
+            changes.append(range.length == 0 ? "\(range.location)" : words)
+            report("[\(words)] " + changes.joined(separator: " > "))
         }
     }
 }

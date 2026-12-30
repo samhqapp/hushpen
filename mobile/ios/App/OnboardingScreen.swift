@@ -198,9 +198,8 @@ struct OnboardingScreen: View {
                 }
                 Text(speechPurpose(speech)).font(.subheadline).foregroundStyle(.secondary)
                 if models.downloading == speech.id {
-                    ProgressView(value: models.verifying || models.total == 0 ? nil : Double(models.progress) / Double(models.total))
-                    Text(models.verifying ? "Verifying the file" : "\(sizeLabel(models.progress)) of \(sizeLabel(models.total))")
-                        .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                    ProgressView(value: models.download.fraction)
+                    DownloadLines(download: models.download)
                 }
             }
             .padding(16)

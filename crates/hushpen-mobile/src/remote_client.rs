@@ -1,12 +1,12 @@
 use crate::cancels::{Cancels, Watch};
-use crate::clean_pieces::clean_pieces;
+use crate::clean_pieces::{clean_parts, clean_pieces};
 use crate::local_cleanup::piece_failure;
 use crate::system_llm::{check_edit, edit_max_tokens, edited, result, tuned};
-use crate::{CleanupOptions, CleanupResult, MobileError, Transcript, lock};
+use crate::{CleanupOptions, CleanupParts, CleanupResult, MobileError, Transcript, lock};
 use hushpen_core::catalog;
 use hushpen_core::cleanup::{guard, outcome::Outcome};
 use hushpen_core::idle::Idle;
-use hushpen_core::llm_prompt::{PromptFamily, Target, cleanup_prompt};
+use hushpen_core::llm_prompt::{PromptFamily, Target, Tuned, cleanup_prompt};
 use hushpen_engine::{
     EngineClient, EngineLog, JobOutcome, Link, LlmClient, LlmOutcome, LlmSpec, LlmWork, LoadSpec,
     RemoteSpec, Timing, TranscribeSpec,
@@ -28,7 +28,7 @@ static CONFIG_WRITE: Mutex<()> = Mutex::new(());
 const DEFAULT_PORT: u16 = 47321;
 const PAIR_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
-const LOAD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const LOAD_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 5 * 60 });
 const SPEECH_TIMEOUT: Duration = Duration::from_secs(180);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -378,26 +378,27 @@ impl RemoteClient {
         let tuned = tuned(&options, prompt)?;
         let watch = self.cleanups.watch();
         clean_pieces(&raw, &options, |piece| {
-            let rule = piece.to_owned();
-            let Some((file, family)) = model(false) else {
-                return Ok(result(rule, Outcome::Unavailable));
-            };
-            let work = LlmWork::Cleanup {
-                system: cleanup_prompt(Target::Local(family), &tuned, &[]).job_system(),
-                user: rule.clone(),
-                max_tokens: 512,
-            };
-            let done = self.llm(&id, file, family, work, watch);
-            Ok(match done {
-                _ if watch.cancelled() => result(rule, Outcome::Timeout),
-                Ok(LlmOutcome::Done(done)) => match guard::check(&rule, &done.text) {
-                    Ok(text) => result(text, Outcome::Used),
-                    Err(_) => result(rule, Outcome::GuardRejected),
-                },
-                Ok(LlmOutcome::Failed(failure)) => result(rule, piece_failure(&failure.code)),
-                Ok(LlmOutcome::Cancelled) | Err(_) => result(rule, Outcome::Unavailable),
-            })
+            Ok(self.clean_piece(&id, piece, &tuned, watch))
         })
+    }
+
+    /// Cleans selected text part by part, as [`crate::SystemCleanup::clean_parts`] does.
+    pub fn cleanup_parts(
+        &self,
+        id: String,
+        raw: String,
+        options: CleanupOptions,
+        prompt: String,
+        parts: Arc<dyn CleanupParts>,
+    ) -> Result<CleanupResult, MobileError> {
+        let tuned = tuned(&options, prompt)?;
+        let watch = self.cleanups.watch();
+        clean_parts(
+            &raw,
+            |piece| Ok(self.clean_piece(&id, piece, &tuned, watch)),
+            || watch.cancelled(),
+            parts.as_ref(),
+        )
     }
 
     /// Ends the cleanup that runs now, with the outcome `timeout`.
@@ -419,7 +420,10 @@ impl RemoteClient {
             max_tokens: edit_max_tokens(&text),
             selection: text.clone(),
         };
-        match self.llm(&id, file, family, work, self.cleanups.watch())? {
+        let done = self
+            .llm(&id, file, family, work, self.cleanups.watch())
+            .map_err(|(_, problem)| problem)?;
+        match done {
             LlmOutcome::Done(done) => Ok(edited(text, &done.text)),
             LlmOutcome::Failed(failure) => Err(MobileError::failed(failure.detail)),
             LlmOutcome::Cancelled => Err(MobileError::failed("The edit was cancelled.")),
@@ -436,6 +440,29 @@ fn model(edits: bool) -> Option<(String, PromptFamily)> {
 }
 
 impl RemoteClient {
+    fn clean_piece(&self, id: &str, piece: &str, tuned: &Tuned, watch: Watch<'_>) -> CleanupResult {
+        let rule = piece.to_owned();
+        let Some((file, family)) = model(false) else {
+            return result(rule, Outcome::Unavailable);
+        };
+        let work = LlmWork::Cleanup {
+            system: cleanup_prompt(Target::Local(family), tuned, &[]).job_system(),
+            user: rule.clone(),
+            max_tokens: 512,
+        };
+        let done = self.llm(id, file, family, work, watch);
+        match done {
+            _ if watch.cancelled() => result(rule, Outcome::Timeout),
+            Ok(LlmOutcome::Done(done)) => match guard::check(&rule, &done.text) {
+                Ok(text) => result(text, Outcome::Used),
+                Err(_) => result(rule, Outcome::GuardRejected),
+            },
+            Ok(LlmOutcome::Failed(failure)) => result(rule, piece_failure(&failure.code)),
+            Ok(LlmOutcome::Cancelled) => result(rule, Outcome::Unavailable),
+            Err((outcome, _)) => result(rule, outcome),
+        }
+    }
+
     fn update(
         &self,
         edit: impl FnOnce(&mut Vec<Saved>) -> Result<(), MobileError>,
@@ -533,6 +560,7 @@ impl RemoteClient {
         .map_err(|_| MobileError::failed(format!("{} could not be reached.", entry.name)))
     }
 
+    /// Fails with the outcome for a cleanup, and with words for a person.
     fn llm(
         &self,
         id: &str,
@@ -540,12 +568,15 @@ impl RemoteClient {
         family: PromptFamily,
         work: LlmWork,
         watch: Watch<'_>,
-    ) -> Result<LlmOutcome, MobileError> {
+    ) -> Result<LlmOutcome, (Outcome, MobileError)> {
         if watch.cancelled() {
             return Ok(LlmOutcome::Cancelled);
         }
+        let stream = self
+            .connect(id)
+            .map_err(|problem| (Outcome::Unavailable, problem))?;
         let client = LlmClient::start_link(
-            Link::Remote(RemoteSpec::new(self.connect(id)?, WorkerKind::Cleanup)),
+            Link::Remote(RemoteSpec::new(stream, WorkerKind::Cleanup)),
             Timing::llm(),
             EngineLog::discard(),
         );
@@ -562,16 +593,22 @@ impl RemoteClient {
                     .wait(CLEANUP_TIMEOUT, |time| job.wait_timeout(time))
                     .ok_or_else(|| {
                         job.cancel();
-                        MobileError::failed("The computer took too long.")
+                        let problem = MobileError::failed("The computer took too long.");
+                        (Outcome::Timeout, problem)
                     })
             }
-            Some(Err(failure)) => Err(MobileError::failed(format!(
-                "The computer could not load the AI model: {}",
-                failure.detail
-            ))),
-            None => Err(MobileError::failed(
-                "The computer did not load the AI model in time.",
-            )),
+            Some(Err(failure)) => {
+                let problem = MobileError::failed(format!(
+                    "The computer could not load the AI model: {}",
+                    failure.detail
+                ));
+                Err((Outcome::Unavailable, problem))
+            }
+            None => {
+                let problem =
+                    MobileError::failed("The computer did not load the AI model in time.");
+                Err((Outcome::Timeout, problem))
+            }
         };
         client.shutdown();
         outcome
@@ -642,10 +679,11 @@ mod tests {
         drop(peer);
     }
 
-    #[test]
-    fn a_cancelled_cleanup_does_not_wait_for_the_model_of_the_computer() {
-        let folder = tempfile::tempdir().unwrap();
-        let client = RemoteClient::new(folder.path().to_string_lossy().into_owned()).unwrap();
+    /// Ends the connection of the computer when it is dropped.
+    type Silent = (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>);
+
+    /// Saves a computer that lets the phone in and never answers the load.
+    fn silent_computer(client: &RemoteClient) -> (String, Silent) {
         let computer = TestComputer::open();
         lock(&client.saved).push(Saved {
             name: "Desk".into(),
@@ -653,7 +691,6 @@ mod tests {
             key: computer.identity.public(),
         });
         let id = client.desktops()[0].id.clone();
-        // It lets the phone in and never answers the load.
         let listener = computer.listener();
         let identity = Identity::from_private(computer.identity.private()).unwrap();
         let pins = vec![client.identity.public()];
@@ -665,15 +702,37 @@ mod tests {
             let _ = wait.recv();
             drop(session);
         });
-        let options = CleanupOptions {
+        (id, (release, peer))
+    }
+
+    fn options() -> CleanupOptions {
+        CleanupOptions {
             rules: true,
             spoken_punctuation: false,
             profile: "general".into(),
             selected_text: false,
-        };
+        }
+    }
+
+    #[test]
+    fn a_computer_that_never_answers_is_a_timeout_and_not_a_missing_model() {
+        let folder = tempfile::tempdir().unwrap();
+        let client = RemoteClient::new(folder.path().to_string_lossy().into_owned()).unwrap();
+        let (id, (release, peer)) = silent_computer(&client);
+        let done = client.cleanup(id, "hello there".into(), options(), String::new());
+        assert_eq!(done.unwrap().outcome, "timeout");
+        drop(release);
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn a_cancelled_cleanup_does_not_wait_for_the_model_of_the_computer() {
+        let folder = tempfile::tempdir().unwrap();
+        let client = RemoteClient::new(folder.path().to_string_lossy().into_owned()).unwrap();
+        let (id, (release, peer)) = silent_computer(&client);
         let running = Arc::clone(&client);
         let cleanup = std::thread::spawn(move || {
-            running.cleanup(id, "hello there".into(), options, String::new())
+            running.cleanup(id, "hello there".into(), options(), String::new())
         });
         std::thread::sleep(Duration::from_secs(1));
         assert!(!cleanup.is_finished(), "it waits for the model");

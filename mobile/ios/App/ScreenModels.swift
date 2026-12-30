@@ -45,9 +45,7 @@ final class ModelsModel {
     private(set) var selectedModel = ""
     private(set) var selectedCleanupModel = ""
     private(set) var downloading: String?
-    private(set) var progress: UInt64 = 0
-    private(set) var total: UInt64 = 0
-    private(set) var verifying = false
+    private(set) var download = DownloadState()
     private(set) var busy = false
     var notice = ""
     @ObservationIgnored var changed: () -> Void = {}
@@ -81,20 +79,28 @@ final class ModelsModel {
         guard downloading == nil else { return }
         downloading = id
         notice = ""
-        progress = 0
-        total = 0
-        verifying = false
-        defer { downloading = nil; verifying = false }
+        var finished = false
+        let background = BackgroundDownload(name: models.first { $0.id == id }?.name ?? "the model") { [weak self] in
+            self?.cancelDownload()
+            self?.notice = BackgroundDownload.stoppedNotice
+        }
+        download = DownloadState(background: background.accepted)
+        defer {
+            downloading = nil
+            background.end(finished)
+        }
         do {
-            let callback = ModelProgress { [weak self] done, total, verifying in
+            let callback = VoiceProgress { [weak self] done, total, verifying in
                 Task { @MainActor in
                     guard let self, self.downloading == id else { return }
-                    self.progress = done
-                    self.total = total
-                    self.verifying = verifying
+                    self.download.verifying = verifying
+                    guard !verifying else { return }
+                    self.download.done = done
+                    self.download.total = total
+                    background.update(done, of: total)
                 }
             }
-            try await repository.download(id: id, progress: callback)
+            finished = try await repository.download(id: id, progress: callback)
         } catch { notice = phoneError(error) }
         await refresh()
         changed()
@@ -131,13 +137,6 @@ final class ModelsModel {
         } catch { notice = phoneError(error) }
         await refresh()
     }
-}
-
-private final class ModelProgress: DownloadProgress, Sendable {
-    private let changed: @Sendable (UInt64, UInt64, Bool) -> Void
-    init(changed: @escaping @Sendable (UInt64, UInt64, Bool) -> Void) { self.changed = changed }
-    func bytes(done: UInt64, total: UInt64) { changed(done, total, false) }
-    func verifying() { changed(0, 0, true) }
 }
 
 @Observable @MainActor

@@ -250,18 +250,18 @@ fn the_fallback_notice_only_replaces_the_working_and_result_message() {
 
 #[test]
 fn online_cleanup_is_picked_in_route_order_without_a_probe() {
-    let route = route(&["lin1", ONLINE, THIS_COMPUTER], false);
-    assert_eq!(route.ids(), ["lin1", ONLINE, THIS_COMPUTER]);
+    let route = route(&["box1", ONLINE, THIS_COMPUTER], false);
+    assert_eq!(route.ids(), ["box1", ONLINE, THIS_COMPUTER]);
     let mut health = BTreeMap::new();
-    // lin1 has no answer yet, so it is probed first; online never needs one.
-    assert_eq!(next_probe(&route, &health, 0), Some("lin1"));
+    // box1 has no answer yet, so it is probed first; online never needs one.
+    assert_eq!(next_probe(&route, &health, 0), Some("box1"));
     health
-        .entry("lin1".to_owned())
+        .entry("box1".to_owned())
         .or_insert_with(Health::default)
         .record(Probe::Unreachable, 0);
     assert_eq!(next_probe(&route, &health, 0), None);
     assert_eq!(pick(&route, &health, 0), Choice::Device(ONLINE.into()));
-    let first = Route::new(vec![ONLINE.into(), "lin1".into()], true);
+    let first = Route::new(vec![ONLINE.into(), "box1".into()], true);
     assert_eq!(
         pick(&first, &BTreeMap::new(), 0),
         Choice::Device(ONLINE.into())
@@ -270,16 +270,16 @@ fn online_cleanup_is_picked_in_route_order_without_a_probe() {
 
 #[test]
 fn online_cleanup_moves_like_a_device() {
-    let mut route = route(&["lin1", ONLINE, THIS_COMPUTER], false);
+    let mut route = route(&["box1", ONLINE, THIS_COMPUTER], false);
     assert!(route.move_device(ONLINE, true));
-    assert_eq!(route.ids(), [ONLINE, "lin1", THIS_COMPUTER]);
+    assert_eq!(route.ids(), [ONLINE, "box1", THIS_COMPUTER]);
     assert!(route.move_to(ONLINE, 9));
-    assert_eq!(route.ids(), ["lin1", THIS_COMPUTER, ONLINE]);
+    assert_eq!(route.ids(), ["box1", THIS_COMPUTER, ONLINE]);
 }
 
 #[test]
 fn the_fallback_rule_decides_what_a_failed_cleanup_tries_next() {
-    let left: Vec<String> = vec!["oci2".into(), ONLINE.into(), THIS_COMPUTER.into()];
+    let left: Vec<String> = vec!["srv2".into(), ONLINE.into(), THIS_COMPUTER.into()];
     assert_eq!(Fallback::Next.after_failure(&left), Some(left.clone()));
     assert_eq!(Fallback::Skip.after_failure(&left), None);
     assert_eq!(
