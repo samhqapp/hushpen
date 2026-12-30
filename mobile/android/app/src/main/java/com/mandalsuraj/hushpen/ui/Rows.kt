@@ -133,7 +133,7 @@ class GroupScope internal constructor() {
     }
 
     /** Apple's picker: the choice at the right, and all choices in a menu. */
-    fun <T> menu(title: String, options: List<T>, chosen: T, label: (T) -> String, detail: String? = null, words: String = "", icon: Int? = null, enabled: Boolean = true, onPick: (T) -> Unit) =
+    fun <T> menu(title: String, options: List<T>, chosen: T, label: (T) -> String, detail: String? = null, words: String = "", icon: Int? = null, enabled: Boolean = true, singleLineValue: Boolean = false, onPick: (T) -> Unit) =
         row(title, "$words ${detail.orEmpty()} ${options.joinToString(" ", transform = label)}", lineAt(icon)) {
             var open by remember { mutableStateOf(false) }
             val anchor = remember { Anchor() }
@@ -142,6 +142,7 @@ class GroupScope internal constructor() {
             ListRow(
                 title, Modifier.clickable(enabled = enabled, role = Role.DropdownList) { open = true }, icon = icon, detail = detail, enabled = enabled,
                 value = label(chosen), valueGap = .5.dp, atEnd = Modifier.graphicsLayer { alpha = left },
+                singleLineValue = singleLineValue,
             ) {
                 // The menu opens over the value's line, so the anchor is as high as that line.
                 Icon(painterResource(R.drawable.f7_chevron_up_chevron_down), contentDescription = null, tint = LocalIos.current.secondary, modifier = Modifier.anchor(anchor).padding(vertical = 4.5.dp).offset(x = 1.2.dp).size(15.dp))
@@ -307,6 +308,7 @@ fun ListRow(
     enabled: Boolean = true,
     value: String? = null,
     valueGap: Dp = 7.dp,
+    singleLineValue: Boolean = false,
     atTitle: Modifier = Modifier,
     atEnd: Modifier = Modifier,
     below: (@Composable ColumnScope.() -> Unit)? = null,
@@ -323,7 +325,11 @@ fun ListRow(
                 // Android never ends a line behind a hyphen by itself: without the invisible space "One-Handed" would break inside "Handed".
                 Text(title.replace("-", "-\u200B"), color = titleColor, fontWeight = titleWeight, maxLines = titleLines, overflow = TextOverflow.Ellipsis, modifier = atTitle.semantics { text = AnnotatedString(title) })
                 if (!detail.isNullOrEmpty() && !frame.list) Text(detail, style = MaterialTheme.typography.bodyMedium, color = detailColor, maxLines = detailLines, overflow = TextOverflow.Ellipsis)
-                if (value != null) Text(value, color = LocalIos.current.secondary, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = atEnd.layoutId(ValueId).padding(end = if (trailing == null) 0.dp else valueGap))
+                if (value != null) Text(
+                    value, color = LocalIos.current.secondary, maxLines = if (singleLineValue) 1 else 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = atEnd.layoutId(if (singleLineValue) InlineValueId else ValueId).padding(end = if (trailing == null) 0.dp else valueGap),
+                )
                 Row(atEnd, verticalAlignment = Alignment.CenterVertically) { trailing?.invoke(this) }
             }, Modifier.weight(1f), AppleRow)
         }
@@ -332,6 +338,7 @@ fun ListRow(
 }
 
 private const val ValueId = "value"
+private const val InlineValueId = "inlineValue"
 
 /**
  * Apple's lists: the texts at the left, the value and the control at the right. A value that has no room beside the title goes under it in full.
@@ -342,7 +349,7 @@ private val AppleRow = MeasurePolicy { parts, limits ->
     val gap = 12.dp.roundToPx()
     val title = parts.first()
     val control = parts.last()
-    val value = parts.firstOrNull { it.layoutId == ValueId }
+    val value = parts.firstOrNull { it.layoutId == ValueId || it.layoutId == InlineValueId }
 
     val least = control.minIntrinsicWidth(Constraints.Infinity)
     val line = title.maxIntrinsicWidth(Constraints.Infinity)
@@ -351,7 +358,8 @@ private val AppleRow = MeasurePolicy { parts, limits ->
     val free = if (atRight) room - end.width else room
 
     val beside = free - line - gap
-    val reading = value?.takeIf { it.maxIntrinsicWidth(Constraints.Infinity) <= beside }?.measure(Constraints(maxWidth = beside))
+    val reading = value?.takeIf { beside > 0 && (it.layoutId == InlineValueId || it.maxIntrinsicWidth(Constraints.Infinity) <= beside) }
+        ?.measure(Constraints(maxWidth = beside))
     val left = free - if (reading != null) reading.width + gap else if (free < room) gap else 0
     val texts = parts.filter { it !== control && (it !== value || reading == null) }.map { it.measure(Constraints(maxWidth = left)) }
     // Two texts stand a little apart and have more air above and below than one.
