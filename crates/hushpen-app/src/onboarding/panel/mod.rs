@@ -248,7 +248,7 @@ fn step_detail(step: Step) -> &'static str {
             "Hushpen turns speech into text on this computer with one model file, checked before use."
         }
         Step::Practice => {
-            "Try your dictation shortcut here. The shortcuts turn on for other apps once this works."
+            "Try your dictation shortcut here. After this step the shortcuts work in other apps, too."
         }
         Step::Updates => {
             "Choose if Hushpen may look for new versions. You can change this later in Settings."
