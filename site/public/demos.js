@@ -117,7 +117,7 @@
       list.append(...rows.map((r, k) => k).sort((a, b) => v(a) - v(b)).map((k) => rows[k]));
       if (!still) rows.forEach((r, k) => { const d = from[k] - r.offsetTop; if (d) r.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 600, easing: 'cubic-bezier(.22, .8, .24, 1)' }); });
     };
-    const show = (i) => { sort(i); const max = Math.max(...S.map((s) => s[3][i] ?? 0)), place = window.PLACE(S.map((s) => ({ v: s[3][i], us: s[2] }))); rows.forEach((r, k) => { const v = S[k][3][i]; r.dataset.p = place[k]; r.querySelector('u').style.width = (v == null ? 0 : Math.max(.6, v / max * 100)) + '%'; r.querySelector('b').textContent = v == null ? 'No result' : (v < 1 ? v.toFixed(2) : v.toFixed(1)) + ' s'; }); };
+    const show = (i) => { sort(i); const max = window.SCALE(S.map((s) => s[3][i])), place = window.PLACE(S.map((s) => ({ v: s[3][i], us: s[2] }))); rows.forEach((r, k) => { const v = S[k][3][i]; r.dataset.p = place[k]; r.querySelector('u').style.width = (v == null ? 0 : Math.min(100, Math.max(.6, v / max * 100))) + '%'; r.classList.toggle('cut', v > max); r.querySelector('b').textContent = v == null ? 'No result' : (v < 1 ? v.toFixed(2) : v.toFixed(1)) + ' s'; }); };
     wireSeg($('.seg', el), show); show(7);
   };
 })();

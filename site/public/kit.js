@@ -31,7 +31,9 @@ window.PLACE = (rows, high) => {
   const behind = [...new Set(s.filter((v, i) => v != null && !rows[i].us && v > best))].sort((a, b) => a - b), n = behind.length - 1;
   return rows.map((r, i) => r.us ? 'us' : s[i] == null ? 'no' : s[i] <= best ? 'up' : 'b' + (n ? 1 + Math.round(behind.indexOf(s[i]) / n * 2) : 2));
 };
-window.PLACES = '<p class="pl note"><span data-p="us">Hushpen</span><span data-p="b2" class="pl-g">Behind our best model, darker is further behind</span><span data-p="up">Level with it, or ahead</span></p>';
+window.PLACES = '<p class="pl note"><span data-p="us">Hushpen</span><span data-p="b2" class="pl-g">Behind our best model, darker is further behind</span><span data-p="up">Level with it, or ahead</span><span data-p="b3" class="pl-c">Cut bar: longer than this chart</span></p>';
+// The longest bar of a chart. When one result is more than 2.5 times the next one, the scale follows the next one and that bar is cut.
+window.SCALE = (values) => { const [a = 0, b = 0] = values.filter((v) => v != null).sort((x, y) => y - x); return b && a > b * 2.5 ? b * 1.15 : a; };
 // Every table with bars, column by column. In a table of one app per column, row by row.
 document.querySelectorAll('.bd table, .cp-tbl:has(.br) table').forEach((t) => {
   const across = !!t.closest('.cp-tbl'), rows = [...t.tBodies[0].rows], cells = rows.map((r) => [...r.querySelectorAll('td')]);
@@ -41,6 +43,8 @@ document.querySelectorAll('.bd table, .cp-tbl:has(.br) table').forEach((t) => {
     const l = list.filter((c) => c?.querySelector('i')); if (l.length < 2) return;
     const live = l.filter((c) => !/live/i.test(c.textContent)), p = window.PLACE(live.map((c) => ({ v: num(c), us: mine(c) })), /right/i.test(l[0].dataset.l));
     live.forEach((c, i) => { c.dataset.p = p[i]; });
+    const v = live.map(num), max = window.SCALE(v);
+    if (max < Math.max(...v)) live.forEach((c, i) => { if (v[i] != null) { c.querySelector('u').style.width = Math.min(100, v[i] / max * 100) + '%'; c.classList.toggle('cut', v[i] > max); } });
   };
   if (across) cells.forEach((r) => { for (let i = 0; i < r.length; i += 2) paint(r.slice(i, i + 2)); }); else cells[0].forEach((_, i) => paint(cells.map((r) => r[i])));
   if (!across && !t.querySelector('tr.us')) return; // a table without Hushpen stays gray and needs no legend
