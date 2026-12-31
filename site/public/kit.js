@@ -1,4 +1,4 @@
-// The page scroll bar, on every page: a thin knob drawn over the page (.sbar in kit.css and site.css, where the native bar is hidden).
+// The page scroll bar, on every page: a thin knob drawn over the page (.sbar in site.css, where the native bar is hidden).
 // It fades in while you scroll or point at the right edge, fades out 1.8 s later, and you can drag it. A page that fits on the screen has none.
 (() => {
   const root = document.documentElement, bar = document.createElement('div'), knob = bar.appendChild(document.createElement('i'));
