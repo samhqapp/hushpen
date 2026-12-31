@@ -726,6 +726,8 @@ pub(super) fn menu_button<F: Fn(&mut Window, &mut App) + 'static>(
 ) -> impl IntoElement + Styled + use<F> {
     hook::mark_disabled(&id, !enabled);
     let hover = enabled.then(|| super::hover_fill(&id, palette.hover(), radius::BUTTON));
+    // The pixel test reads the box of the value under this id, to see that its letters fit.
+    let value_id = SharedString::from(format!("{id}.current"));
     let mut element = div()
         .id(id)
         .relative()
@@ -748,7 +750,14 @@ pub(super) fn menu_button<F: Fn(&mut Window, &mut App) + 'static>(
         } else {
             palette.label_tertiary
         })
-        .child(div().min_w_0().truncate_tight().child(current))
+        .child(
+            div()
+                .id(value_id)
+                .test_support()
+                .min_w_0()
+                .truncate_tight()
+                .child(current),
+        )
         .child(glyph(palette, IconName::ChevronDown));
     if enabled {
         let on_click = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {

@@ -490,6 +490,26 @@ pub fn rows_of(nodes: &[Node]) -> Vec<(String, String, f32)> {
     rows
 }
 
+/// The shortcut buttons (`.text`) and pop-up buttons (`.current`) whose one line of text is as
+/// high as its type, so the box cuts off the bottoms of its letters. Titles are in [`row_report`].
+pub fn cut_buttons(nodes: &[Node]) -> Vec<String> {
+    nodes
+        .iter()
+        .filter(|node| {
+            node.visible
+                && (node.id.ends_with(".current")
+                    || (node.id.starts_with("settings.shortcut.") && node.id.ends_with(".text")))
+                && node.rect.h < TITLE_MIN
+        })
+        .map(|node| {
+            format!(
+                "{} is {:.1} px high: it cuts off letters such as g. Use `truncate_tight`",
+                node.id, node.rect.h
+            )
+        })
+        .collect()
+}
+
 /// A table of the rows of every group, and the rows and lines of text that break the sizes.
 pub fn row_report(nodes: &[Node]) -> (String, Vec<String>) {
     let mut report = String::new();
@@ -626,6 +646,35 @@ mod tests {
         assert_eq!(problems(13.0), 1, "as high as the type");
         assert_eq!(problems(17.0), 0, "one whole line");
         assert_eq!(problems(33.8), 1, "two lines");
+    }
+
+    #[test]
+    fn a_button_box_that_cuts_letters_is_found() {
+        let found = |id: &str, height| {
+            let node = Node {
+                id: id.into(),
+                path: vec![id.into()],
+                role: None,
+                rect: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 100.0,
+                    h: height,
+                },
+                focused: false,
+                checked: None,
+                visible: true,
+            };
+            cut_buttons(&[node]).len()
+        };
+        for id in [
+            "settings.shortcut.hold.text",
+            "settings.flowbar.position.current",
+        ] {
+            assert_eq!(found(id, 13.0), 1, "{id}: as high as the type");
+            assert_eq!(found(id, 17.0), 0, "{id}: one whole line");
+        }
+        assert_eq!(found("tooltip.text", 13.0), 0, "not a button");
     }
 
     /// The Files queue scrolled down: Choose Files at y 67 crosses the 20 px fade under the

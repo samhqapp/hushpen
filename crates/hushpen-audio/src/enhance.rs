@@ -324,6 +324,16 @@ const FRAME: usize = DenoiseState::FRAME_SIZE;
 pub const DENOISE_DELAY: usize = (2 * FIR_DELAY + FRAME) / FACTOR;
 const _: () = assert!((2 * FIR_DELAY + FRAME).is_multiple_of(FACTOR));
 
+/// The loudest 10 ms of a normal voice lie above this, in dBFS. A stream that never gets there
+/// is a quiet voice, and the noise reduction takes parts of its words away as noise: it added
+/// wrong words with most speech models, and raising the voice first did not help. Such a stream
+/// passes as it is.
+const LOUD_ENOUGH_DB: f32 = -35.0;
+/// How far the loudest level heard falls in one frame, so a pause does not count as quiet.
+const LEVEL_FALL_DB: f32 = 0.005;
+/// Frames of the fade between the untouched and the reduced sound.
+const FADE_FRAMES: f32 = 5.0;
+
 /// A Blackman-windowed sinc low-pass at 48 kHz with its corner at 7 kHz, below the 8 kHz limit
 /// of 16 kHz audio, summing to 1.
 static LOW_PASS: LazyLock<[f64; TAPS]> = LazyLock::new(|| {
@@ -381,6 +391,12 @@ struct Denoiser {
     down: History<TAPS>,
     frame: Vec<f32>,
     frame_out: Vec<f32>,
+    /// The frame before `frame`: what `frame_out` is without the noise reduction.
+    dry: Vec<f32>,
+    /// The loudest level heard, in dBFS.
+    loudest_db: f32,
+    /// The share of the reduced sound in the output, 0.0 to 1.0.
+    wet: f32,
     /// The 48 kHz samples that went down so far, which sets the phase of the next output.
     phase: usize,
     skip: usize,
@@ -396,6 +412,9 @@ impl Denoiser {
             down: History::new(),
             frame: Vec::with_capacity(FRAME),
             frame_out: vec![0.0; FRAME],
+            dry: vec![0.0; FRAME],
+            loudest_db: f32::NEG_INFINITY,
+            wet: 0.0,
             phase: 0,
             skip: DENOISE_DELAY,
             taken: 0,
@@ -421,6 +440,25 @@ impl Denoiser {
         self.given = self.taken;
     }
 
+    /// Puts the untouched sound back into `frame_out` while the stream is a quiet one.
+    fn spare_quiet_voice(&mut self) {
+        let full = f32::from(i16::MAX);
+        let power = self.frame.iter().map(|s| (s / full).powi(2)).sum::<f32>() / FRAME as f32;
+        let level = 10.0 * (power + 1e-12).log10();
+        self.loudest_db = level.max(self.loudest_db - LEVEL_FALL_DB);
+        let step = 1.0 / (FADE_FRAMES * FRAME as f32);
+        let step = if self.loudest_db >= LOUD_ENOUGH_DB {
+            step
+        } else {
+            -step
+        };
+        for (sample, dry) in self.frame_out.iter_mut().zip(&self.dry) {
+            self.wet = (self.wet + step).clamp(0.0, 1.0);
+            *sample = dry + (*sample - dry) * self.wet;
+        }
+        self.dry.copy_from_slice(&self.frame);
+    }
+
     fn push(&mut self, sample: f64, out: &mut Vec<f32>) {
         self.up.push(sample);
         let taps = &*LOW_PASS;
@@ -441,6 +479,7 @@ impl Denoiser {
             return;
         }
         self.model.process_frame(&mut self.frame_out, &self.frame);
+        self.spare_quiet_voice();
         self.frame.clear();
         for index in 0..FRAME {
             self.down
@@ -714,6 +753,29 @@ mod tests {
         let best = (-400..=400).max_by(|a, b| lag_score(*a).total_cmp(&lag_score(*b)));
         assert_eq!(best, Some(0), "the voice is where it was");
         assert!(rms(&out[4_000..28_000]) > 0.3 * rms(&input[4_000..28_000]));
+    }
+
+    #[test]
+    fn noise_reduction_leaves_a_quiet_voice_alone_and_works_on_a_normal_one() {
+        let on = Enhance {
+            noise_reduction: true,
+            ..Enhance::OFF
+        };
+        // Steady tones, which the noise reduction takes for noise, below its 7 kHz limit.
+        let change = |scale: f64| -> f64 {
+            let input: Vec<f32> = sine(300.0, 2.0, scale)
+                .iter()
+                .zip(sine(2_100.0, 2.0, scale))
+                .map(|(a, b)| a + b)
+                .collect();
+            let out = apply(&input, on, 1.0);
+            let lost: Vec<f32> = input.iter().zip(&out).map(|(a, b)| a - b).collect();
+            rms(&lost[8_000..28_000]) / rms(&input[8_000..28_000])
+        };
+        let quiet = change(0.004);
+        assert!(quiet < 0.01, "{quiet} of a quiet voice changed");
+        let normal = change(0.2);
+        assert!(normal > 0.05, "only {normal} of a normal voice changed");
     }
 
     #[test]

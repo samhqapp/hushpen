@@ -234,6 +234,7 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
     hook::mark_disabled(&format!("settings.shortcut.{key}"), !usable);
     let mut shown = div()
         .id(hook::id("settings", &format!("shortcut.{key}.text")))
+        .test_support()
         .min_w_0()
         .truncate_tight()
         .child(row.shown.clone());

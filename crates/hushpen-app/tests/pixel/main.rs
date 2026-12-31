@@ -373,6 +373,7 @@ fn scan_shot(scene: Scene, name: &str, shot: &Shot, failures: &mut Vec<String>) 
         .into_iter()
         .chain(line_problems)
         .chain(row_problems)
+        .chain(scan::cut_buttons(&shot.nodes))
     {
         failures.push(format!("{name}: {problem}"));
     }
@@ -656,6 +657,23 @@ fn onboarding_takes_the_whole_window_with_no_sidebar() {
         assert_eq!(hex_at(&shot.image, 100, 450), content, "no sidebar color");
         assert_eq!(hex_at(&shot.image, 26, 26), "#FF5F57", "close light");
         assert_eq!(hex_at(&shot.image, 46, 26), "#FEBC2E", "minimize light");
+    }
+}
+
+/// `scan::cut_buttons` picks its boxes by id, so a renamed id would pass unseen.
+#[test]
+fn the_shortcut_and_menu_buttons_keep_their_letters() {
+    for (page, id) in [
+        (SettingsPage::Shortcuts, "settings.shortcut.hold.text"),
+        (SettingsPage::General, "settings.flowbar.position.current"),
+    ] {
+        let scene = Scene::Settings(SettingsShot::Page(page));
+        let shot = scenes::capture(scene, Appearance::Dark);
+        assert!(
+            shot.nodes.iter().any(|node| node.id == id && node.visible),
+            "{id} is not on the page"
+        );
+        assert_eq!(scan::cut_buttons(&shot.nodes), Vec::<String>::new());
     }
 }
 
