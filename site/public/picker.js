@@ -15,8 +15,10 @@
     { id: 'Base', by: 'Whisper Base', right: { English: 71.5 }, t: { 60: .66, 1800: 16.1 }, ram: 380, knows: LANG, side: 'r' },
   ];
   // The bar runs from 10 seconds to 30 minutes, and equal steps multiply the time, so short talk has room too.
-  const secs = (v) => { const s = 10 * 180 ** (v / 100), r = s < 60 ? 5 : s < 600 ? 30 : 60; return Math.max(10, Math.round(s / r) * r); };
-  const say = (s) => s < 60 ? s + ' s' : s % 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : s / 60 + ' min';
+  // The bar itself is smooth, the time beside it moves in round steps. Both ends are open: about 10 seconds, and 30 minutes or more.
+  const STEPS = [10, 15, 20, 30, 45, 60, 120, 180, 300, 600, 900, 1200, 1800], secs = (v) => { const s = 10 * 180 ** (v / 100); return STEPS.reduce((a, b) => Math.abs(Math.log(b / s)) < Math.abs(Math.log(a / s)) ? b : a); };
+  const short = (s) => s < 60 ? s + 's' : s / 60 + 'm', step = (s) => s === 1800 ? '30m+' : '~' + short(s), aloud = (s) => (s === 1800 ? '30 minutes or more' : `about ${s < 60 ? s + ' seconds' : s === 60 ? '1 minute' : s / 60 + ' minutes'}`);
+  const say = (s) => s < 60 ? s + ' s' : s / 60 + ' min';
   // Between two timed lengths the time is a guess. It only orders the models and is never shown.
   const guess = (m, s) => {
     const k = Object.keys(m.t).map(Number); if (s <= k[0]) return m.t[k[0]] * s / k[0];
@@ -28,7 +30,7 @@
   D.picker = (el) => {
     const models = M(), S = { goal: 1, ram: 0, v: 28, lang: 'English', own: null }, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const seg = (k, label, items) => `<div><h3 id="pk-${k}">${label}</h3><div class="seg" role="group" aria-labelledby="pk-${k}" data-k="${k}">${items.map((t, i) => `<button type="button" data-v="${i}">${t}</button>`).join('')}</div></div>`;
-    const tick = [10, 30, 60, 300, 600, 1800].map((s) => `<span style="left:${(Math.log(s / 10) / Math.log(180) * 100).toFixed(1)}%">${say(s)}</span>`).join('');
+    const tick = [10, 30, 60, 300, 600, 1800].map((s) => `<span style="left:${(Math.log(s / 10) / Math.log(180) * 100).toFixed(1)}%">${s === 10 || s === 1800 ? step(s) : short(s)}</span>`).join('');
     el.innerHTML = `<div class="pk-q">${seg('goal', 'What matters more?', ['Speed', 'Balanced', 'Accuracy'])}${seg('ram', 'Do you worry about RAM?', ['No', 'Yes'])}
       <div class="pk-t"><div class="pk-th"><h3 id="pk-time">On average, how long do you talk?</h3><b></b></div><div class="lq"><i class="lq-2"></i><i class="lq-f"></i><i class="lq-1"></i><input type="range" min="0" max="100" step="any" aria-labelledby="pk-time"></div><div class="lq-k" aria-hidden="true">${tick}</div></div></div>
       <div class="pk-b"><div class="pk-c"><canvas aria-hidden="true"></canvas><span class="pk-y">Accuracy</span><span class="pk-x">Speed</span>${[95, 94, 75].map((y) => `<span class="pk-g" data-y="${y}">${y}%</span>`).join('')}${models.map((m, i) => `<button type="button" class="pk-m pk-${m.side}" data-i="${i}" aria-label="Hushpen ${m.id}"><i></i><span>${m.id}</span></button>`).join('')}</div>
@@ -70,7 +72,7 @@
     const draw = () => {
       const s = secs(S.v), r = rank(), m = S.own && S.own.knows.includes(S.lang) ? S.own : r[0], next = r.find((x) => x !== m), len = timed(m, s);
       $$('[data-k]').forEach((g) => [...g.children].forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.v === S[g.dataset.k]))));
-      bar.style.setProperty('--l', S.v / 100); range.value = S.v; range.setAttribute('aria-valuetext', say(s)); $('.pk-th b').textContent = say(s);
+      bar.style.setProperty('--l', S.v / 100); range.value = S.v; range.setAttribute('aria-valuetext', aloud(s)); $('.pk-th b').textContent = step(s);
       dots.forEach((b, i) => { const x = models[i], no = !x.knows.includes(S.lang); b.disabled = no; b.setAttribute('aria-pressed', String(x === m)); b.classList.toggle('dim', no || (!!S.ram && x.ram >= LOW && x !== m)); });
       if (m !== shown) { const first = !shown; shown = m; $('.pk-a h3').textContent = 'Hushpen ' + m.id; $('.pk-by').textContent = m.by; if (!first && !calm) $('.pk-a h3').parentElement.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.22,.8,.24,1)' }); }
       $('.pk-y').textContent = S.lang === 'English' ? 'Accuracy' : 'Accuracy in English'; // the models keep their place, so the axis says which test it shows
