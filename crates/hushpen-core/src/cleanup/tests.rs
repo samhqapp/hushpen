@@ -173,10 +173,33 @@ fn a_person_named_mike_keeps_the_name() {
 fn a_name_after_the_same_word_and_a_kind_of_period_stay() {
     assert_eq!(on("will Will be there"), "Will Will be there.");
     assert_eq!(on("I hope Hope gets the job"), "I hope Hope gets the job.");
-    assert_eq!(on("the the cat"), "The cat.");
+    assert_eq!(on("did Mark mark the papers"), "Did Mark mark the papers.");
+    assert_eq!(on("Will will be there"), "Will be there.");
+    assert_eq!(on("I use the The sixteen"), "I use the sixteen.");
     assert_eq!(
         on("grace period ends on Monday"),
         "Grace period ends on Monday."
     );
     assert_eq!(on("we have time period"), "We have time.");
+}
+
+#[test]
+fn a_name_or_number_taken_back_without_a_pause_is_replaced() {
+    assert_eq!(
+        on("we leave on Monday no wait Tuesday"),
+        "We leave on Tuesday."
+    );
+    assert_eq!(
+        on("send it to Priya I mean Pooja today"),
+        "Send it to Pooja today."
+    );
+    assert_eq!(on("it costs 40 no wait 45 dollars"), "It costs 45 dollars.");
+    for text in [
+        "I love Paris I mean it.",
+        "Priya I mean Pooja.",
+        "I told Priya no wait for the bus.",
+        "You know Priya I mean I like her.",
+    ] {
+        assert_eq!(on(text), text);
+    }
 }

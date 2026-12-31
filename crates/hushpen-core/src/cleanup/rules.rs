@@ -39,6 +39,13 @@ const DETERMINERS: [&str; 18] = [
     "each", "every", "any", "same", "no",
 ];
 
+/// Verbs and nouns that are also first names.
+const WORDS_AND_NAMES: [&str; 24] = [
+    "art", "bill", "chase", "dawn", "dean", "drew", "faith", "frank", "grace", "grant", "hope",
+    "jack", "joy", "june", "mark", "may", "miles", "pat", "ray", "rob", "rose", "sue", "sunny",
+    "will",
+];
+
 /// "Period" after one of these is the time itself ("the grace period ends on Monday").
 const KINDS_OF_PERIOD: [&str; 8] = [
     "grace",
@@ -128,14 +135,23 @@ fn names_a_period(tokens: &[Tok], at: usize, previous: Option<&Tok>) -> bool {
             .is_some_and(|key| KINDS_OF_PERIOD.contains(&key.as_str()))
 }
 
-/// "will Will" and "hope Hope": the second is a name, not the word said twice.
-fn is_name_after_its_word(word: &Tok, last: Option<&Tok>) -> bool {
-    let capital = |token: &Tok| {
-        token
-            .word()
-            .is_some_and(|word| word.starts_with(char::is_uppercase))
+fn is_capital(token: &Tok) -> bool {
+    token
+        .word()
+        .is_some_and(|word| word.starts_with(char::is_uppercase))
+}
+
+/// "will Will" and "did Mark mark": a name beside the same word, not a word said twice. The
+/// capital that opens a sentence says nothing.
+fn is_name_beside_its_word(word: &Tok, before: &[Tok]) -> bool {
+    let [.., last] = before else {
+        return false;
     };
-    capital(word) && last.is_some_and(|last| !capital(last))
+    let inside = matches!(before, [.., Tok::Word(_), _]);
+    word.key()
+        .is_some_and(|key| WORDS_AND_NAMES.contains(&key.as_str()))
+        && is_capital(word) != is_capital(last)
+        && (is_capital(word) || inside)
 }
 
 fn command_applies(command: &Spoken, previous: Option<&Tok>) -> bool {
@@ -237,10 +253,39 @@ fn apply_corrections(tokens: Vec<Tok>) -> Vec<Tok> {
             at = end;
             continue;
         }
+        if let Some(end) = swap_end(&tokens, at, &out) {
+            out.pop();
+            out.push(tokens[end - 1].clone());
+            at = end;
+            continue;
+        }
         out.push(tokens[at].clone());
         at += 1;
     }
     out
+}
+
+/// The end of "no wait Y" or "I mean Y" said without a pause, when Y and the word before it are
+/// both names or both numbers: "Monday no wait Tuesday", "Priya I mean Pooja".
+fn swap_end(tokens: &[Tok], at: usize, out: &[Tok]) -> Option<usize> {
+    let key = |at: usize| tokens.get(at).and_then(Tok::key);
+    let marker = (key(at)?, key(at + 1)?);
+    if !matches!(
+        (marker.0.as_str(), marker.1.as_str()),
+        ("no", "wait") | ("i", "mean")
+    ) {
+        return None;
+    }
+    let (old, new) = (out.last()?, tokens.get(at + 2)?);
+    let number = |token: &Tok| {
+        token
+            .key()
+            .is_some_and(|key| key.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    // The first word of a sentence has a capital whatever it is.
+    let inside = matches!(out, [.., Tok::Word(_), _]);
+    let names = inside && is_capital(old) && is_capital(new) && new.key()? != "i";
+    (names || (number(old) && number(new))).then_some(at + 3)
 }
 
 /// The end of the words Y after "no wait", when `out` ends in words Y can replace.
@@ -308,7 +353,7 @@ fn collapse_repeats(tokens: Vec<Tok>) -> Vec<Tok> {
     for token in tokens {
         if let (Some(key), Some(last)) = (token.key(), out.last().and_then(Tok::key))
             && key == last
-            && !is_name_after_its_word(&token, out.last())
+            && !is_name_beside_its_word(&token, &out)
             && key.chars().all(|c| c.is_alphabetic() || c == '\'')
             && !key.is_empty()
             && !ALLOWED_DOUBLES.contains(&key.as_str())
