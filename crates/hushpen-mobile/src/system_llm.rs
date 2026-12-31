@@ -163,7 +163,7 @@ impl SystemCleanup {
         let local = lock(&self.local).clone();
         let _loaded = local.as_deref().map(LocalCleanup::stay_loaded);
         let local = local.as_deref().map(|local| {
-            let english = local.english_text(&raw, options.selected_text);
+            let english = local.english_input(&raw, &options);
             (local, local.watch(), english)
         });
         let watch = self.cancels.watch();

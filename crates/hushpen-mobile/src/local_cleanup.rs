@@ -127,7 +127,7 @@ impl LocalCleanup {
         let tuned = Tuned::built_in(options.profile()?);
         let _loaded = self.stay_loaded();
         let watch = self.watch();
-        let english = self.english_text(&raw, options.selected_text);
+        let english = self.english_input(&raw, &options);
         clean_pieces(&raw, &options, |piece| {
             self.run(piece.to_owned(), &tuned, watch, english)
         })
@@ -291,6 +291,18 @@ impl LocalCleanup {
     /// says nothing about it.
     pub(crate) fn english_text(&self, text: &str, selected: bool) -> bool {
         (selected || self.english.load(Ordering::Acquire)) && language::reads_as_english(text)
+    }
+
+    /// [`LocalCleanup::english_text`] of what a model gets from `raw`: a selection as it is, and a
+    /// dictation after the rules, which drop fillers.
+    pub(crate) fn english_input(&self, raw: &str, options: &CleanupOptions) -> bool {
+        if options.selected_text {
+            return self.english_text(raw, true);
+        }
+        // A text that the rules refuse is refused again by `clean_pieces`.
+        options
+            .rule_text(raw)
+            .is_ok_and(|rule| self.english_text(&rule, false))
     }
 
     pub(crate) fn prefers_editor(&self, tuned: &Tuned, english: bool) -> bool {
@@ -932,6 +944,49 @@ mod tests {
         );
         local.set_model("s1-mini".into()).unwrap();
         assert!(!local.goes_first(options(), String::new()).unwrap());
+    }
+
+    #[test]
+    fn dictation_reads_the_language_from_the_rule_text() {
+        struct System;
+        impl crate::SystemLlm for System {
+            fn available(&self) -> bool {
+                true
+            }
+            fn cleanup(&self, text: String, _: String) -> Result<String, MobileError> {
+                Ok(format!("{text}!"))
+            }
+        }
+        let (_folder, local, _) = kirinki_phone();
+        let system = crate::SystemCleanup::new(Arc::new(System));
+        system.set_local(Some(Arc::clone(&local)));
+        // The rules drop the only English word, a filler, so no English model may read the rest.
+        let alone = local.clean_with("like, buenos dias".into(), options());
+        assert_eq!(alone.unwrap().outcome, "unavailable");
+        let beside = system.clean_with("like, buenos dias".into(), options());
+        assert_eq!(beside.unwrap().text, "Buenos dias.!");
+    }
+
+    #[test]
+    fn dictation_in_lower_case_reads_as_english_after_the_rules() {
+        struct System;
+        impl crate::SystemLlm for System {
+            fn available(&self) -> bool {
+                true
+            }
+            fn cleanup(&self, text: String, _: String) -> Result<String, MobileError> {
+                Ok(format!("{text}!"))
+            }
+        }
+        let (_folder, local, _) = kirinki_phone();
+        let system = crate::SystemCleanup::new(Arc::new(System));
+        system.set_local(Some(Arc::clone(&local)));
+        // The rules write the lone "i" with a capital.
+        let lower = "i flew to são paulo";
+        let alone = local.clean_with(lower.into(), options()).unwrap();
+        assert_eq!(alone.outcome, "used");
+        let beside = system.clean_with(lower.into(), options()).unwrap();
+        assert_eq!(beside.text, "I FLEW TO SÃO PAULO.");
     }
 
     #[test]
