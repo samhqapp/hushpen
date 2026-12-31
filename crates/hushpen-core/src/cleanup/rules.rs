@@ -72,11 +72,14 @@ pub fn clean(raw: &str, options: &Options) -> String {
     if options.spoken_punctuation {
         tokens = spoken_punctuation(tokens);
     }
-    let tokens = remove_fillers(normalize(tokens));
+    let tokens = normalize(tokens);
+    // Read before the fillers go: the "uh" shows that the word after it did not open the sentence.
+    let spoken_inside = capitals_inside_a_sentence(&tokens);
+    let tokens = remove_fillers(tokens);
     let tokens = apply_corrections(normalize(tokens));
     let tokens = scratch_that(tokens);
     let tokens = super::mic_test::restore_mic(normalize(tokens));
-    render(collapse_repeats(tokens))
+    render(collapse_repeats(tokens, &spoken_inside))
 }
 
 enum Spoken {
@@ -141,17 +144,36 @@ fn is_capital(token: &Tok) -> bool {
         .is_some_and(|word| word.starts_with(char::is_uppercase))
 }
 
+/// The words of each "Will will" that had something before it in its sentence, so the speech model
+/// did not owe it the capital.
+// shortcut: a sentence that opens with "Will will" still loses a word; lift when "Will will be
+// there" may keep both.
+fn capitals_inside_a_sentence(tokens: &[Tok]) -> Vec<String> {
+    tokens
+        .windows(3)
+        .filter(|at| {
+            !at[0].is_sentence_end()
+                && !matches!(at[0], Tok::Break(_))
+                && is_capital(&at[1])
+                && !is_capital(&at[2])
+                && at[1].key() == at[2].key()
+        })
+        .filter_map(|at| at[1].key())
+        .collect()
+}
+
 /// "will Will" and "did Mark mark": a name beside the same word, not a word said twice. The
 /// capital that opens a sentence says nothing.
-fn is_name_beside_its_word(word: &Tok, before: &[Tok]) -> bool {
+fn is_name_beside_its_word(word: &Tok, before: &[Tok], spoken_inside: &[String]) -> bool {
     let [.., last] = before else {
         return false;
     };
     let inside = matches!(before, [.., Tok::Word(_), _]);
-    word.key()
-        .is_some_and(|key| WORDS_AND_NAMES.contains(&key.as_str()))
-        && is_capital(word) != is_capital(last)
-        && (is_capital(word) || inside)
+    word.key().is_some_and(|key| {
+        WORDS_AND_NAMES.contains(&key.as_str())
+            && is_capital(word) != is_capital(last)
+            && (is_capital(word) || inside || spoken_inside.contains(&key))
+    })
 }
 
 fn command_applies(command: &Spoken, previous: Option<&Tok>) -> bool {
@@ -348,12 +370,12 @@ fn scratch_applies(previous: Option<&Tok>, next: Option<&Tok>) -> bool {
     after_ok && before_ok
 }
 
-fn collapse_repeats(tokens: Vec<Tok>) -> Vec<Tok> {
+fn collapse_repeats(tokens: Vec<Tok>, spoken_inside: &[String]) -> Vec<Tok> {
     let mut out: Vec<Tok> = Vec::with_capacity(tokens.len());
     for token in tokens {
         if let (Some(key), Some(last)) = (token.key(), out.last().and_then(Tok::key))
             && key == last
-            && !is_name_beside_its_word(&token, &out)
+            && !is_name_beside_its_word(&token, &out, spoken_inside)
             && key.chars().all(|c| c.is_alphabetic() || c == '\'')
             && !key.is_empty()
             && !ALLOWED_DOUBLES.contains(&key.as_str())
