@@ -23,3 +23,29 @@
   addEventListener('scroll', () => { queued ||= requestAnimationFrame(place); show(); }, { passive: true });
   addEventListener('resize', place); new ResizeObserver(place).observe(document.body); place(); // the page also grows when a question opens
 })();
+
+// The color of a result. 1 = first, 2 = second, 3 = third or lower, x = no result, or behind every result of the other side.
+// "us" marks Hushpen. A tie shares its place. "high" is for scores, where more is better.
+window.PLACE = (rows, high) => {
+  const s = rows.map((r) => r.v == null ? null : high ? -r.v : r.v), all = [...new Set(s.filter((v) => v != null))].sort((a, b) => a - b);
+  return rows.map((r, i) => {
+    if (s[i] == null) return 'x';
+    const others = s.filter((v, k) => v != null && !rows[k].us !== !r.us);
+    if (others.length && s[i] > Math.max(...others)) return 'x';
+    return String(Math.min(3, all.indexOf(s[i]) + 1));
+  });
+};
+window.PLACES = '<p class="pl note"><span data-p="1">First</span><span data-p="2">Second</span><span data-p="3">Third or lower</span><span data-p="x">Behind every rival, or no result</span><span class="pl-s">Strong colors are Hushpen, soft colors are other apps.</span></p>';
+// Every table with bars, column by column. In a table of one app per column, row by row.
+document.querySelectorAll('.bd table, .cp-tbl:has(.br) table').forEach((t) => {
+  const across = !!t.closest('.cp-tbl'), rows = [...t.tBodies[0].rows], cells = rows.map((r) => [...r.querySelectorAll('td')]);
+  const num = (c) => { const n = c.dataset.v ?? (c.querySelector('b') ?? c).textContent.replace(/[^0-9.]/g, ''); return n === '' ? null : +n; };
+  const mine = (c) => across ? /^Hushpen/.test(c.dataset.l) : c.parentNode.classList.contains('us');
+  const paint = (list) => {
+    const l = list.filter((c) => c?.querySelector('i')); if (l.length < 2) return;
+    const live = l.filter((c) => !/live/i.test(c.textContent)), p = window.PLACE(live.map((c) => ({ v: num(c), us: mine(c) })), /right/i.test(l[0].dataset.l));
+    live.forEach((c, i) => { c.dataset.p = p[i]; if (!mine(c)) c.dataset.soft = ''; });
+  };
+  if (across) cells.forEach((r) => { for (let i = 0; i < r.length; i += 2) paint(r.slice(i, i + 2)); }); else cells[0].forEach((_, i) => paint(cells.map((r) => r[i])));
+  const box = t.closest('.cp-tbl, .panel'); if (!box.parentNode.querySelector('.pl')) (across ? box : t).insertAdjacentHTML('afterend', across ? '<p class="pl note"><span data-p="1">Quicker</span><span data-p="x">Slower</span><span class="pl-s">Strong colors are Hushpen, soft colors are the other app.</span></p>' : window.PLACES);
+});

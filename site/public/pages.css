@@ -14,7 +14,7 @@ html .guide .cmd.keep { display: inline-flex; } /* the command of the system thi
 .facts .stat > b.num { font-size: clamp(26px, 2.6vw, 34px); }
 .facts:has(.stat > b:not(.num)) .stat > b.num { font-size: clamp(24px, 2.3vw, 30px); }
 /* Three numbers get the coral mark of the home page */
-.facts:not(:has(.stat > b:not(.num))) .stat > b { width: fit-content; margin-inline: -.1em; padding-inline: .1em; border-radius: .12em; font-size: clamp(32px, 3.6vw, 46px); background: linear-gradient(color-mix(in srgb, var(--co) 26%, transparent) 0 0) 0 86% / 100% .3em no-repeat; }
+.facts:not(:has(.stat > b:not(.num))) .stat > b { width: fit-content; margin-inline: -.1em; padding-inline: .1em; border-radius: .12em; font-size: clamp(32px, 3.6vw, 46px); background: linear-gradient(color-mix(in srgb, #10b981 26%, transparent) 0 0) 0 86% / 100% .3em no-repeat; }
 .facts .stat p { margin-top: 10px; font-size: 16px; line-height: 1.45; }
 
 /* Text between the blocks */
@@ -48,9 +48,9 @@ a.tx { text-decoration: underline; text-underline-offset: 3px; text-decoration-c
 .cp-tbl tr.us > * { color: var(--ink); } .cp-tbl tr.us > th { position: relative; font-weight: 600; } .cp-tbl tr.us > th::before { content: ""; position: absolute; left: -15px; top: calc(var(--row, 16px) + .5lh - 4px); width: 8px; height: 8px; border-radius: 50%; background: var(--co); }
 .cp-tbl.vs:not(.sys) thead tr > :nth-child(2)::before { content: ""; display: block; width: 32px; height: 32px; margin-bottom: 12px; background: url(/assets/icon-256.webp) center/contain; }
 .cp-tbl td .br { display: block; height: 6px; margin-top: 10px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 7%, transparent); overflow: hidden; } .cp-tbl td .br u { display: block; height: 100%; border-radius: 3px; background: #5d6b7a; }
-.cp-tbl td.us .br u, .cp-tbl.vs td:nth-child(2) .br u { background: var(--co); } .cp-tbl.start .us { color: var(--ink); }
+.cp-tbl.start .us { color: var(--ink); }
 .cp-tbl .gain.us { color: var(--ink); font-weight: 500; }
-.pen { padding-inline: .1em; margin-inline: -.1em; border-radius: .12em; background: linear-gradient(color-mix(in srgb, var(--co) 26%, transparent) 0 0) 0 86% / 100% .3em no-repeat; }
+.pen { padding-inline: .1em; margin-inline: -.1em; border-radius: .12em; background: linear-gradient(color-mix(in srgb, #10b981 26%, transparent) 0 0) 0 86% / 100% .3em no-repeat; }
 
 /* Hushpen against one or two apps: the Hushpen column is a raised card, as on the home page */
 @media (min-width: 761px) {
