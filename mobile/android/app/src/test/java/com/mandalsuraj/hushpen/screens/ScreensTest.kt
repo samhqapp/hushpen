@@ -300,6 +300,21 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         assertEquals("done", asked.last())
     }
 
+    @Test fun theWholeSetupCanBeSkippedFromEveryStep() {
+        models.models.value = listOf(model(ModelStatus.MISSING))
+        show { WelcomeScreen(onboarding, modelsPage, actions) { asked += "done" } }
+        val steps = listOf("microphone", "turn-on", "switch", "model", "try")
+        val states = listOf(OnboardingState(), OnboardingState(true), OnboardingState(true, true), OnboardingState(true, true, true))
+        steps.forEachIndexed { step, name ->
+            states.getOrNull(step)?.let { onboarding.update(it.microphoneGranted, it.keyboardEnabled, it.keyboardSelected) } ?: compose.onNodeWithText("Skip").performClick()
+            compose.waitForIdle()
+            checkLayout()
+            picture("welcome-${step + 1}-$name")
+            compose.onNodeWithTag("welcome.skipAll").performClick()
+        }
+        assertEquals(List(steps.size) { "done" }, asked)
+    }
+
     @Test fun theOtherTinyAsrLanguagesOpenBelowTheRecommendedModel() {
         fun pack(id: String, name: String, recommended: Boolean = false) = Model(id, name, ModelKind.SPEECH, 33_500_000u, recommended, ModelStatus.MISSING)
         models.selectedModel.value = "tinyasr-en"
@@ -321,11 +336,11 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         downloads.status.value = DownloadStatus(failure = DownloadFailure("base-q5_1", "detail=MODEL_NO_SPACE: There is not enough free space for this download."))
         show { WelcomeScreen(onboarding, modelsPage, actions) { asked += "done" } }
         repeat(2) {
-            compose.onNodeWithText("Not Now").performClick()
+            compose.onNodeWithText("Skip").performClick()
             compose.waitForIdle()
         }
         compose.onNodeWithText("There is not enough free space for this download.").assertIsDisplayed()
-        compose.onNodeWithText("Not Now").performClick()
+        compose.onNodeWithText("Skip").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Skip").performClick()
         assertEquals(listOf("done"), asked)

@@ -160,7 +160,7 @@ Notes (4000):
 Hushpen is a free, open source dictation app. There is no account or login. All speech recognition runs on the device. Source: https://github.com/samhqapp/hushpen
 
 To review the main feature (about 3 minutes):
-1. Open Hushpen. The first pages explain the setup. Tap Get Started, then Not Now on each page, then Done. On Home, under Finish setup, tap Speech model, then tap the download button for "Whisper Base Q5" (60 MB). Wait until it shows "In use".
+1. Open Hushpen. The first pages explain the setup. Tap Skip Setup at the top right. On Home, under Finish setup, tap Speech model, then tap the download button for "Whisper Base Q5" (60 MB). Wait until it shows "In use".
 2. On Home, tap Microphone, Allow.
 3. Open Settings > General > Keyboard > Keyboards > Add New Keyboard > Hushpen. Then tap Hushpen in the list and turn on Allow Full Access.
 4. Open Notes or Messages and tap a text field. Hold the globe key and choose Hushpen.

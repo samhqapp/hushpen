@@ -101,12 +101,8 @@ next_step() { # <expected step after the click>
   click onboarding.continue
   wait_until 5 ob_is .step "$1"
 }
-# screens_text: every visible text on the page, to look for a skip control
 tree_ids() { $HC tree | jq -r '.[].id'; }
-no_skip_control() {
-  ! tree_ids | grep -Eqi 'skip|later|dismiss|close-onboarding|onboarding\.back' &&
-    ! $HC tree | jq -r '.[] | select(.id | startswith("onboarding.")) | .text // ""' | grep -Eqi '^(skip|later|not now|dismiss)'
-}
+skip_control() { tree_ids | grep -qx 'onboarding.skip-all'; }
 mic_levels_during() { # <wav>: the highest hook level while the clip plays into vmic
   speech "$1" &
   local player=$! top=0 level
@@ -427,7 +423,7 @@ row_is microphone needsAttention || failures+="the microphone row is $(row_state
 [ "$(ob .completed)" = true ] || failures+="completed is $(ob .completed); "
 [ "$(ob .gate)" = open ] || failures+="the gate is $(ob .gate) in repair; "
 continue_enabled && failures+="Continue is open with no microphone; "
-no_skip_control || failures+="a skip control is there; "
+skip_control || failures+="Skip Setup is not there; "
 jq -S '.values' "$SETTINGS" >"$RUN_OUT/008-values-during.json"
 cmp -s "$RUN_OUT/008-values-before.json" "$RUN_OUT/008-values-during.json" || failures+="settings changed while the page was open; "
 pactl load-module module-null-sink sink_name=vmic >/dev/null
@@ -486,7 +482,7 @@ tree_has onboarding.mic.transcript || failures+="the transcript is not on screen
 wait_until 5 continue_enabled || failures+="Continue is closed after the pass; "
 check_failures "VAL-ONB-004 mic test" "silence: level $top_silence, $verdict, hint shown, not passed; speech: level $top, transcript '$transcript' (${missing_n} of ${#SHORT_WORDS[@]} words missing), passed" "$failures"
 
-echo "== VAL-ONB-009 the keyboard alone completes the five steps; no step has a skip control"
+echo "== VAL-ONB-009 the keyboard alone completes the five steps; Skip Setup is on every step"
 failures=""
 begin "$DEFAULT_MODEL"
 wait_until 90 engine_ready || failures+="the engine did not load; "
@@ -513,7 +509,7 @@ key_step() { # <step key> <shot name>
   sleep 0.5
   $HC tree >"$RUN_OUT/009-$2-tree.json"
   shot "009-$2"
-  no_skip_control || failures+="$1: a skip control is in the tree; "
+  skip_control || failures+="$1: Skip Setup is not in the tree; "
   [ "$(ob .step)" = "$1" ] || failures+="expected step $1, on $(ob .step); "
   failures+=$(chrome_problems "onboarding $1")
 }
@@ -568,7 +564,7 @@ tab_to onboarding.continue || failures+="updates: Tab never reached Finish; "
 xdotool key Return
 wait_until 10 ob_is .active false || failures+="updates: Return did not finish onboarding; "
 [ "$(jq -r '.values["onboarding.completed"]' "$SETTINGS")" = true ] || failures+="onboarding.completed is not true; "
-check_failures "VAL-ONB-009 keyboard only" "all five steps completed with Tab, Space, and Return; no skip control in any step; focus shown in the 009-*-focus screenshots with accent pixels on the focused control" "$failures"
+check_failures "VAL-ONB-009 keyboard only" "all five steps completed with Tab, Space, and Return; Skip Setup in every step; focus shown in the 009-*-focus screenshots with accent pixels on the focused control" "$failures"
 
 # leave the slot as init.sh made it
 /harness/slot/app.sh stop

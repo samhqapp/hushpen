@@ -52,17 +52,22 @@ struct OnboardingScreen: View {
         .task { await models.refresh() }
     }
 
-    /// How far along, and the way back.
+    /// How far along, the way back, and the way out of the whole setup.
     private var top: some View {
-        HStack {
-            ZStack {
+        ZStack {
+            HStack(spacing: 0) {
                 if step != .welcome && !practiceOnly {
                     Button { go(-1) } label: { Image(systemName: "chevron.left").font(.headline).frame(width: 44, height: 44).contentShape(Rectangle()) }
                         .accessibilityLabel("Back")
                 }
+                Spacer(minLength: 0)
+                if !practiceOnly {
+                    Button(action: finish) { Text("Skip Setup").font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 8).frame(minHeight: 44).contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("onboarding.skipAll")
+                }
             }
-            .frame(width: 44, height: 44)
-            Spacer()
+            .frame(minHeight: 44)
             HStack(spacing: 6) {
                 ForEach(Step.allCases, id: \.self) { each in
                     Capsule()
@@ -74,9 +79,9 @@ struct OnboardingScreen: View {
             .accessibilityLabel("Step \(step.rawValue + 1) of \(Step.allCases.count)")
             .opacity(practiceOnly ? 0 : 1)
             .accessibilityHidden(practiceOnly)
-            Spacer()
-            Color.clear.frame(width: 44, height: 44)
         }
+        // The dots stay in the middle, so larger words would run into them.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(.horizontal, 12)
     }
 
@@ -232,7 +237,7 @@ struct OnboardingScreen: View {
             // Keeps its place when it goes, so the large button never moves.
             ZStack {
                 if skippable {
-                    Button { go(1) } label: { Text("Not Now").frame(minWidth: 120, minHeight: 44).contentShape(Rectangle()) }
+                    Button { go(1) } label: { Text("Skip").frame(minWidth: 120, minHeight: 44).contentShape(Rectangle()) }
                         .accessibilityIdentifier("onboarding.skip")
                 }
             }

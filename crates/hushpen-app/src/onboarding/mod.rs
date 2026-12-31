@@ -110,6 +110,8 @@ pub struct Onboarding {
     /// Two actions for each of the seven check ids, in displayed row order.
     pub(crate) permission_focus: Vec<FocusHandle>,
     pub(crate) back_focus: FocusHandle,
+    pub(crate) skip_focus: FocusHandle,
+    pub(crate) skip_all_focus: FocusHandle,
     pub(crate) continue_focus: FocusHandle,
     pub(crate) mic_focus: FocusHandle,
     pub(crate) practice_focus: FocusHandle,
@@ -225,6 +227,8 @@ impl Onboarding {
             messages,
             permission_focus: (0..14).map(|_| cx.focus_handle().tab_stop(true)).collect(),
             back_focus: cx.focus_handle().tab_stop(true),
+            skip_focus: cx.focus_handle().tab_stop(true),
+            skip_all_focus: cx.focus_handle().tab_stop(true),
             continue_focus: cx.focus_handle().tab_stop(true),
             mic_focus: cx.focus_handle().tab_stop(true),
             practice_focus: cx.focus_handle().tab_stop(true),
@@ -355,7 +359,7 @@ impl Onboarding {
         cx.notify();
     }
 
-    /// The Continue button. Each step has its own condition, and nothing skips it.
+    /// The Continue button. Each step has its own condition; Skip leaves a step without it.
     pub fn advance(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         if !self.active() {
             return Err("onboarding is not open".into());
@@ -378,6 +382,57 @@ impl Onboarding {
             None => self.finish(cx),
         }
         Ok(())
+    }
+
+    /// Whether the step shows its own Skip: it is not done yet, and another step follows.
+    pub fn can_skip(&self, cx: &App) -> bool {
+        self.mode == Mode::Setup && self.step.next().is_some() && !self.can_continue(cx)
+    }
+
+    /// The Skip button of a step: the next step opens, and this one stays undone. Settings and
+    /// Models offer the same things later.
+    pub fn skip(&mut self, cx: &mut Context<Self>) {
+        if !self.can_skip(cx) {
+            return;
+        }
+        hook::record_event("onboarding", &format!("skip {}", self.step.key()));
+        self.drop_recordings(cx);
+        if let Some(next) = self.step.next() {
+            self.go(next, cx);
+        }
+    }
+
+    /// The Skip at the top right: the main window opens, and the setup does not come back. On
+    /// the repair page it lasts until the next start.
+    pub fn skip_all(&mut self, cx: &mut Context<Self>) {
+        if !self.active() {
+            return;
+        }
+        hook::record_event("onboarding", "skip-all");
+        self.drop_recordings(cx);
+        if self.mode == Mode::Repair {
+            self.mode = Mode::Hidden;
+            self.sync_gate(cx);
+            cx.notify();
+            return;
+        }
+        self.models
+            .update(cx, |models, cx| models.dismiss_details(cx));
+        self.choose_default_model(cx);
+        self.finish(cx);
+    }
+
+    /// Ends a microphone test or a practice dictation that still runs, without its words.
+    fn drop_recordings(&mut self, cx: &mut Context<Self>) {
+        self.drop_mic_test(cx);
+        if matches!(
+            self.controller.read(cx).phase(),
+            Phase::Listening | Phase::Transcribing
+        ) {
+            let _ = self
+                .controller
+                .update(cx, |controller, cx| controller.dispatch(AppEvent::Esc, cx));
+        }
     }
 
     /// The step the Back button opens. None on the first step, on the repair page, and while the
