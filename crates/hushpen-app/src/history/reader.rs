@@ -19,8 +19,10 @@ use gpui_kit::{
 use hushpen_store::history::{Row, Segment};
 use std::rc::Rc;
 
-/// The width of the buttons whose label changes: Copy, Copied, Play and Pause.
-const SWAP_WIDTH: f32 = 86.0;
+/// The widths of the two buttons whose label changes, so that nothing moves: "Copied" needs a
+/// little more room than "Pause".
+const COPY_WIDTH: f32 = 89.0;
+const PLAY_WIDTH: f32 = 83.0;
 const VERSION_WIDTH: f32 = 72.0;
 
 /// One text of a transcript on its way from the voice to the final words.
@@ -357,7 +359,7 @@ fn buttons(
         } else {
             IconName::Copy
         },
-        SWAP_WIDTH,
+        COPY_WIDTH,
         Kind::Default,
         Some(&focus.copy),
         state.has_text,
@@ -375,7 +377,7 @@ fn buttons(
             } else {
                 IconName::Play
             },
-            SWAP_WIDTH,
+            PLAY_WIDTH,
             Kind::Plain,
             Some(&focus.play),
             true,
