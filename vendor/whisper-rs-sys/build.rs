@@ -310,6 +310,9 @@ fn main() {
         for flag in ["/O2", "/Ob2", "/DNDEBUG"] {
             config.cflag(flag).cxxflag(flag);
         }
+        // whisper.cpp asks for a CMake so old that it ignores CMAKE_MSVC_RUNTIME_LIBRARY and adds
+        // /MD. Visual Studio builds get /MT from the cmake crate all the same, Ninja builds do not.
+        config.define("CMAKE_POLICY_DEFAULT_CMP0091", "NEW");
     }
 
     if cfg!(debug_assertions) || cfg!(feature = "force-debug") {

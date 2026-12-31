@@ -19,4 +19,6 @@ if ($LASTEXITCODE -ne 0) { throw "glslc does not run" }
 if ($env:GITHUB_ENV) {
     "VULKAN_SDK=$Root" >> $env:GITHUB_ENV
     "$Root\Bin" >> $env:GITHUB_PATH
+    # The shader tool builds in a folder so deep that MSBuild passes its 260 character path limit.
+    "CMAKE_GENERATOR=Ninja" >> $env:GITHUB_ENV
 }
