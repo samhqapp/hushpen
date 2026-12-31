@@ -754,8 +754,8 @@ Curly braces stand for a value. All of these are fixed here, unless the row says
 | Cleaned up with a model. | Cleaned up with an AI model. |
 | Rules / Model (History detail, Cleanup) | Basic rules / AI model |
 | System Model | Apple's on-device AI model |
-| The system model is first when available. Otherwise, Hushpen uses the selected downloaded model. If neither is ready, rules clean the text. (Settings) | Cleanup uses Apple's on-device AI model when this {device} has one. If not, it uses the cleanup model you downloaded in Models. With neither, or with the switch off, Hushpen only removes filler words and fixes capitals and punctuation. |
-| The system model is first when available. Otherwise, Hushpen uses your selected downloaded cleanup model. Turn cleanup on in Settings. (Models) | Cleanup uses Apple's on-device AI model when this {device} has one. If not, it uses the cleanup model you chose here. |
+| The system model is first when available. Otherwise, Hushpen uses the selected downloaded model. If neither is ready, rules clean the text. (Settings) | Cleanup uses Apple's on-device AI model when this {device} has one. If not, it uses the cleanup model you downloaded in Models. Kirinki Edit, if you chose it, comes first for English with the unchanged General preset. With neither, or with the switch off, Hushpen only removes filler words and fixes capitals and punctuation. |
+| The system model is first when available. Otherwise, Hushpen uses your selected downloaded cleanup model. Turn cleanup on in Settings. (Models) | Cleanup uses Apple's on-device AI model when this {device} has one. If not, it uses the cleanup model you chose here. Kirinki Edit, if you chose it, comes first for English with the unchanged General preset. |
 | Allow Full Access to share dictation text with the app. | The keyboard needs Full Access to get the text from the Hushpen app. |
 | Find notes in dictations / Find Notes | Save Spoken Notes, with a line in Settings that says which words start a note |
 | A keyboard with a voice | A keyboard that types what you say |
@@ -910,7 +910,7 @@ Curly braces stand for a value.
 | Hushpen writes this word your way. "Heard As" is what it hears instead, such as "hush pen". | Hushpen writes the word exactly as you type it here. "Heard As" is the wrong text it writes today, such as "hush pen". |
 | Add names and terms Hushpen should spell your way. | Add names and terms so Hushpen spells them correctly. |
 | Works while Hushpen itself is open. | Works only while the Hushpen app is on screen. The keyboard cannot use it in other apps. |
-| The system model is first when available. Otherwise, Hushpen uses your selected downloaded cleanup model. Turn AI Cleanup on in Settings. | While Hushpen is on screen, it uses Android's built-in model if this {device} has one. In other apps, it uses the downloaded cleanup model you chose. |
+| The system model is first when available. Otherwise, Hushpen uses your selected downloaded cleanup model. Turn AI Cleanup on in Settings. | While Hushpen is on screen, it uses Android's built-in model if this {device} has one. In other apps, it uses the downloaded cleanup model you chose. Kirinki Edit, if you chose it, comes first for English with the unchanged General preset. |
 | Models download again when you choose them. History, audio and clipboard items are gone for good. | You can download models again. Deleted history, audio and clipboard items cannot be restored. |
 | Spoke {time}, Took {time} | Speaking time {time}, Processing time {time} |
 | Natural English voices that run on this {device}. | English voices. They run on this {device}. |

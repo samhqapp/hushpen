@@ -108,7 +108,7 @@ fun ModelsScreen(model: ModelsViewModel, settings: SettingsViewModel, beforeDown
                 Header("Text cleanup", Modifier.padding(top = 14.dp))
                 CleanupSwitch(cleanup) { settings.setCleanup(it) }
                 others.forEach { if (it.kind == ModelKind.SYSTEM_CLEANUP) SystemCard(it, cleanup, available) else ModelCard(it, selectedCleanup, download, status, model, beforeDownload) }
-                Note("While Hushpen is on screen, it uses Android's built-in model if this $device has one. In other apps, it uses the downloaded cleanup model you chose.")
+                Note("While Hushpen is on screen, it uses Android's built-in model if this $device has one. In other apps, it uses the downloaded cleanup model you chose. Kirinki Edit, if you chose it, comes first for English with the unchanged General preset.")
                 Note("Edit by Voice needs one of these: a cleanup model other than Kirinki Edit or S1-mini, a paired computer, an online model, or Android's built-in model while Hushpen is on screen.")
             }
         }

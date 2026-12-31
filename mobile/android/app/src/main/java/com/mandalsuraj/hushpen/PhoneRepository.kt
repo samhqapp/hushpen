@@ -575,7 +575,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
                 !mutableCleanup.value -> rules()
                 desktop != null -> orRules(rules) { remoteClient.cleanup(desktop, raw, options, plan.prompt) }
                 endpoint != null -> orRules(rules) { onlineCleanup(endpoint, raw, options, plan.prompt, dictionary.cleanupWords()) }
-                else -> onDevice { cleanTextPrompted(raw, system, options, plan.prompt) }
+                else -> onDevice(options, plan.prompt) { cleanTextPrompted(raw, system, options, plan.prompt) }
             }
         }
         lastOutcome = cleaned.outcome
@@ -618,10 +618,10 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             (!speech.startsWith(TINY_ASR) || speech == "${TINY_ASR}en")
     }
 
-    private suspend fun onDevice(work: () -> CleanupResult): CleanupResult {
+    private suspend fun onDevice(options: CleanupOptions, prompt: String, work: () -> CleanupResult): CleanupResult {
         local.setEnglish(dictatesEnglish())
         system.setLocal(local)
-        return beside(!nativeSystem.available() && local.ready(), work)
+        return beside(local.ready() && (local.goesFirst(options, prompt) || !nativeSystem.available()), work)
     }
 
     /**
@@ -663,7 +663,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
                     local.setEnglish(dictatesEnglish())
                     val here = local.ready()
                     editSystem.setLocal(if (here) local else null)
-                    beside(here && !editNative.available()) { editSystem.cleanParts(text, options, plan.prompt, follow) }
+                    beside(here && (local.goesFirst(options, plan.prompt) || !editNative.available())) { editSystem.cleanParts(text, options, plan.prompt, follow) }
                 }
             }
             val here = desktop == null && endpoint == null

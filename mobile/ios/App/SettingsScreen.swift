@@ -143,7 +143,7 @@ struct SettingsScreen: View {
         } header: {
             Text("Cleanup")
         } footer: {
-            Text("Cleanup uses \(systemModelName) when this \(deviceKind) has one. If not, it uses the cleanup model you downloaded in Models. With neither, or with the switch off, Hushpen only removes filler words and fixes capitals and punctuation.")
+            Text("Cleanup uses \(systemModelName) when this \(deviceKind) has one. If not, it uses the cleanup model you downloaded in Models. Kirinki Edit, if you chose it, comes first for English with the unchanged General preset. With neither, or with the switch off, Hushpen only removes filler words and fixes capitals and punctuation.")
         }
         .containerValue(\.words, "Cleanup")
         Section {

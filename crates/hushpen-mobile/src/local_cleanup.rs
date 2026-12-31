@@ -1,6 +1,6 @@
 use crate::cancels::{Cancels, Watch};
 use crate::clean_pieces::{PART_CHARS, PIECE_CHARS, clean_pieces, in_pieces};
-use crate::system_llm::{edit_max_tokens, edited, result, rule_text};
+use crate::system_llm::{edit_max_tokens, edited, result, rule_text, tuned};
 use crate::{CleanupOptions, CleanupResult, MobileError, lock};
 use hushpen_core::catalog::{self, LLM_EDIT, ModelKind};
 use hushpen_core::cleanup::{guard, outcome::Outcome};
@@ -131,6 +131,14 @@ impl LocalCleanup {
         clean_pieces(&raw, &options, |piece| {
             self.run(piece.to_owned(), &tuned, watch, english)
         })
+    }
+
+    /// Whether the chosen model goes ahead of the system model for English with this style, so
+    /// that Android takes the speech model out of memory for it too.
+    pub fn goes_first(&self, options: CleanupOptions, prompt: String) -> Result<bool, MobileError> {
+        let tuned = tuned(&options, prompt)?;
+        Ok(lock(&self.model).as_deref() == Some(LLM_EDIT)
+            && catalog::plain_correction(&tuned, "en"))
     }
 
     /// Whether the chosen model is the English-only editor and `text` reads as another language,
@@ -889,6 +897,41 @@ mod tests {
         let text = "please send the report today\n\nPriya Raman, Bengaluru, Karnataka, India";
         let done = local.clean_with(text.into(), selected).unwrap();
         assert_eq!(done.outcome, Outcome::Used.key());
+    }
+
+    #[test]
+    fn kirinki_goes_ahead_of_the_system_model_only_for_plain_english() {
+        struct System;
+        impl crate::SystemLlm for System {
+            fn available(&self) -> bool {
+                true
+            }
+            fn cleanup(&self, text: String, _: String) -> Result<String, MobileError> {
+                Ok(format!("{text}!"))
+            }
+        }
+        let (_folder, local, _) = kirinki_phone();
+        let system = crate::SystemCleanup::new(Arc::new(System));
+        system.set_local(Some(Arc::clone(&local)));
+        let clean = |profile: &str| {
+            let options = CleanupOptions {
+                profile: profile.into(),
+                ..options()
+            };
+            let first = local.goes_first(options.clone(), String::new()).unwrap();
+            let done = system.clean_with("we meet at ten".into(), options);
+            (first, done.unwrap().text)
+        };
+        assert_eq!(clean("general"), (true, "WE MEET AT TEN.".into()));
+        assert_eq!(clean("email"), (false, "We meet at ten.!".into()));
+        // A prompt the person wrote goes to a model that reads it.
+        assert!(
+            !local
+                .goes_first(options(), "Write like a pirate.".into())
+                .unwrap()
+        );
+        local.set_model("s1-mini".into()).unwrap();
+        assert!(!local.goes_first(options(), String::new()).unwrap());
     }
 
     #[test]
