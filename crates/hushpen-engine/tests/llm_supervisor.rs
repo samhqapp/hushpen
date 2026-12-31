@@ -53,6 +53,7 @@ fn cleanup(user: &str) -> LlmWork {
         system: "fixed system prompt".into(),
         user: user.into(),
         max_tokens: 64,
+        limit_reply: true,
     }
 }
 

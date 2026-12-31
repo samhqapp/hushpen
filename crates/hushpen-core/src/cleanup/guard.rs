@@ -53,14 +53,19 @@ impl Rejection {
     }
 }
 
+/// The most characters a cleanup of `input` may have. A model can be stopped as soon as its reply
+/// is longer.
+pub fn longest_reply(input: &str) -> usize {
+    input.chars().count() * MAX_RATIO_PERCENT / 100 + SLACK_CHARS
+}
+
 /// The model text to use in place of `input`, or why it must not be used.
 pub fn check(input: &str, output: &str) -> Result<String, Rejection> {
     let output = output.trim();
     if output.is_empty() {
         return Err(Rejection::Empty);
     }
-    let limit = input.chars().count() * MAX_RATIO_PERCENT / 100 + SLACK_CHARS;
-    if output.chars().count() > limit {
+    if output.chars().count() > longest_reply(input) {
         return Err(Rejection::TooLong);
     }
     let (a, b) = (words(input), words(output));
@@ -215,8 +220,11 @@ mod tests {
         assert_eq!(input.chars().count(), 100);
         let at_limit = "ab ".repeat(63) + "a";
         assert_eq!(at_limit.chars().count(), 190);
+        assert_eq!(longest_reply(&input), 190);
         assert!(check(&input, &at_limit).is_ok());
         assert_eq!(check(&input, &(at_limit + "b")), Err(Rejection::TooLong));
+        // Characters count, not bytes.
+        assert_eq!(longest_reply("नमस्ते"), 49);
     }
 
     #[test]
