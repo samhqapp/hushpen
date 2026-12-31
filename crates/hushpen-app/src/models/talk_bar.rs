@@ -3,8 +3,8 @@
 //! the solid part, so no gap can show between them.
 //!
 //! The waves flow only while the bar is drawn: each frame asks for the next one, so nothing runs
-//! for a page or a window out of sight. The first time in a session the bar moves forward and
-//! back twice by itself, to show that it can be dragged.
+//! for a page or a window out of sight. The first time in a session two arrows beside the edge
+//! drift apart, to show that it can be dragged.
 
 use super::Models;
 use super::helper::{TALK_QUESTION, aloud, stepped, talk_at};
@@ -13,13 +13,13 @@ use crate::motion;
 use crate::theme::{self, Palette};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
-    App, Bounds, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement, PathBuilder, Pixels, Render, Rgba, Role,
-    StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window, canvas, div, point,
-    px,
+    App, Bounds, ContentMask, Context, FillOptions, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, PathBuilder,
+    PathStyle, Pixels, Render, Rgba, Role, StatefulInteractiveElement, Styled, Subscription, Task,
+    WeakEntity, Window, canvas, div, point, px,
 };
 use std::cell::Cell;
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -46,36 +46,52 @@ const PALE: f32 = 0.42;
 /// second a wave moves about one point, so more would cost work that nobody sees.
 const FRAME: Duration = Duration::from_millis(50);
 
-/// The nudge starts this long after the bar first shows.
-const NUDGE_WAIT: Duration = Duration::from_millis(500);
-const NUDGE: Duration = Duration::from_millis(2200);
-/// When, in the time of the nudge, and how far, in widths of the bar.
-const NUDGE_STOPS: [(f32, f32); 5] = [
+/// The two arrows beside the edge: one round, how often it plays, and the time between two frames
+/// while it does.
+const ROUND: Duration = Duration::from_secs(7);
+const ROUNDS: u32 = 2;
+const ARROW_FRAME: Duration = Duration::from_millis(33);
+/// The side of the square that holds an arrow, and the thickness of its line.
+const ARROW: f32 = 24.0;
+const ARROW_LINE: f32 = 2.5;
+/// The left side of each square from the end of the fill, and how far the arrows drift apart.
+const ARROW_LEFT: f32 = -46.0;
+const ARROW_RIGHT: f32 = 12.0;
+const DRIFT: f32 = 8.0;
+/// How strong the arrows are, and how far they are apart, at each second of a round.
+const SHOWN: [(f32, f32); 6] = [
     (0.0, 0.0),
-    (0.22, 0.09),
-    (0.48, 0.0),
-    (0.7, 0.05),
-    (1.0, 0.0),
+    (0.2, 0.0),
+    (0.8, 1.0),
+    (4.4, 1.0),
+    (5.0, 0.0),
+    (7.0, 0.0),
+];
+const APART: [(f32, f32); 7] = [
+    (0.0, 0.0),
+    (0.7, 0.0),
+    (1.65, DRIFT),
+    (2.6, 0.0),
+    (3.55, DRIFT),
+    (4.5, 0.0),
+    (7.0, 0.0),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Nudge {
-    /// Not shown yet in this session.
+enum Hint {
+    /// The whole bar has not been in sight yet in this session.
     Waiting,
-    /// The bar first showed at this time.
+    /// The arrows play since this time.
     Since(Instant),
-    /// A press stopped it here, and the bar goes back to its place.
-    Back(f32, Instant),
     Done,
 }
 
-/// How far the nudge moves the bar `passed` after it started.
-fn nudged(passed: Duration) -> f32 {
-    let at = passed.as_secs_f32() / NUDGE.as_secs_f32();
-    let Some(next) = NUDGE_STOPS.iter().position(|(when, _)| *when > at) else {
-        return 0.0;
+/// The value between two `stops` at `at` seconds. It starts and ends each step slowly.
+fn between(stops: &[(f32, f32)], at: f32) -> f32 {
+    let Some(next) = stops.iter().position(|(when, _)| *when > at) else {
+        return stops[stops.len() - 1].1;
     };
-    let ((from, start), (to, end)) = (NUDGE_STOPS[next - 1], NUDGE_STOPS[next]);
+    let ((from, start), (to, end)) = (stops[next - 1], stops[next]);
     let t = (at - from) / (to - from);
     start + (end - start) * t * t * (3.0 - 2.0 * t)
 }
@@ -148,6 +164,60 @@ fn paint(
     }
 }
 
+/// The Lucide chevrons beside the edge, `apart` points from their place: a light one on the fill
+/// and a dark one on the empty part. The bar cuts off what does not fit.
+fn paint_arrows(
+    bounds: Bounds<Pixels>,
+    place: f32,
+    apart: f32,
+    colors: [Rgba; 2],
+    window: &mut Window,
+) {
+    let end = end_of(f32::from(bounds.size.width), place);
+    let top = (HEIGHT - ARROW) / 2.0;
+    let left = [ARROW_LEFT - apart, ARROW_RIGHT + apart];
+    let chevrons = [
+        [(15.0, 18.0), (9.0, 12.0), (15.0, 6.0)],
+        [(9.0, 18.0), (15.0, 12.0), (9.0, 6.0)],
+    ];
+    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        for ((left, corners), color) in left.into_iter().zip(chevrons).zip(colors) {
+            let mut path = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions::non_zero()));
+            for line in corners.windows(2) {
+                let outline = round_line(line[0], line[1]);
+                let mut points = outline.into_iter().map(|(x, y)| {
+                    point(
+                        bounds.origin.x + px(end + left + x),
+                        bounds.origin.y + px(top + y),
+                    )
+                });
+                path.move_to(points.next().expect("a line has points"));
+                points.for_each(|to| path.line_to(to));
+                path.close();
+            }
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        }
+    });
+}
+
+/// The outline of a line with round ends.
+fn round_line(from: (f32, f32), to: (f32, f32)) -> Vec<(f32, f32)> {
+    const STEPS: usize = 12;
+    let along = (to.1 - from.1).atan2(to.0 - from.0);
+    let half = |(x, y): (f32, f32), start: f32| {
+        (0..=STEPS).map(move |step| {
+            let angle = start + PI * step as f32 / STEPS as f32;
+            let reach = ARROW_LINE / 2.0;
+            (x + reach * angle.cos(), y + reach * angle.sin())
+        })
+    };
+    half(to, along - FRAC_PI_2)
+        .chain(half(from, along + FRAC_PI_2))
+        .collect()
+}
+
 pub(super) struct TalkBar {
     models: WeakEntity<Models>,
     focus: FocusHandle,
@@ -156,9 +226,7 @@ pub(super) struct TalkBar {
     /// A press on the bar holds it until the button comes up.
     dragged: bool,
     since: Instant,
-    nudge: Nudge,
-    /// Any key stops the nudge, wherever the focus is.
-    keys: Option<Subscription>,
+    hint: Hint,
     /// The next frame of the flow. A new one takes the place of the old one.
     next: Option<Task<()>>,
     /// Starts the flow again when the window comes back.
@@ -173,57 +241,36 @@ impl TalkBar {
             bounds: Rc::default(),
             dragged: false,
             since: cx.background_executor().now(),
-            nudge: Nudge::Waiting,
-            keys: Some(cx.observe_keystrokes(|bar, _, _, cx| bar.stop_nudge(cx))),
+            hint: Hint::Waiting,
             next: None,
             back: None,
         }
     }
 
-    /// How far the nudge moves the bar now.
-    fn nudge(&mut self, cx: &App) -> f32 {
-        let now = cx.background_executor().now();
-        match self.nudge {
-            Nudge::Waiting => {
-                self.nudge = Nudge::Since(now);
-                return 0.0;
-            }
-            Nudge::Since(start) => {
-                let passed = now.saturating_duration_since(start);
-                if passed < NUDGE_WAIT + NUDGE {
-                    return nudged(passed.saturating_sub(NUDGE_WAIT));
-                }
-            }
-            Nudge::Back(from, start) => {
-                let passed = now.saturating_duration_since(start).as_secs_f32();
-                let at = passed / motion::SLIDE.as_secs_f32();
-                if at < 1.0 {
-                    return from * (1.0 - motion::ease_out(at));
-                }
-            }
-            Nudge::Done => return 0.0,
+    /// How strong the arrows are now and how far apart, `None` when they do not show. They start
+    /// once the whole bar is `seen`. Without motion they stand still until the first touch.
+    fn arrows(&mut self, seen: bool, moves: bool, cx: &App) -> Option<(f32, f32)> {
+        if self.hint == Hint::Done {
+            return None;
         }
-        self.nudge = Nudge::Done;
-        self.keys = None;
-        0.0
-    }
-
-    /// A press or a key ends the nudge. The bar goes back from where it is.
-    fn stop_nudge(&mut self, cx: &mut Context<Self>) {
-        let Nudge::Since(start) = self.nudge else {
-            return;
-        };
+        if !moves {
+            return Some((1.0, 0.0));
+        }
         let now = cx.background_executor().now();
-        let shift = nudged(
-            now.saturating_duration_since(start)
-                .saturating_sub(NUDGE_WAIT),
-        );
-        self.nudge = if shift > 0.0 {
-            Nudge::Back(shift, now)
-        } else {
-            Nudge::Done
+        let start = match self.hint {
+            Hint::Since(start) => start,
+            _ if seen => now,
+            _ => return None,
         };
-        cx.notify();
+        let passed = now.saturating_duration_since(start);
+        if passed >= ROUND * ROUNDS {
+            self.hint = Hint::Done;
+            return None;
+        }
+        self.hint = Hint::Since(start);
+        let at = passed.as_secs_f32() % ROUND.as_secs_f32();
+        let shown = between(&SHOWN, at);
+        (shown > 0.0).then(|| (shown, between(&APART, at)))
     }
 
     /// Asks for the next frame, once this one is on the screen.
@@ -239,17 +286,12 @@ impl TalkBar {
             return;
         }
         self.back = None;
-        let moves = matches!(self.nudge, Nudge::Back(..))
-            || matches!(self.nudge, Nudge::Since(start)
-                if cx.background_executor().now().saturating_duration_since(start) >= NUDGE_WAIT);
-        if moves {
-            self.next = None;
-            let id = cx.entity_id();
-            window.on_next_frame(move |_, cx| cx.notify(id));
-            return;
-        }
+        let frame = match self.hint {
+            Hint::Since(_) => ARROW_FRAME,
+            _ => FRAME,
+        };
         self.next = Some(cx.spawn(async move |bar, cx| {
-            cx.background_executor().timer(FRAME).await;
+            cx.background_executor().timer(frame).await;
             let _ = bar.update(cx, |bar, cx| {
                 bar.next = None;
                 cx.notify();
@@ -275,28 +317,25 @@ impl TalkBar {
         (part(FLOW), part(PALE_FLOW))
     }
 
-    fn set(&self, place: f32, cx: &mut Context<Self>) {
+    /// Every drag, click and key on the bar comes through here, and the first one ends the hint.
+    fn set(&mut self, place: f32, cx: &mut Context<Self>) {
+        if self.hint != Hint::Done {
+            self.hint = Hint::Done;
+            cx.notify();
+        }
         let _ = self
             .models
             .update(cx, |models, cx| models.set_talk(place, cx));
     }
 
-    fn set_from(&self, x: Pixels, cx: &mut Context<Self>) {
+    fn set_from(&mut self, x: Pixels, cx: &mut Context<Self>) {
         let bounds = self.bounds.get();
         self.set((x - bounds.left()) / bounds.size.width, cx);
     }
 }
 
-/// Follows a drag that started on the bar anywhere in the window, and lets any press end the nudge.
+/// Follows a drag that started on the bar anywhere in the window.
 fn follow_pointer(bar: &WeakEntity<TalkBar>, window: &mut Window) {
-    window.on_mouse_event({
-        let bar = bar.clone();
-        move |_: &MouseDownEvent, phase, _, cx| {
-            if phase.capture() {
-                let _ = bar.update(cx, |bar, cx| bar.stop_nudge(cx));
-            }
-        }
-    });
     window.on_mouse_event({
         let bar = bar.clone();
         move |event: &MouseMoveEvent, phase, _, cx| {
@@ -322,7 +361,6 @@ impl Render for TalkBar {
             .read_with(cx, |models, _| models.answers().talk)
             .unwrap_or(0.0);
         let moves = motion::animates(cx);
-        let shift = if moves { self.nudge(cx) } else { 0.0 };
         let phases = if moves { self.phases(cx) } else { (0.0, 0.0) };
         let bounds = Rc::clone(&self.bounds);
         let bar = cx.weak_entity();
@@ -369,10 +407,18 @@ impl Render for TalkBar {
                     |_, _, _| (),
                     move |area, (), window, cx| {
                         bounds.set(area);
-                        paint(area, place + shift, phases, palette.accent, window);
+                        paint(area, place, phases, palette.accent, window);
                         follow_pointer(&bar, window);
+                        let sight = window.content_mask().bounds;
+                        let seen = sight.top() <= area.top() && area.bottom() <= sight.bottom();
+                        let arrows = bar.update(cx, |bar, cx| bar.arrows(seen, moves, cx));
+                        if let Ok(Some((shown, apart))) = arrows {
+                            let colors = [palette.on_accent, palette.label_secondary]
+                                .map(|color| theme::faded(color, shown));
+                            paint_arrows(area, place, apart, colors, window);
+                        }
                         // Scrolled out of sight, the bar waits for the scroll that brings it back.
-                        if moves && area.intersects(&window.content_mask().bounds) {
+                        if moves && area.intersects(&sight) {
                             let _ = bar.update(cx, |bar, cx| bar.flow(window, cx));
                         }
                     },
@@ -422,33 +468,63 @@ mod tests {
     }
 
     #[test]
-    fn the_nudge_goes_forward_and_back_twice() {
-        let at = |part: f32| nudged(NUDGE.mul_f32(part));
-        assert!(at(0.0).abs() < 0.001);
-        assert!((at(0.22) - 0.09).abs() < 0.001);
-        assert!(at(0.48).abs() < 0.001);
-        assert!((at(0.7) - 0.05).abs() < 0.001);
-        assert_eq!(at(1.0), 0.0);
-        assert_eq!(at(2.0), 0.0);
+    fn the_arrows_drift_apart_twice_in_a_round() {
+        let at = |stops: &[(f32, f32)], second: f32| between(stops, second);
+        for (second, shown, apart) in [
+            (0.1, 0.0, 0.0),
+            (0.5, 0.5, 0.0),
+            (1.65, 1.0, DRIFT),
+            (2.6, 1.0, 0.0),
+            (3.55, 1.0, DRIFT),
+            (5.5, 0.0, 0.0),
+        ] {
+            assert!((at(&SHOWN, second) - shown).abs() < 0.001, "{second}");
+            assert!((at(&APART, second) - apart).abs() < 0.001, "{second}");
+        }
+    }
+
+    /// The bar and what its arrows do `millis` later.
+    fn arrows(
+        cx: &mut gpui_kit::TestAppContext,
+        bar: &gpui_kit::Entity<TalkBar>,
+        millis: u64,
+        seen: bool,
+        moves: bool,
+    ) -> Option<(f32, f32)> {
+        cx.executor().advance_clock(Duration::from_millis(millis));
+        bar.update(cx, |bar, cx| bar.arrows(seen, moves, cx))
     }
 
     #[gpui_kit::test]
-    fn a_press_ends_the_nudge_for_the_session(cx: &mut gpui_kit::TestAppContext) {
+    fn the_arrows_play_two_rounds_once_the_whole_bar_is_seen(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext as _;
         let bar = cx.new(|cx| TalkBar::new(WeakEntity::new_invalid(), cx));
-        let frame = |cx: &mut gpui_kit::TestAppContext, millis: u64| {
-            cx.executor().advance_clock(Duration::from_millis(millis));
-            bar.update(cx, |bar, cx| bar.nudge(cx))
-        };
-        assert_eq!(frame(cx, 0), 0.0);
-        assert_eq!(frame(cx, 400), 0.0, "it waits a moment");
-        let there = frame(cx, 584);
-        assert!((there - 0.09).abs() < 0.001, "{there}");
-        bar.update(cx, |bar, cx| bar.stop_nudge(cx));
-        let back = frame(cx, 60);
-        assert!(back > 0.0 && back < there, "it eases back: {back}");
-        assert_eq!(frame(cx, 200), 0.0);
-        assert_eq!(bar.read_with(cx, |bar, _| bar.nudge), Nudge::Done);
-        assert_eq!(frame(cx, 1000), 0.0, "no second time");
+        assert_eq!(arrows(cx, &bar, 9000, false, true), None);
+        assert_eq!(arrows(cx, &bar, 0, true, true), None, "the round starts");
+        for round in 0..ROUNDS {
+            let (shown, apart) = arrows(cx, &bar, 1650, true, true).expect("they show");
+            assert!((shown - 1.0).abs() < 0.001 && (apart - DRIFT).abs() < 0.01);
+            assert_eq!(arrows(cx, &bar, 4350, true, true), None, "{round}: a rest");
+            arrows(cx, &bar, 1000, true, true);
+        }
+        assert_eq!(bar.read_with(cx, |bar, _| bar.hint), Hint::Done);
+        assert_eq!(arrows(cx, &bar, 1650, true, true), None, "no third round");
+    }
+
+    #[gpui_kit::test]
+    fn the_first_touch_ends_the_arrows(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        for moves in [true, false] {
+            let bar = cx.new(|cx| TalkBar::new(WeakEntity::new_invalid(), cx));
+            arrows(cx, &bar, 0, true, moves);
+            let shown = arrows(cx, &bar, 1000, true, moves);
+            assert!(shown.is_some());
+            if !moves {
+                assert_eq!(shown, Some((1.0, 0.0)), "still with Reduce Motion");
+                assert_eq!(arrows(cx, &bar, 60_000, true, moves), shown);
+            }
+            bar.update(cx, |bar, cx| bar.set(0.5, cx));
+            assert_eq!(arrows(cx, &bar, 1000, true, moves), None);
+        }
     }
 }
