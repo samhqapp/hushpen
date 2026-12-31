@@ -668,7 +668,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             }
             val here = desktop == null && endpoint == null
             val otherLanguage = here && !editNative.available() && local.otherLanguage(text)
-            send(CleanStep.End(selectionProblem(done.outcome, here, installed = !here || local.ready() || editNative.available(), otherLanguage)))
+            send(CleanStep.End(selectionProblem(done.outcome, here, installed = !here || local.ready() || editNative.available(), otherLanguage = otherLanguage)))
         }
     }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
 
