@@ -399,6 +399,7 @@ pub(super) fn section(
         list = list.pt(px(HEAD_HEIGHT));
     }
     let mut under_best = false;
+    let mut rows = Vec::with_capacity(lines.len());
     for (place, line) in lines.into_iter().enumerate() {
         if place > 0 || !headed {
             // The fill of the best row is its edge, so no line touches it.
@@ -408,12 +409,21 @@ pub(super) fn section(
         under_best = line.standing.is_some_and(|standing| standing.best);
         let index = line.view.index;
         let row = row(palette, models, line, rated);
-        list = list.child(if speech {
-            glide(palette, index, place, searching, row).into_any_element()
+        if speech {
+            // The room of the row. The row itself lies over it, so it can move.
+            list = list.child(div().flex_none().w_full().h(px(ROW_HEIGHT)));
+            let top = if headed { HEAD_HEIGHT } else { LINE_HEIGHT };
+            rows.push(glide(palette, index, place, top, searching, row).into_any_element());
         } else {
-            row
-        });
+            list = list.child(row);
+        }
     }
+    // The last one drawn is on top. While rows pass each other, that is the one that goes up, and
+    // the best one over all. At rest the order is the one of the Tab key.
+    if me.reorders(cx) {
+        rows.reverse();
+    }
+    list = list.children(rows);
     if headed && speech {
         let head = measured_head(palette, me.shown_length(), me.talk_language());
         list = list.child(ui::pinned(HEAD_HEIGHT, palette.group, head));
@@ -439,11 +449,13 @@ pub(super) fn section(
         .into_any_element()
 }
 
-/// A row on the way to its new place in the order. A search shows its results at once.
+/// A row on the way to its new place in the order, in a list whose first row starts at `top`. A
+/// search shows its results at once.
 fn glide(
     palette: Palette,
     index: usize,
     place: usize,
+    top: f32,
     searching: bool,
     row: AnyElement,
 ) -> impl IntoElement {
@@ -454,13 +466,17 @@ fn glide(
         motion::CALM
     };
     motion::moving(id, place as f32, time, move |at| {
-        let away = (at - place as f32) * (ROW_HEIGHT + LINE_HEIGHT);
-        let row = div().relative().w_full().flex_none().child(row);
-        if away == 0.0 {
+        let row = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(top + at * (ROW_HEIGHT + LINE_HEIGHT)))
+            .child(row);
+        // Rows that pass each other cover each other.
+        if at == place as f32 {
             row
         } else {
-            // Two rows pass each other, so each one covers the other.
-            row.top(px(away)).bg(palette.group)
+            row.bg(palette.group)
         }
     })
 }

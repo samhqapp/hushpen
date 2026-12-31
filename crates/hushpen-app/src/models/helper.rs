@@ -5,6 +5,7 @@
 
 use super::{ModelKind, Models, Row};
 use crate::hook;
+use crate::motion;
 use crate::theme::{HEADING, Palette, SECONDARY, StyledType, TITLE, size, space};
 use crate::ui;
 use gpui_kit::TestSupportExt as _;
@@ -338,7 +339,17 @@ impl Models {
         if let Err(error) = self.storage.settings.set_internal_later(key, value) {
             log::warn!("MODELS_HELPER could not save {key}: {error}");
         }
+        self.answered = Some(cx.background_executor().now());
         cx.notify();
+    }
+
+    /// Whether rows may still be on the way to the places of the last answer.
+    pub(super) fn reorders(&self, cx: &App) -> bool {
+        let now = cx.background_executor().now();
+        motion::animates(cx)
+            && self
+                .answered
+                .is_some_and(|at| now.saturating_duration_since(at) < motion::CALM)
     }
 
     fn set_goal(&mut self, key: &'static str, cx: &mut Context<Self>) {

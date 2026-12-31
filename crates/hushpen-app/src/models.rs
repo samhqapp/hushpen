@@ -43,7 +43,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const SETTING: &str = "dictation.modelId";
 
@@ -144,6 +144,8 @@ pub struct Models {
     /// The two choices of the model helper: what matters more, and RAM.
     helper_focus: [FocusHandle; 2],
     talk_bar: Entity<talk_bar::TalkBar>,
+    /// When the last answer changed, so rows may be on the way to a new place.
+    answered: Option<Instant>,
 }
 
 impl Models {
@@ -243,6 +245,7 @@ impl Models {
                 let models = cx.weak_entity();
                 cx.new(|cx| talk_bar::TalkBar::new(models, cx))
             },
+            answered: None,
         };
         for id in models.scan() {
             models.update_files(&id, cx);
