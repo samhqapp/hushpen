@@ -4,6 +4,17 @@
 
 ### Fixed
 
+- **Quiet recordings play at a normal loudness in History.** The file on disk
+  stays as it was recorded.
+- **Noise reduction leaves a very quiet voice alone.** It took parts of the words
+  away as noise, which added wrong words with every speech model tested.
+- **"Mic testing one two three" stays "mic".** Speech models often write "Mike"
+  there. People named Mike keep their name.
+- **AI cleanup works again after you change only its style.** It needed Qwen 3.5
+  2B even when S1-mini, which follows the style, was installed.
+- **Cleanup keeps a name beside the same word**, as in "will Will be there", and
+  keeps "grace period". It turns down an answer with a name nobody said, and
+  corrects "Monday no wait Tuesday" without a pause.
 - **History shows its search field on iPhone and iPad.** It was hidden until you
   pulled the list down.
 - **Stop works while Read Aloud still gets ready on Android.** A tap on Stop
