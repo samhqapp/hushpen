@@ -42,6 +42,15 @@ final class AppUITests: XCTestCase {
         attach("Home")
     }
 
+    func testTheWholeSetupCanBeSkipped() {
+        open(onboarded: false)
+        let skip = element("onboarding.skipAll")
+        guard skip.waitForExistence(timeout: 30) else { return XCTAssertTrue(element("home.words").exists) }
+        skip.tap()
+        XCTAssertTrue(element("home.words").waitForExistence(timeout: 10))
+        XCTAssertTrue(phone.staticTexts["Finish setup"].firstMatch.exists)
+    }
+
     func testThePhoneHasFourTabsAndNoNotes() {
         open()
         XCTAssertTrue(element("home.words").waitForExistence(timeout: 30))

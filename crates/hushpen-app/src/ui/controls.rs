@@ -41,6 +41,41 @@ pub fn button<F: Fn(&mut Window, &mut App) + 'static>(
     push_button(palette, id, label, None, kind, focus, enabled, press)
 }
 
+/// A quiet text button with no fill, for an action that must not compete with the page. Hover
+/// darkens the text; keyboard focus is the focus fill (D-32).
+pub fn faint_button<F: Fn(&mut Window, &mut App) + 'static>(
+    palette: Palette,
+    id: SharedString,
+    label: &'static str,
+    focus: &FocusHandle,
+    press: F,
+) -> impl IntoElement + use<F> {
+    hook::mark_disabled(&id, false);
+    let element = div()
+        .id(id)
+        .test_support()
+        .role(Role::Button)
+        .aria_label(label)
+        .flex_none()
+        .flex()
+        .items_center()
+        .whitespace_nowrap()
+        .h(px(size::BUTTON_HEIGHT))
+        .px(px(size::BUTTON_PADDING))
+        .rounded(px(radius::BUTTON))
+        .text_token(BUTTON)
+        .text_color(palette.label_secondary)
+        .track_focus(focus)
+        .focus_visible(move |style| style.bg(palette.focus()))
+        .cursor_pointer()
+        .hover(move |style| style.text_color(palette.label))
+        .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            cx.stop_propagation();
+            press(window, cx)
+        });
+    super::announced(element.child(label), false)
+}
+
 /// A plain "Back" button with the chevron of the Settings sidebar's Back row before its label.
 pub fn back_button<F: Fn(&mut Window, &mut App) + 'static>(
     palette: Palette,

@@ -123,6 +123,15 @@ impl Onboarding {
         }
     }
 
+    /// Ends a test that still runs and deletes its recording. Words that arrive later are ignored.
+    pub(super) fn drop_mic_test(&mut self, cx: &mut Context<Self>) {
+        let listening = self.mic_test.phase == MicPhase::Listening;
+        self.mic_test.phase = MicPhase::Idle;
+        if listening && let Err(error) = self.mic.update(cx, |mic, cx| mic.stop(false, cx)) {
+            log::warn!("the microphone test did not end cleanly: {error}");
+        }
+    }
+
     fn stop_mic_test(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         let stopped = self.mic.update(cx, |mic, cx| mic.stop(true, cx));
         let loudest = self

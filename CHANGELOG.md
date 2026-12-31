@@ -6,6 +6,9 @@
 
 ### New
 
+- **Skip the first setup, on every platform.** Each step has Skip, and Skip Setup
+  at the top right opens the app at once. What you skipped waits in Settings and
+  Models on the computer, and under Finish Setup on the phone's Home page.
 - **Telegram TinyASR is the default for new installations** on desktop,
   iOS and Android. You can still choose a different speech model.
 - **Kirinki Edit 14M** is the first choice for local English corrections.

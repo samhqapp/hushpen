@@ -19,8 +19,8 @@ pub(crate) use announced::announced;
 #[cfg(test)]
 pub(crate) use controls::switch_frame;
 pub use controls::{
-    Kind, Slider, back_button, button, field, icon_button, icon_button_enabled, quiet_icon_button,
-    search_field, segmented, swap_icon_button, switch, track,
+    Kind, Slider, back_button, button, faint_button, field, icon_button, icon_button_enabled,
+    quiet_icon_button, search_field, segmented, swap_icon_button, switch, track,
 };
 pub use fade::{FADE_DEPTH, edge_fade, scroll_handle};
 pub use group::{advanced, group, group_frame, heading, line, section, titled_section};
