@@ -3983,6 +3983,7 @@ dependencies = [
  "hushpen-speech",
  "hushpen-store",
  "hushpen-tts",
+ "llama-cpp-sys-2",
  "log",
  "rusqlite",
  "serde_json",

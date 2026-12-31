@@ -31,6 +31,12 @@ rusqlite.workspace = true
 serde_json.workspace = true
 uniffi.workspace = true
 
+[target.'cfg(target_os = "android")'.dependencies]
+llama-cpp-sys-2 = "=0.1.158"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+llama-cpp-sys-2 = "=0.1.158"
+
 [dev-dependencies]
 hushpen-core = { workspace = true, features = ["test-support"] }
 hushpen-host.workspace = true

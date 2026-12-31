@@ -8,6 +8,9 @@ mod downloads;
 mod engine;
 mod gifs;
 mod history;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+#[allow(unsafe_code)]
+mod llama_pool;
 mod local_cleanup;
 mod memory;
 mod models;
