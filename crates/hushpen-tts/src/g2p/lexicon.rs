@@ -32,7 +32,8 @@ static GB: OnceLock<Lexicon> = OnceLock::new();
 /// a missing value means "spell it".
 enum Entry {
     One(Box<str>),
-    Tagged(HashMap<Box<str>, Option<Box<str>>>),
+    // Most words have a single reading. Keep the larger table out of their slots.
+    Tagged(Box<HashMap<Box<str>, Option<Box<str>>>>),
 }
 
 // By hand: serde's `untagged` buffers every value first and makes the load about 4 times slower.
@@ -55,7 +56,7 @@ impl<'de> Deserialize<'de> for Entry {
                 while let Some((tag, ps)) = map.next_entry()? {
                     tagged.insert(tag, ps);
                 }
-                Ok(Entry::Tagged(tagged))
+                Ok(Entry::Tagged(Box::new(tagged)))
             }
         }
         de.deserialize_any(Visit)
@@ -216,7 +217,7 @@ impl Lexicon {
                 if let Some(Entry::One(ps)) = dict.0.remove(word) {
                     let senses = [("DEFAULT", ps), (OTHER_SENSE, other.into())];
                     let map = senses.map(|(tag, ps)| (tag.into(), Some(ps))).into();
-                    dict.0.insert(word.into(), Entry::Tagged(map));
+                    dict.0.insert(word.into(), Entry::Tagged(Box::new(map)));
                 }
             }
         }
@@ -724,6 +725,17 @@ fn restress(ps: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plain_reading_does_not_reserve_space_for_a_tag_table() {
+        assert!(size_of::<Entry>() <= 3 * size_of::<usize>());
+        let entry: Entry = serde_json::from_str(r#"{"DEFAULT":"one","VERB":null}"#).unwrap();
+        let Entry::Tagged(map) = entry else {
+            panic!("the tagged readings were lost");
+        };
+        assert_eq!(entry_for(&map, "DEFAULT").as_deref(), Some("one"));
+        assert_eq!(map.get("VERB"), Some(&None));
+    }
 
     #[test]
     fn stress_rules_match_misaki() {
