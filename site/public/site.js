@@ -25,6 +25,7 @@
       body.append(...[...body.rows].sort((x, y) => v(x) - v(y)));
     };
     bs.forEach((b) => b.addEventListener('click', () => pick(b)));
+    const more = $('.bd-more button', el); more.addEventListener('click', () => { const all = el.classList.toggle('all'); more.setAttribute('aria-expanded', all); more.textContent = all ? 'Show the best Hushpen models only' : 'Show 3 more Hushpen models'; });
   });
   $$('[data-heat]').forEach((el) => {
     const hs = $$('thead th', el), body = $('tbody', el);
