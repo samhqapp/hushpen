@@ -5,7 +5,12 @@
 #include <vector>
 #include <unordered_map>
 #include <cstdint>
+#if defined(__APPLE__) && defined(__aarch64__)
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
 #include "../hushpen-parakeet-decoder.h"
+#endif
+#endif
 struct ggml_tensor;
 struct ggml_context;
 struct gguf_context;

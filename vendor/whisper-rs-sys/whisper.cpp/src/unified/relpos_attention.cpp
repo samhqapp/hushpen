@@ -192,21 +192,14 @@ ggml_tensor* RelPosAttention::build_graph(ggml_context* ctx, ggml_tensor* xt,
     int64_t mask_ne[2] = {T, T};
     ggml_tensor* mask = pk::graph_input_tensor(ctx, GGML_TYPE_F32, 2, mask_ne,
                             mask_host.data(), mask_host.size() * sizeof(float));
-    ggml_tensor* merged;
-    static const bool tmp_flash = std::getenv("TMP_FLASH") != nullptr;
-    if (tmp_flash) {
-        ggml_tensor* bias = ggml_add(ctx, ggml_scale(ctx, bd, scale), mask);   // [T_k, T_q, H]
-        merged = ggml_flash_attn_ext(ctx, qu, kh, vh, ggml_cast(ctx, bias, GGML_TYPE_F16), scale, 0.0f, 0.0f);
-    } else {
-        ggml_tensor* attn = ggml_soft_max_ext(ctx, scores, mask, scale, 0.0f); // [T_k, T_q, H]
+    ggml_tensor* attn = ggml_soft_max_ext(ctx, scores, mask, scale, 0.0f); // [T_k, T_q, H]
 
-        // ---- context = attn @ v -> [dk, T_q, H] ----
-        ggml_tensor* vtk = ggml_cont(ctx, ggml_permute(ctx, vh, 1, 0, 2, 3)); // [T_k, dk, H]
-        ggml_tensor* ctxh = ggml_mul_mat(ctx, vtk, attn); // [dk, T_q, H]
+    // ---- context = attn @ v -> [dk, T_q, H] ----
+    ggml_tensor* vtk = ggml_cont(ctx, ggml_permute(ctx, vh, 1, 0, 2, 3)); // [T_k, dk, H]
+    ggml_tensor* ctxh = ggml_mul_mat(ctx, vtk, attn); // [dk, T_q, H]
 
-        // ---- concat heads: [dk, T, H] -> [dk, H, T] -> [D, T] ----
-        merged = ggml_cont(ctx, ggml_permute(ctx, ctxh, 0, 2, 1, 3)); // [dk, H, T]
-    }
+    // ---- concat heads: [dk, T, H] -> [dk, H, T] -> [D, T] ----
+    ggml_tensor* merged = ggml_cont(ctx, ggml_permute(ctx, ctxh, 0, 2, 1, 3)); // [dk, H, T]
     merged = ggml_reshape_2d(ctx, merged, D, T); // [D, T]
 
     // Zero the context for PADDED query rows (NeMo masks padded query rows fully

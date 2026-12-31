@@ -78,7 +78,7 @@ hushpen_unified_model* hushpen_unified_load(const char* path, bool use_gpu, int 
         if (!model->loader.load(path)) throw std::runtime_error("Could not load Unified GGUF");
         const auto& config = model->loader.config();
         // Nemotron Unified (multilingual RNNT with a language prompt), or an English TDT model.
-        const bool unified = config.unified.present && config.tdt_durations.empty(); // TMP_EN
+        const bool unified = config.unified.present && config.prompt.present && config.tdt_durations.empty();
         const bool tdt = !config.unified.present && !config.prompt.present && !config.tdt_durations.empty();
         if (config.sample_rate != 16000 || !(unified || tdt))
             throw std::runtime_error("Expected a Unified RNNT or a TDT GGUF");
@@ -97,7 +97,7 @@ const char* hushpen_unified_batch(hushpen_unified_model* model, const float* pcm
         const auto& cfg = ml.config();
         const bool tdt = !cfg.tdt_durations.empty();
         // A TDT model has no language prompt; the engine checks the language.
-        const int language = tdt || !cfg.prompt.present ? 0 : /* TMP_EN */ cfg.prompt.resolve_index_or_throw(lang ? lang : "");
+        const int language = tdt ? 0 : cfg.prompt.resolve_index_or_throw(lang ? lang : "");
         const pk::PredictionNet pred(ml);
         // Copy first: the state saved below replaces model->carry.
         pk::RnntDecodeState st = resume ? model->carry : pk::rnnt_decode_init(pred);

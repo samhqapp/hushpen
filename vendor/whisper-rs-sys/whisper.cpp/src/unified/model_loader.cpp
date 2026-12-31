@@ -97,6 +97,10 @@ ModelLoader::~ModelLoader(){
 }
 #ifdef HUSHPEN_CPU_DECODER
 bool ModelLoader::make_cpu_decoder(std::unordered_map<std::string, ggml_tensor*>& map){
+    // Only the multilingual Unified model uses this layout. Other models keep
+    // their original graph and device tensors.
+    if (!cfg_.unified.present || !cfg_.prompt.present || !cfg_.tdt_durations.empty() ||
+        !cfg_.pred_hidden || cfg_.pred_hidden != cfg_.joint_hidden) return true;
     const std::string lstm = "decoder.prediction.dec_rnn.lstm.";
     const int layers = std::max(1, (int)cfg_.pred_rnn_layers);
     std::vector<std::string> names = {
@@ -106,6 +110,19 @@ bool ModelLoader::make_cpu_decoder(std::unordered_map<std::string, ggml_tensor*>
         for (const char* part : {"weight_ih_l", "weight_hh_l", "bias_ih_l", "bias_hh_l"})
             names.push_back(lstm + part + std::to_string(l));
 
+    const int64_t hidden = cfg_.pred_hidden;
+    const int64_t outputs = int64_t(cfg_.vocab_size) + 1;
+    const auto shape = [&](const std::string& name, int64_t cols, int64_t rows) {
+        const auto* t = tensor(name);
+        return t && t->ne[0] == cols && t->ne[1] == rows && t->ne[2] == 1 && t->ne[3] == 1;
+    };
+    if (!shape(names[0], hidden, outputs) || !shape(names[1], hidden, hidden) ||
+        !shape(names[2], hidden, 1) || !shape(names[3], hidden, outputs) ||
+        !shape(names[4], outputs, 1)) return true;
+    for (size_t i = 5; i < names.size(); i += 4) {
+        if (!shape(names[i], hidden, 4 * hidden) || !shape(names[i + 1], hidden, 4 * hidden) ||
+            !shape(names[i + 2], 4 * hidden, 1) || !shape(names[i + 3], 4 * hidden, 1)) return true;
+    }
     size_t bytes = 0;
     for (const std::string& name : names) {
         const ggml_tensor* t = tensor(name);
@@ -218,16 +235,16 @@ bool ModelLoader::realize_weights(ggml_backend_t backend){
         ggml_tensor* s = kv.second;
         // A pointwise convolution is a plain matrix, but some files hold it as F32 although
         // their other matrices are 8-bit.
-        static const char* tmp_pw = std::getenv("TMP_PW");
-        if (tmp_pw && s->type == GGML_TYPE_F32 && s->ne[0] == 1 &&
+#ifdef HUSHPEN_CPU_DECODER
+        if (cpu_decoder() && s->type == GGML_TYPE_F32 && s->ne[0] == 1 &&
             kv.first.find(".pointwise_conv") != std::string::npos && ggml_n_dims(s) == 3) {
-            const ggml_type type = *tmp_pw == 'q' ? GGML_TYPE_Q8_0 : GGML_TYPE_F16;
-            ggml_tensor* d = ggml_new_tensor_2d(device_ctx_, type, s->ne[1], s->ne[2]);
+            ggml_tensor* d = ggml_new_tensor_2d(device_ctx_, GGML_TYPE_F16, s->ne[1], s->ne[2]);
             ggml_set_name(d, kv.first.c_str());
             devmap.emplace(kv.first, d);
             convs.emplace_back(d, (const float*)s->data);
             continue;
         }
+#endif
         ggml_tensor* d = ggml_new_tensor(device_ctx_, s->type, GGML_MAX_DIMS, s->ne);
         ggml_set_name(d, kv.first.c_str());
         devmap.emplace(kv.first, d);

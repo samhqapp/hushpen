@@ -4,6 +4,9 @@
 
 ### Faster
 
+- **Hushpen N transcribes files faster on Apple silicon.** A 30 minute
+  recording took 25.5 seconds instead of 35.9 in our test, with the same
+  number of word errors.
 - **Hushpen P transcribes files faster on a Mac,** with the same words and less
   memory. A 30 minute file took 11.7 seconds instead of 18.8 in our test.
 
