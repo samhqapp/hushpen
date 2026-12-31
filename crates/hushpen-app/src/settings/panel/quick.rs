@@ -8,7 +8,7 @@ use crate::settings::{Settings, slots};
 use crate::theme::size;
 use crate::ui::{self, Kind, Notice};
 use crate::views::View;
-use gpui_kit::{AnyElement, App, Entity, IntoElement as _, ParentElement as _};
+use gpui_kit::{AnyElement, App, Entity, IntoElement as _, ParentElement as _, Styled as _, px};
 use hushpen_core::remote::ModelKind::Speech;
 
 /// The last entry of the speech model menu, which opens Models. No model has this id.
@@ -34,13 +34,15 @@ pub(crate) fn quick(
     rows.push(microphone(&page, cx));
     rows.push(audio::sounds(&page, cx));
     rows.push(audio::mute_output(&page, cx));
-    let mut card = ui::group_frame(settings_id("quick"), page.palette).child(ui::card_head(
-        page.palette,
-        settings_id("quick.heading"),
-        "Quick settings",
-        "What Hushpen uses when you talk.",
-        None,
-    ));
+    let mut card = ui::group_frame(settings_id("quick"), page.palette)
+        .pb(px(ui::CARD_END))
+        .child(ui::card_head(
+            page.palette,
+            settings_id("quick.heading"),
+            "Quick settings",
+            "What Hushpen uses when you talk.",
+            None,
+        ));
     for row in rows {
         card = card.child(ui::line(page.palette)).child(row);
     }

@@ -155,7 +155,7 @@ pub(super) fn in_memory(
             None,
         )],
         (Some(status), _) => [
-            (Part::Speech, "Speech to Text", &status.speech),
+            (Part::Speech, "Speech to text", &status.speech),
             (Part::Cleanup, "Text cleanup", &status.cleanup),
         ]
         .into_iter()

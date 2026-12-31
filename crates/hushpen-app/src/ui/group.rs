@@ -51,6 +51,10 @@ pub fn group_frame(
     group
 }
 
+/// The room under the last row of a card, so its control ends as far from the bottom edge of the
+/// card as from the side.
+pub const CARD_END: f32 = size::ROW_PADDING - (size::CARD_ROW_HEIGHT - size::BUTTON_HEIGHT) / 2.0;
+
 /// The head of a card: its title, a few muted words under it, and at most one control or value
 /// at the right. It goes first in a [`group_frame`].
 pub fn card_head(

@@ -146,7 +146,7 @@ The tables show the order in this branch now. "None" means the page has no Advan
 | History | Search, the list, the open transcript with Copy, Play, Transcribe again, Export, Delete | Select, Clear all, Details | Save timing report |
 | Dictionary | Add a word | Add a word from a correction, your words, Word lists | None |
 | Models | The speech model and the cleanup model in use, Speech to text with Language packs | Text cleanup, Text to speech, Speaker labels | Speech model in use now (folded), Models on this computer |
-| Devices | Use models on other devices, Do not load models on this computer | Speech to Text, Text cleanup, Your devices, Cleanup options, AI cleanup | None |
+| Devices | Use models on other devices, Do not load models on this computer | Speech to text, Text cleanup, Your devices, Cleanup options, AI cleanup | None |
 | Settings > General | Launch at login, Start hidden, Window size, Show the dictation bar, Position | Check for updates, Install updates automatically, Check now, Share anonymous usage | Show between dictations |
 | Settings > Dictation | Record, the last text, Language | Keep dictation audio, Record calls and Never record calls in (Windows, macOS 14.6, and Linux with PipeWire) | Maximum length |
 | Settings > Shortcuts | Hold to dictate, Dictate without holding a key, Paste last transcript | Read aloud, Clean up selection, Edit by voice | Default shortcuts |

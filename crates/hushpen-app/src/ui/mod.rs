@@ -26,7 +26,9 @@ pub use controls::{
     wide_button,
 };
 pub use fade::{FADE_DEPTH, card_fade, edge_fade, scroll_handle};
-pub use group::{advanced, card_head, group, group_frame, heading, line, section, titled_section};
+pub use group::{
+    CARD_END, advanced, card_head, group, group_frame, heading, line, section, titled_section,
+};
 pub use hover::{hover_fill, row_fill};
 pub use menu::{Menu, PopUp, pop_up};
 pub use pinned::pinned;
