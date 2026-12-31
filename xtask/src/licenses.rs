@@ -249,6 +249,12 @@ pub const SECTIONS: &[Section] = &[
         note: "The model that gives Read aloud the sounds of words no word list has, such as names, built into the hushpen-tts worker. Hushpen trained it on two word lists: misaki's US gold and silver lexicons by hexgrad (https://github.com/hexgrad/misaki), Apache License 2.0, and the Carnegie Mellon Pronouncing Dictionary (https://github.com/cmusphinx/cmudict), whose license follows.",
         texts: &[APACHE, "packaging/licenses/manual/bsd-cmudict.txt"],
     },
+    Section {
+        id: "scowl",
+        title: "SCOWL word lists",
+        note: "The English words Hushpen tells English text by, built into every app: Spell Checker Oriented Word Lists up to size 35, by Kevin Atkinson and others (http://wordlist.sourceforge.net/). Hushpen splits them into two lists by which of them the spelling dictionaries of other languages accept.",
+        texts: &["packaging/licenses/manual/scowl.txt"],
+    },
 ];
 
 pub fn escape(text: &str) -> String {

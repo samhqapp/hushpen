@@ -362,7 +362,7 @@ impl Controller {
             }
             if let Some(cleaner) = &mut cleaner {
                 let heard = Some(done.language.clone());
-                let language = super::pipeline::text_language(heard, &requested, &model, &rule);
+                let language = super::pipeline::text_language(heard, &requested, &model, &raw);
                 cleaner.set_language(&language);
             }
             let ai = if enabled {

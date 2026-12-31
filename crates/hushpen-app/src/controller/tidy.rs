@@ -12,6 +12,7 @@ use gpui_kit::Context;
 use hushpen_core::dictation::{Cue, State};
 use hushpen_core::dictionary;
 use hushpen_core::error::{CLEAN_NO_SELECTION, LLM_UNAVAILABLE};
+use hushpen_core::language::reads_as_english;
 use hushpen_core::llm_prompt::Tuned;
 use hushpen_platform::insert::Target;
 use std::sync::Arc;
@@ -138,10 +139,14 @@ impl Controller {
             return;
         }
         // A selection is written text: it gets a proofread, never the dictation profile's style.
-        let language = pipeline::text_language(None, &self.language(), "", "");
+        // Nothing detects the language of written text: a fixed dictation language says it, but
+        // English only when the words do too, or an English model would rewrite another one.
+        let language = match pipeline::text_language(None, &self.language(), "", &text) {
+            code if code == "en" && !reads_as_english(&text) => String::new(),
+            code => code,
+        };
         let cleaner = self.cleanup_cleaner(None).map(|mut cleaner| {
-            // Nothing detects the language of written text: the dictation setting says it.
-            cleaner.set_language(if language.is_empty() { "en" } else { &language });
+            cleaner.set_language(&language);
             cleaner.set_profile(Tuned::selection());
             cleaner
         });

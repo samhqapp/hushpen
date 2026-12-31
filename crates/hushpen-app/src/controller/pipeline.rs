@@ -195,12 +195,12 @@ impl Controller {
         let mut cleaner = self.cleanup_cleaner(app.map(|draft| draft.target.label.as_str()));
         if let Some(cleaner) = &mut cleaner {
             let heard = lock(&found).language.clone();
-            let model = self
-                .runs
-                .get(&session)
-                .and_then(|run| run.pending.model_id.as_deref());
+            let pending = self.runs.get(&session).map(|run| &run.pending);
+            let model = pending.and_then(|pending| pending.model_id.as_deref());
+            // The words as they came: the rules drop "er" and "um", which are words elsewhere.
+            let raw = pending.map_or("", |pending| pending.raw.as_str());
             let model = model.unwrap_or_default();
-            cleaner.set_language(&text_language(heard, &self.language(), model, &rule));
+            cleaner.set_language(&text_language(heard, &self.language(), model, raw));
         }
         let timeout = if self.ai_uses_endpoint() {
             self.ai_timeout()
@@ -1064,9 +1064,12 @@ mod tests {
             "cohere-transcribe-2-nano-q8_0",
             "parakeet-v3-q4_k",
             "nemotron-labs-unified-asr-0.6b-q8_0",
+            // TinyASR names the language it heard; this is the case where it names none.
+            "tinyasr-en",
         ] {
             let language = |text: &str| text_language(Some("und".into()), "auto", model, text);
             assert_eq!(language("We meet at ten tomorrow."), "en", "{model}");
+            assert_eq!(language("I was late."), "en", "{model}");
             assert_eq!(language("Wir treffen uns morgen um zehn."), "", "{model}");
         }
         // A named language wins over the words.

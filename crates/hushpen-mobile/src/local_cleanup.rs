@@ -115,7 +115,7 @@ impl LocalCleanup {
         let rule = rule_text(&raw)?;
         let profile = Profile::parse(&profile)
             .ok_or_else(|| MobileError::invalid("unknown cleanup profile"))?;
-        let english = self.english_text(&rule, false);
+        let english = self.english_text(&raw, false);
         self.run(rule, &Tuned::built_in(profile), self.watch(), english)
     }
 
@@ -127,7 +127,7 @@ impl LocalCleanup {
         let tuned = Tuned::built_in(options.profile()?);
         let _loaded = self.stay_loaded();
         let watch = self.watch();
-        let english = self.english_input(&raw, &options);
+        let english = self.english_text(&raw, options.selected_text);
         clean_pieces(&raw, &options, |piece| {
             self.run(piece.to_owned(), &tuned, watch, english)
         })
@@ -287,22 +287,11 @@ impl LocalCleanup {
     }
 
     /// Whether the English-only editor may read `text`, which is the whole of what is cleaned: one
-    /// block of it can be only names. Selected text was not dictated, so the dictation language
-    /// says nothing about it.
+    /// block of it can be only names. Give it the words as they came, before the rules drop any:
+    /// "er" and "um" are fillers in English and words elsewhere. Selected text was not dictated,
+    /// so the dictation language says nothing about it.
     pub(crate) fn english_text(&self, text: &str, selected: bool) -> bool {
         (selected || self.english.load(Ordering::Acquire)) && language::reads_as_english(text)
-    }
-
-    /// [`LocalCleanup::english_text`] of what a model gets from `raw`: a selection as it is, and a
-    /// dictation after the rules, which drop fillers.
-    pub(crate) fn english_input(&self, raw: &str, options: &CleanupOptions) -> bool {
-        if options.selected_text {
-            return self.english_text(raw, true);
-        }
-        // A text that the rules refuse is refused again by `clean_pieces`.
-        options
-            .rule_text(raw)
-            .is_ok_and(|rule| self.english_text(&rule, false))
     }
 
     pub(crate) fn prefers_editor(&self, tuned: &Tuned, english: bool) -> bool {
@@ -947,7 +936,7 @@ mod tests {
     }
 
     #[test]
-    fn dictation_reads_the_language_from_the_rule_text() {
+    fn dictation_reads_the_language_before_the_rules_drop_words() {
         struct System;
         impl crate::SystemLlm for System {
             fn available(&self) -> bool {
@@ -960,33 +949,17 @@ mod tests {
         let (_folder, local, _) = kirinki_phone();
         let system = crate::SystemCleanup::new(Arc::new(System));
         system.set_local(Some(Arc::clone(&local)));
-        // The rules drop the only English word, a filler, so no English model may read the rest.
-        let alone = local.clean_with("like, buenos dias".into(), options());
-        assert_eq!(alone.unwrap().outcome, "unavailable");
-        let beside = system.clean_with("like, buenos dias".into(), options());
-        assert_eq!(beside.unwrap().text, "Buenos dias.!");
-    }
-
-    #[test]
-    fn dictation_in_lower_case_reads_as_english_after_the_rules() {
-        struct System;
-        impl crate::SystemLlm for System {
-            fn available(&self) -> bool {
-                true
-            }
-            fn cleanup(&self, text: String, _: String) -> Result<String, MobileError> {
-                Ok(format!("{text}!"))
-            }
+        // "er" and "um" are fillers in English and words in German and Portuguese, and "like" was
+        // the only English word of the last one.
+        for raw in ["er ist am see", "um cachorro late", "like, buenos dias"] {
+            let alone = local.clean_with(raw.into(), options()).unwrap();
+            assert_eq!(alone.outcome, "unavailable", "{raw}");
         }
-        let (_folder, local, _) = kirinki_phone();
-        let system = crate::SystemCleanup::new(Arc::new(System));
-        system.set_local(Some(Arc::clone(&local)));
-        // The rules write the lone "i" with a capital.
-        let lower = "i flew to são paulo";
-        let alone = local.clean_with(lower.into(), options()).unwrap();
-        assert_eq!(alone.outcome, "used");
-        let beside = system.clean_with(lower.into(), options()).unwrap();
-        assert_eq!(beside.text, "I FLEW TO SÃO PAULO.");
+        let beside = system.clean_with("er ist am see".into(), options());
+        assert_eq!(beside.unwrap().text, "Ist am see.!");
+        // A filler changes nothing for English.
+        let said = local.clean_with("um, we should meet".into(), options());
+        assert_eq!(said.unwrap().outcome, "used");
     }
 
     #[test]

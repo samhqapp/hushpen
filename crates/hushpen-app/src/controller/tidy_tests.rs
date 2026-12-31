@@ -74,6 +74,20 @@ fn a_selection_is_proofread_and_never_gets_the_dictation_style(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn only_an_english_selection_goes_to_an_english_model(cx: &mut TestAppContext) {
+    for (selected, language) in [
+        ("wir treffen uns morgen um drei", ""),
+        ("we should meet on wednesday", "en"),
+    ] {
+        let (rig, _) = setup(cx, Some(selected));
+        let calls = ai_answers(cx, &rig, Attempt::Done(RULE.into()), Ok(()));
+        press(cx, &rig);
+        let told = calls.lock().unwrap().language.clone();
+        assert_eq!(told.as_deref(), Some(language), "{selected}");
+    }
+}
+
+#[gpui_kit::test]
 fn nothing_selected_shows_a_notice_and_pastes_nothing(cx: &mut TestAppContext) {
     let (rig, inserter) = setup(cx, None);
     let played = listen_for_cues(cx, &rig);

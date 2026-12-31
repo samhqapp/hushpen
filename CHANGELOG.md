@@ -7,9 +7,11 @@
 - **Kirinki Edit cleans English from Parakeet v3, Cohere and Nemotron Unified**
   on computers when the language is Auto. It failed unless a larger cleanup
   model was there.
-- **Kirinki Edit leaves other languages alone on phones,** and cleans English
-  with an accented word such as "café". A selected text in another language no
-  longer blames low memory.
+- **Kirinki Edit and S1-mini leave other languages alone,** on computers and
+  phones, and clean English with an accented word such as "café". A short line
+  with nothing that only English would say, such as "Let me in.", now stays as it
+  is. A selected text in another language needs the larger model on computers,
+  and no longer blames low memory on phones.
 - **Android frees the speech model before Kirinki Edit runs,** also on a phone
   with a built-in model, and the Models screen says which model comes first.
 - **Searching with 1 or 2 accented letters works however the letters were

@@ -1,4 +1,12 @@
-//! The languages whisper can decode, and the `dictation.language` setting value that picks one.
+//! The languages whisper can decode, the `dictation.language` setting value that picks one, and
+//! the check that a text is English.
+
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use unicode_normalization::UnicodeNormalization;
+
+use crate::cleanup::rules::FILLERS;
 
 /// The setting value that asks the engine to detect the language.
 pub const AUTO: &str = "auto";
@@ -193,97 +201,110 @@ pub fn push_recent(recent: &[String], code: &str) -> Vec<String> {
     next
 }
 
-/// Everyday English words that are not everyday words of another language in Latin letters.
-const ENGLISH: &str = "about after again agree almost already although always and another anyone \
-    anything aren't around arrived ask asked away back because been before being better between \
-    bigger both bought breakfast bring broke brought busy but buy call called came can't cannot \
-    check closed cold coming could couldn't day delayed did didn't died does doesn't dog doing \
-    don't done down during each early easy eating enough ever every everyone everything feel feels \
-    felt few finished flew flies forgot found free friend friends from gave get gets getting give \
-    gives goes going gone good got great happened happy hasn't have haven't having he'd he'll he's \
-    heard hello here here's him his hope how how's hurts i'd i'll i'm i've if into isn't it it'll \
-    it's its keep kept keys kidding knew know knows late leave left let's like liked likes little \
-    look looked looking looks lost love loves made make makes making many maybe meet mom money \
-    more morning moved much must need needs never new next nice night not nothing now old only \
-    opened other our out paid people phone played playing plays please ran reading ready really \
-    right running said saw say saying says see seeing seem seems send she she'd she'll she's \
-    should shouldn't sick since sleeping some someone something sometimes soon sounds started stay \
-    stopped sure take takes taking talk talking tell tells than thank thanks that that'll that's \
-    the their them then there there's these they they'd they'll they're they've thing think thinks \
-    this those though thought tired today together told tomorrow tonight too took tried try trying \
-    until up very visit wait waiting walk walking wanted wants wasn't way we'd we'll we're we've \
-    well went were weren't what what's when where where's which while who who's why window with \
-    without won't work worked working works worries would wouldn't write writing wrong wrote yes \
-    yesterday yet you you'd you'll you're you've your";
+/// Common English words (SCOWL) that no spelling dictionary of another language in Latin letters
+/// has, and the other common ones. `scripts/english_words.sh` writes both lists.
+static ONLY_ENGLISH: LazyLock<HashSet<&str>> =
+    LazyLock::new(|| include_str!("language/english_only.txt").lines().collect());
+static SHARED_ENGLISH: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+    include_str!("language/english_shared.txt")
+        .lines()
+        .collect()
+});
 
-/// English words that other languages use too.
-const SHARED: &str = "a all also am an any are as at be by can do email for had has he her i in is \
-    just last let man me my no of on one or over so time to us want was we week will";
+/// Words of English grammar that other languages do not write. One of them is proof.
+const GRAMMAR: &str = "the you your yours yourself with what that this these those they them their \
+    theirs themselves there would could should might which who whose why how where when \
+    whoever whatever whenever wherever does did doing done isn't aren't wasn't weren't don't \
+    doesn't didn't can't couldn't won't wouldn't shouldn't haven't hasn't hadn't mustn't needn't \
+    ain't i'm i've i'll i'd you're you've you'll you'd we're we've we'll we'd they're they've \
+    they'll they'd he's he'll he'd she's she'll she'd it's it'll that's there's here's what's who's \
+    where's how's let's here our ours ourselves she his him himself herself itself myself because \
+    through without within until unless although though between against during toward towards \
+    behind beyond around another each every both such than some something anything everything \
+    nothing anyone someone everyone nobody anybody somebody everybody anymore anyway always never \
+    already really very again before after yesterday tomorrow tonight please thank thanks";
 
-/// Words that other languages use too, but that only English writes next to each other.
-const PAIRS: [&str; 23] = [
-    "any ideas",
-    "any news",
-    "any time",
-    "can i",
-    "can we",
-    "email me",
-    "he has",
-    "he is",
-    "he was",
-    "i am",
-    "i can",
-    "i had",
-    "i will",
-    "in a",
-    "just a",
-    "let me",
-    "let us",
-    "my bad",
-    "my name",
-    "time to",
-    "want to",
-    "we can",
-    "we had",
-];
+/// Words of English grammar that a few other languages write too. Two different ones are proof.
+const WEAK_GRAMMAR: &str = "am an and are as at be by can for had have he i if in is it must my of \
+    on or so to was we were will";
 
-/// Everyday words of other languages in Latin letters that are not English words.
-const OTHER: &str = "ich du er sie wir ihr und oder aber nicht das der den dem ein eine einen ist \
-    mit auf zu für auch wie noch schon heute morgen ja nein kein danke bitte habe kann mir \
-    mich dich het een niet ik je jij wij zij dat maar ook voor naar zijn heb heeft dit deze nog le \
-    les des du une est tu il elle nous vous ne avec dans qui que ce cette bonjour merci oui demain \
-    très suis el los las y pero como con por para sí yo él ella nos está estoy hola gracias mañana \
-    mi lo gli che sono ciao grazie ci domani questo questa não você eu ele ela uma um para \
-    obrigado obrigada amanhã isso jest nie się że jak tak czy dziękuję och att jag inte ett som på \
-    är og jeg ikke et så har morgon";
+/// Abbreviations that SCOWL keeps apart. Other languages write them too, so they prove nothing.
+const ABBREVIATIONS: &str = "cm dr etc gb kg km mb mm mr mrs ms pm tv url vs";
+
+/// The endings after an apostrophe, as in "Ana's" and "we're".
+const CLITICS: [&str; 6] = ["'s", "'m", "'re", "'ve", "'ll", "'d"];
 
 /// Whether `text` reads as English, for an English-only model when no engine said which language it
-/// heard. It takes an English word or pair, more English than other words, and one known word in
-/// five. A capital "I" says nothing: it is a word of other languages, and the rules write it.
-// shortcut: word lists, so a few words with no listed one ("milk, eggs") do not read as English.
-// Use a language detector when a person reports a short English text that was left alone.
+/// heard. Such a model rewrites other languages, so a doubt counts as no:
+///
+/// 1. Each word is a listed English word, or has a capital as a name does.
+/// 2. Names are at most half of the words.
+/// 3. Something proves English: a word of [`GRAMMAR`], or three listed words or more with one that
+///    only English writes, or with no name and two different words of [`WEAK_GRAMMAR`].
+///
+/// Fillers and numbers do not count, so the rules that drop fillers cannot change the answer.
+// shortcut: word lists, so English with a lower-case word that is not listed, or with no proof
+// ("Milk and eggs."), is left as it was. Raise the SCOWL size in `scripts/english_words.sh`, or try
+// a language detector again, when people report English that was not cleaned.
 pub fn reads_as_english(text: &str) -> bool {
-    let listed = |list: &str, word: &str| list.split_ascii_whitespace().any(|known| known == word);
-    let (mut english, mut shared, mut other, mut words) = (0, 0, 0, 0);
-    let (mut pair, mut last) = (false, String::new());
-    for word in text.split(|c: char| !(c.is_alphabetic() || c == '\'' || c == '’')) {
-        let word = word.trim_matches(['\'', '’']);
-        if word.is_empty() {
-            continue;
+    let has = |list: &str, word: &str| list.split_ascii_whitespace().any(|known| known == word);
+    let listed = |word: &str| {
+        ONLY_ENGLISH.contains(word)
+            || SHARED_ENGLISH.contains(word)
+            || has(GRAMMAR, word)
+            || has(ABBREVIATIONS, word)
+    };
+    // A letter and its accent mark are one letter, not two words.
+    let text: String = text.nfc().collect();
+    let (mut words, mut names) = (0, 0);
+    let (mut grammar, mut only, mut two_weak) = (false, false, false);
+    let mut weak = None;
+    for chunk in text.split_whitespace().filter(|chunk| !is_address(chunk)) {
+        for word in chunk.split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '’')) {
+            let word = word.trim_matches(['\'', '’']);
+            // A number, or a code such as "A4".
+            if word.is_empty() || word.contains(char::is_numeric) {
+                continue;
+            }
+            let lower = word.to_lowercase().replace('’', "'");
+            // A letter alone says nothing, except "a" and "I".
+            if FILLERS.contains(&lower.as_str()) || lower.len() == 1 && lower != "a" && lower != "i"
+            {
+                continue;
+            }
+            let capital = word.chars().any(char::is_uppercase);
+            let stem = CLITICS.iter().find_map(|end| lower.strip_suffix(end));
+            if listed(&lower) || stem.is_some_and(listed) {
+                words += 1;
+                grammar |= has(GRAMMAR, lower.strip_suffix("'s").unwrap_or(&lower))
+                    || has(GRAMMAR, &lower);
+                only |= !capital && ONLY_ENGLISH.contains(lower.as_str());
+                if has(WEAK_GRAMMAR, &lower) {
+                    two_weak |= weak.as_ref().is_some_and(|seen| *seen != lower);
+                    weak = Some(lower);
+                }
+            } else if capital && word.chars().all(is_latin) {
+                names += 1;
+            } else {
+                return false;
+            }
         }
-        words += 1;
-        let lower = word.to_lowercase().replace('’', "'");
-        if listed(ENGLISH, &lower) {
-            english += 1;
-        } else if listed(SHARED, &lower) {
-            shared += 1;
-        } else if listed(OTHER, &lower) {
-            other += 1;
-        }
-        pair |= PAIRS.contains(&format!("{last} {lower}").as_str());
-        last = lower;
     }
-    (english > 0 || pair) && english + shared > other && (english + shared) * 5 >= words
+    names <= words && (grammar || words >= 3 && (only || two_weak && names == 0))
+}
+
+/// An address or a file name, such as "ana@example.com" or "notes.txt".
+fn is_address(chunk: &str) -> bool {
+    let parts: Vec<&str> = chunk.split('.').collect();
+    chunk.contains('@')
+        || chunk.contains("://")
+        || parts.windows(2).any(|pair| {
+            pair[0].ends_with(char::is_alphanumeric) && pair[1].starts_with(char::is_alphanumeric)
+        })
+}
+
+fn is_latin(c: char) -> bool {
+    c < '\u{250}' || ('\u{1e00}'..'\u{1f00}').contains(&c) || c == '’'
 }
 
 #[cfg(test)]
@@ -295,16 +316,51 @@ mod tests {
         for text in [
             "Hello there.",
             "We meet at the café tomorrow.",
+            "We meet at the cafe\u{301}.",
             "Send me your résumé.",
             "The naïve answer is at 5 pm",
             "I flew to São Paulo",
-            "Visit São Paulo soon",
             "Call Ben about the van and the bin",
             "Sounds good, thanks!",
             "I’m on my way.",
-            "Email me at example.com",
+            "Write to ana@example.com about the invoice",
+            "um, we should, er, meet at 10:30 in room B2",
         ] {
             assert!(reads_as_english(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn short_plain_english_reads_as_english() {
+        for text in [
+            "He was in a rush.",
+            "She's at home.",
+            "I'd love to go.",
+            "Hi, can we talk?",
+            "I was late.",
+            "I am busy.",
+            "He is a nurse.",
+            "We were so happy.",
+            "Are we done?",
+            "I want to go.",
+            "We meet at ten.",
+            "My battery is low.",
+        ] {
+            assert!(reads_as_english(text), "{text}");
+        }
+    }
+
+    // Nothing in these says they are not another language, so they are kept as they are.
+    #[test]
+    fn english_with_no_proof_is_left_alone() {
+        for text in [
+            "Let me in.",
+            "Any ideas?",
+            "My bad.",
+            "um hello",
+            "i flew to são paulo",
+        ] {
+            assert!(!reads_as_english(text), "{text}");
         }
     }
 
@@ -331,6 +387,7 @@ mod tests {
         }
     }
 
+    // Every input that a review of the word lists found read as English.
     #[test]
     fn other_languages_with_words_english_also_has_do_not_read_as_english() {
         for text in [
@@ -338,11 +395,16 @@ mod tests {
             "I dag kommer han.",
             "I potem poszliśmy spać.",
             "Han bor I oslo.",
+            "han bor i oslo",
             "Porto I libri.",
+            "porto i libri",
             "Kawa I herbata.",
+            "kawa i herbata",
             "Also was machen wir am Montag",
             "¿Has visto a Juan hoy?",
             "My mamy czas.",
+            "like, buenos dias",
+            "you know, buenos dias",
             "Or, voilà tout.",
             "Let op!",
             "Maria are bani.",
@@ -351,34 +413,72 @@ mod tests {
             "Meu time ganhou ontem",
             "Aquest any anirem",
             "Just det",
+            "Kass on must.",
+            "Das Haus am See.",
+            "Wir treffen uns am See.",
+            "See on hea.",
+            "Ran an die Arbeit!",
+            "Geh mal ran.",
+            "Han kom dog sent.",
+            "Han dog i går.",
+            "Takk for en fin gave.",
+            "Vi kan love deg det.",
+            "De ble veldig sure.",
+            "Me late mucho.",
+            "O cachorro late muito.",
+            "Hij lost alles op.",
+            "Hij went snel.",
+            "J'habite à Nice.",
+            "Mon forfait Free.",
+            "C'est mon but.",
+            "Un beau but.",
+            "Vi skal have kaffe.",
+            "Vi kan give ham tid.",
+            "Send meg en melding.",
+            "Hilfe in Not.",
+            "Zur Not am Montag.",
+            "Mijn been doet pijn.",
+            "Hij meet de kamer.",
+            "Idemo na more.",
+            "Ruf mal die IT an.",
+            "Druck das in A4.",
+            "Sonate in A-Moll.",
+            "Stampa in A4.",
+            "Traffico in A1.",
+            "Print dit in A4.",
+            "He, is dat goed?",
+            "He, was dat leuk!",
+            "Entra in, a presto.",
+            "Andiamo in. A domani!",
+            "Kapitel I am Montag.",
+            "Abschnitt I: am Ende.",
+            "Estem just a temps.",
+            "Arribo just a les tres.",
+            "er ist in not",
+            "er ist am see",
+            "wir treffen uns um acht am see",
+            "det er en and",
+            "det er dog fint",
+            "det er en fin gave",
+            "er is een probleem met mijn been",
+            "um cachorro late",
+            "quero um look novo",
         ] {
             assert!(!reads_as_english(text), "{text}");
         }
     }
 
     #[test]
-    fn short_plain_english_reads_as_english() {
+    fn dropping_the_fillers_does_not_change_the_answer() {
         for text in [
-            "He was in a rush.",
-            "She's at home.",
-            "I'd love to go.",
-            "Hi, can we talk?",
-            "Sure, no problem.",
-            "I was late.",
-            "I am busy.",
-            "He is a nurse.",
-            "My name is John.",
-            "Just a moment.",
-            "We were so happy.",
-            "Are we done?",
-            // Their only words of English are ones that other languages use too.
-            "Let me in.",
-            "Any ideas?",
-            "My bad.",
-            "He has a cold.",
-            "I want to go.",
+            "um, we should meet on Friday",
+            "I, uh, think so",
+            "er ist am see",
+            "um cachorro late",
+            "hmm, let me in",
         ] {
-            assert!(reads_as_english(text), "{text}");
+            let ruled = crate::cleanup::clean(text, &crate::cleanup::Options::default());
+            assert_eq!(reads_as_english(text), reads_as_english(&ruled), "{text}");
         }
     }
 

@@ -163,7 +163,7 @@ impl SystemCleanup {
         let local = lock(&self.local).clone();
         let _loaded = local.as_deref().map(LocalCleanup::stay_loaded);
         let local = local.as_deref().map(|local| {
-            let english = local.english_input(&raw, &options);
+            let english = local.english_text(&raw, options.selected_text);
             (local, local.watch(), english)
         });
         let watch = self.cancels.watch();
@@ -245,7 +245,7 @@ impl SystemCleanup {
         let rule = rule_text(&raw)?;
         let local = local
             .as_deref()
-            .map(|local| (local, local.watch(), local.english_text(&rule, false)));
+            .map(|local| (local, local.watch(), local.english_text(&raw, false)));
         self.run(
             rule,
             timeout,
