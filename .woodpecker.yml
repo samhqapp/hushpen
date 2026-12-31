@@ -11,7 +11,7 @@ steps:
   - name: core
     image: rust:1.99-slim-bookworm
     commands:
-      # Resolve only core. The full workspace needs private telemetry access.
+      # Resolve only core. The full workspace needs a private dependency.
       - mkdir -p /tmp/core/crates
       - cp -r crates/hushpen-core /tmp/core/crates/
       - cp -r tests assets Cargo.lock /tmp/core/
