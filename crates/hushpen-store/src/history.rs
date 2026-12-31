@@ -7,7 +7,7 @@
 
 use crate::db::Database;
 use crate::{Error, Result, time};
-use hushpen_core::dictionary::search_fold;
+use hushpen_core::dictionary::{search_fold, search_len};
 use rusqlite::types::Value;
 use rusqlite::{OptionalExtension as _, Row as SqlRow, params, params_from_iter};
 use std::collections::hash_map::RandomState;
@@ -521,7 +521,7 @@ pub fn page(db: &Database, query: &str, after: Option<&Cursor>, limit: usize) ->
     let mut args: Vec<Value> = Vec::new();
     let query = query.trim();
     if !query.is_empty() {
-        if search_fold(query).chars().count() >= 3 {
+        if search_len(query) >= 3 {
             sql.push_str(
                 " AND rowid IN (SELECT rowid FROM transcript_fts WHERE transcript_fts MATCH ?)",
             );

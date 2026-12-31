@@ -6,7 +6,7 @@
 use crate::db::Database;
 use crate::history::{self, Segment, ensure_writable, escape_like, in_savepoint};
 use crate::{Error, Result};
-use hushpen_core::dictionary::search_fold;
+use hushpen_core::dictionary::search_len;
 use hushpen_core::notes::structure::title;
 use hushpen_core::notes::{ActionItem, Draft, Kind};
 use rusqlite::types::Value;
@@ -202,7 +202,7 @@ pub fn list(db: &Database, query: &str, limit: usize) -> Result<Vec<Note>> {
         let filter = "id IN (SELECT note_id FROM note_tag WHERE tag LIKE ? ESCAPE '\\')";
         return select(db, filter, vec![tag], limit);
     }
-    if search_fold(query).chars().count() >= 3 {
+    if search_len(query) >= 3 {
         let phrase = Value::Text(format!("\"{}\"", query.replace('"', "\"\"")));
         let filter = "num IN (SELECT rowid FROM note_fts WHERE note_fts MATCH ?)";
         return select(db, filter, vec![phrase], limit);

@@ -149,6 +149,15 @@ fn folded(text: &str) -> String {
     fold(text).collect()
 }
 
+/// How long a query is for the trigram index, which drops accent marks on letters of any script:
+/// the characters that are not marks.
+pub fn search_len(query: &str) -> usize {
+    search_fold(query)
+        .chars()
+        .filter(|&c| !is_combining_mark(c))
+        .count()
+}
+
 /// Lower case without the accents of Latin letters, for a text search. It matches what the
 /// trigram index of the history does from three characters on, so a shorter search can do the
 /// same. Marks of other scripts stay: they change which letter it is.

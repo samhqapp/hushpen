@@ -162,6 +162,22 @@ fn a_search_of_one_or_two_letters_ignores_accents_and_capitals() {
 }
 
 #[test]
+fn a_short_search_finds_letters_whose_marks_stay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = open(tmp.path());
+    let rows = [
+        ("io", "е\u{308}лка", "е\u{308}л"),
+        ("breve", "И\u{306}горь", "и\u{306}г"),
+        ("tonos", "α\u{301}βγ", "α\u{301}β"),
+        ("dje", "đ\u{301}a", "đ\u{301}a"),
+    ];
+    for (at, (id, text, query)) in rows.into_iter().enumerate() {
+        history::save(&db, &dictation(id, at as i64, text), &[]).unwrap();
+        assert_eq!(found(&db, query), [id], "{query}");
+    }
+}
+
+#[test]
 fn a_query_with_quotes_and_wildcards_is_plain_text() {
     let tmp = tempfile::tempdir().unwrap();
     let db = open(tmp.path());
