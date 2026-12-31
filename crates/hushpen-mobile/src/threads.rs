@@ -40,13 +40,16 @@ pub(crate) fn cleanup_threads() -> usize {
     )
 }
 
-/// Two cores stay free for the screen, where that leaves two for the model. iOS has a graphics chip
-/// for both.
+/// Two cores stay free for the screen, where that leaves two for the model, and the model never
+/// takes a fourth thread: the screen draws on a fast core too. Under the keyboard's moving line a
+/// Galaxy Tab S9 FE, with four fast and four slow cores, cleaned five paragraphs in 17 s on four
+/// threads and 15 s on three. With the keyboard closed it took 12 s on either. iOS has a graphics
+/// chip for both.
 fn beside_the_screen(threads: usize, cpus: usize) -> usize {
     if cfg!(target_os = "ios") {
         return threads;
     }
-    threads.min(cpus.saturating_sub(2).max(2))
+    threads.min(MOST - 1).min(cpus.saturating_sub(2).max(2))
 }
 
 /// `speeds` are the ratings of the kernel, 1024 for the fastest core. `clocks` are the highest
@@ -112,10 +115,11 @@ mod tests {
     }
 
     #[test]
-    fn a_cleanup_leaves_two_cores_to_the_screen() {
+    fn a_cleanup_leaves_room_for_the_screen() {
         assert_eq!(beside_the_screen(3, 4), 2);
         assert_eq!(beside_the_screen(4, 5), 3);
-        assert_eq!(beside_the_screen(4, 8), 4);
+        assert_eq!(beside_the_screen(4, 8), 3);
+        assert_eq!(beside_the_screen(3, 8), 3);
         assert_eq!(beside_the_screen(2, 2), 2);
         assert_eq!(beside_the_screen(1, 8), 1);
     }
