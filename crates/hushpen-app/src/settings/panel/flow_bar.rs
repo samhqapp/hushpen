@@ -1,13 +1,13 @@
-//! Dictation bar: whether it shows, whether it stays between dictations, and where it sits.
+//! Dictation bar: whether it shows and whether it stays between dictations. Where it sits is set
+//! on the small screen of [`super::screen`], and on General all of it is one choice.
 
 use super::Page;
 use crate::settings::{Settings, slots};
+use crate::theme::size;
+use crate::ui;
 use gpui_kit::{AnyElement, App};
 
-const POSITIONS: [(&str, &str); 2] = [
-    ("bottom", "Bottom of the screen"),
-    ("top", "Top of the screen"),
-];
+const PLACES: [(&str, &str); 3] = [("off", "Off"), ("bottom", "Bottom"), ("top", "Top")];
 
 pub fn show(page: &Page, cx: &mut App) -> AnyElement {
     let on = page.settings.read(cx).stored_bool("overlay.enabled");
@@ -33,32 +33,38 @@ pub fn idle(page: &Page, cx: &mut App) -> AnyElement {
     )
 }
 
-pub fn position(page: &Page, cx: &mut App) -> AnyElement {
-    let position = page.settings.read(cx).stored_str("overlay.position");
-    let label = |value: &str| {
-        POSITIONS
-            .iter()
-            .find(|(key, _)| *key == value)
-            .map_or(POSITIONS[0].1, |(_, label)| *label)
+/// Off, Bottom or Top: the switch and the place in one control, for General.
+pub fn place(page: &Page, cx: &mut App) -> AnyElement {
+    const TITLE: &str = "Dictation bar";
+    let me = page.settings.read(cx);
+    let (shown, position) = (
+        me.stored_bool("overlay.enabled"),
+        me.stored_str("overlay.position"),
+    );
+    let chosen = match (shown, position.as_str()) {
+        (false, _) => "off",
+        (true, "top") => "top",
+        (true, _) => "bottom",
     };
-    let menu = page.picker_open("flowbar.position", cx).then(|| {
-        let choices = POSITIONS
-            .into_iter()
-            .map(|(value, text)| (value.to_owned(), text.to_owned(), position == value))
-            .collect();
-        page.options(
-            "flowbar.position",
-            choices,
-            &page.options,
-            Settings::set_position,
-        )
-    });
-    page.menu(
-        "flowbar.position",
-        "Position",
-        "Where the bar sits on the screen.",
-        label(&position).to_owned(),
-        slots::POSITION,
-        menu,
-    )
+    let settings = page.settings.clone();
+    let control = ui::segmented(
+        page.palette,
+        super::settings_id("general.bar"),
+        TITLE,
+        &PLACES,
+        size::ROW_SEGMENT_WIDTH,
+        chosen,
+        &page.focus[slots::BAR],
+        move |key, _, cx| {
+            settings.update(cx, |me, cx| {
+                if shown == (key == "off") {
+                    me.toggle_flow_bar(cx);
+                }
+                if key != "off" {
+                    me.set_position(key, cx);
+                }
+            })
+        },
+    );
+    page.labeled(super::settings_id("general.bar.row"), TITLE, "", control)
 }

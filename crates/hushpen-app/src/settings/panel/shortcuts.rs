@@ -1,10 +1,14 @@
 //! Shortcuts: the recorder rows the Shortcuts view draws. Without that view there is nothing to
 //! show.
 
-use super::Page;
+use super::{Look, Page};
 use crate::shortcuts::panel;
+use crate::theme::size;
 use gpui_kit::{AnyElement, App};
 use hushpen_core::shortcut::Slot;
+
+/// The recorder field in a card of two columns, so the name of the shortcut keeps its room.
+const COLUMN_FIELD: f32 = 144.0;
 
 pub fn keys_off(page: &Page, cx: &mut App) -> Option<AnyElement> {
     let button = super::open_permissions(page, "shortcut.permissions");
@@ -12,15 +16,17 @@ pub fn keys_off(page: &Page, cx: &mut App) -> Option<AnyElement> {
 }
 
 pub fn slot(page: &Page, slot: Slot, cx: &mut App) -> Vec<AnyElement> {
+    let look = panel::Look {
+        field: if page.wide {
+            COLUMN_FIELD
+        } else {
+            size::FIELD_WIDTH
+        },
+        help: page.look == Look::Full,
+    };
     page.shortcuts
         .as_ref()
-        .map_or_else(Vec::new, |shortcuts| panel::slot_rows(shortcuts, slot, cx))
-}
-
-pub fn reset(page: &Page, cx: &mut App) -> Vec<AnyElement> {
-    page.shortcuts
-        .as_ref()
-        .map(|shortcuts| panel::reset_row(shortcuts, cx))
-        .into_iter()
-        .collect()
+        .map_or_else(Vec::new, |shortcuts| {
+            panel::slot_rows(shortcuts, slot, look, cx)
+        })
 }

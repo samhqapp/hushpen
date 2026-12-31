@@ -51,8 +51,8 @@ pub struct SheetFocus {
 pub struct PromptSheet {
     /// Reviewing a different profile must not switch the next dictation to it.
     editing: Profile,
-    pub card_focus: Vec<(FocusHandle, FocusHandle, FocusHandle)>,
-    pub hovered: Option<Profile>,
+    /// One for each profile of the list, in its order.
+    pub card_focus: Vec<FocusHandle>,
     profiles: profile_actions::ProfileActions,
     /// Where the cleanup runs, read when the sheet opens.
     target: Option<Target>,
@@ -68,7 +68,6 @@ impl PromptSheet {
         let mut sheet = Self {
             editing: Profile::General,
             card_focus: Vec::new(),
-            hovered: None,
             profiles: profile_actions::ProfileActions::new(cx),
             target: None,
             text: None,
@@ -90,7 +89,7 @@ impl PromptSheet {
 
     fn add_card_focus(&mut self, profile: Profile, cx: &mut App) {
         let stop = |cx: &mut App| cx.focus_handle().tab_stop(true);
-        self.card_focus.push((stop(cx), stop(cx), stop(cx)));
+        self.card_focus.push(stop(cx));
         if let Profile::Custom(id) = profile {
             self.profiles.remove_focus.insert(id, stop(cx));
         }

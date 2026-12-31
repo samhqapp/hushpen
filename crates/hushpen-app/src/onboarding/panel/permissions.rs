@@ -2,7 +2,7 @@
 
 use crate::hook;
 use crate::onboarding::Onboarding;
-use crate::theme::{Palette, size, space};
+use crate::theme::{Palette, SECONDARY, StyledType, size, space};
 use crate::ui::{self, Kind};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
@@ -20,7 +20,7 @@ pub(super) fn view(
     ui::group(
         hook::id("onboarding", "permissions"),
         palette,
-        rows(palette, onboarding, "onboarding", "", cx),
+        rows(palette, onboarding, "onboarding", cx),
     )
 }
 
@@ -28,23 +28,14 @@ pub(crate) fn rows(
     palette: Palette,
     onboarding: &Entity<Onboarding>,
     scope: &'static str,
-    query: &str,
     cx: &mut App,
 ) -> Vec<AnyElement> {
     let me = onboarding.read(cx);
     let focus = me.permission_focus.clone();
     let checks = me.rows(cx);
-    let query = query.to_lowercase();
     checks
         .into_iter()
         .enumerate()
-        .filter(|(_, check)| {
-            query.split_whitespace().all(|word| {
-                "permissions capabilities access".contains(word)
-                    || check.title.to_lowercase().contains(word)
-                    || check.detail.to_lowercase().contains(word)
-            })
-        })
         .map(|(index, check)| {
             let key = check.id.key();
             let hint = check
@@ -61,7 +52,7 @@ pub(crate) fn rows(
                     .flex_col()
                     .child(line)
                     .child(
-                        ui::secondary(palette)
+                        help(palette)
                             .id(hook::id(scope, &format!("permissions.hint.{key}")))
                             .test_support()
                             .px(px(size::ROW_PADDING))
@@ -73,6 +64,13 @@ pub(crate) fn rows(
             }
         })
         .collect()
+}
+
+/// Small text that takes a second line where it has to, since a card can be narrow.
+fn help(palette: Palette) -> gpui_kit::Div {
+    div()
+        .text_token(SECONDARY)
+        .text_color(palette.label_secondary)
 }
 
 fn permission_row(
@@ -122,7 +120,7 @@ fn permission_row(
             .child(state_text)
             .into_any_element()
     };
-    let detail = ui::secondary(palette)
+    let detail = help(palette)
         .id(hook::id(scope, &format!("permissions.detail.{key}")))
         .test_support()
         .child(row.detail);

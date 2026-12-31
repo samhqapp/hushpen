@@ -1,4 +1,4 @@
-//! The Microphone row of Settings > Audio: the microphone pop-up and the test button in one row,
+//! The Microphone row of Settings: the microphone pop-up and the test button in one row,
 //! the level meter while a test runs, and the notice. The controls keep their `home.mic.*` hook
 //! ids, which the harness scripts use.
 
@@ -26,10 +26,24 @@ struct Snapshot {
     row_focus: Vec<FocusHandle>,
 }
 
-/// The lines of the row, for the Audio group: `settings.audio.mic`, then the meter and the
-/// notice when they show. `button` is the way out the notice offers; a start that failed offers
-/// Try Again.
-pub fn rows(mic: &Entity<Mic>, button: Option<AnyElement>, cx: &mut App) -> Vec<AnyElement> {
+/// The parts of the Microphone row of Settings, which lays them out.
+pub struct Parts {
+    /// The help of the row, or what the microphone does now.
+    pub detail: &'static str,
+    /// The pop-up and the test button.
+    pub controls: AnyElement,
+    /// The meter and the notice, while they show.
+    pub more: Vec<AnyElement>,
+}
+
+/// The Microphone row, with a pop-up at most `most` pixels wide. `button` is the way out the
+/// notice offers; a start that failed offers Try Again.
+pub fn parts(
+    mic: &Entity<Mic>,
+    most: Option<f32>,
+    button: Option<AnyElement>,
+    cx: &mut App,
+) -> Parts {
     let view = snapshot(mic, cx);
     let palette = theme::palette(cx);
     let button = button.or_else(|| {
@@ -53,12 +67,13 @@ pub fn rows(mic: &Entity<Mic>, button: Option<AnyElement>, cx: &mut App) -> Vec<
             .into_any_element()
         })
     });
-    let mut rows = vec![header(palette, mic, &view)];
+    let (detail, controls) = header(palette, mic, &view, most);
+    let mut more = Vec::new();
     if view.testing {
-        rows.push(ui::meter_row(palette, "home", &view.meter, true));
+        more.push(ui::meter_row(palette, "home", &view.meter, true));
     }
     if let Some(message) = view.notice {
-        rows.push(ui::notice_row(
+        more.push(ui::notice_row(
             palette,
             hook::id("home", "mic.notice"),
             message,
@@ -66,7 +81,11 @@ pub fn rows(mic: &Entity<Mic>, button: Option<AnyElement>, cx: &mut App) -> Vec<
             button,
         ));
     }
-    rows
+    Parts {
+        detail,
+        controls,
+        more,
+    }
 }
 
 fn snapshot(mic: &Entity<Mic>, cx: &App) -> Snapshot {
@@ -134,7 +153,12 @@ fn pop_up(
     )
 }
 
-fn header(palette: Palette, mic: &Entity<Mic>, view: &Snapshot) -> AnyElement {
+fn header(
+    palette: Palette,
+    mic: &Entity<Mic>,
+    view: &Snapshot,
+    most: Option<f32>,
+) -> (&'static str, AnyElement) {
     let test = {
         let mic = mic.clone();
         move |_: &mut Window, cx: &mut App| {
@@ -155,27 +179,22 @@ fn header(palette: Palette, mic: &Entity<Mic>, view: &Snapshot) -> AnyElement {
         "The microphone Hushpen records from."
     };
     let label = if view.testing { "Stop test" } else { "Test" };
-    ui::labeled_row(
-        palette,
-        hook::id("settings", "audio.mic"),
-        "Microphone",
-        Some(detail.to_owned()),
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(space::SM))
-            .child(pop_up(palette, mic, view, true, None))
-            .child(ui::button(
-                palette,
-                hook::id("home", "mic.record"),
-                label,
-                Kind::Plain,
-                (!view.busy).then_some(&view.button_focus),
-                !view.busy,
-                test,
-            )),
-    )
+    let controls = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(space::SM))
+        .child(pop_up(palette, mic, view, true, most))
+        .child(ui::button(
+            palette,
+            hook::id("home", "mic.record"),
+            label,
+            Kind::Plain,
+            (!view.busy).then_some(&view.button_focus),
+            !view.busy,
+            test,
+        ));
+    (detail, controls.into_any_element())
 }
 
 /// The open menu: Default under `home.mic.device.default`, then each microphone under

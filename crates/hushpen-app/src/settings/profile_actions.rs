@@ -1,7 +1,7 @@
 use super::Settings;
 use crate::ai_cleanup::{self, PROFILE_EDITS_SETTING, PROFILE_SETTING};
-use crate::settings::panel::{Page, cleanup};
-use crate::theme::space;
+use crate::settings::panel::Page;
+use crate::theme::{size, space};
 use crate::ui::{self, Kind, Notice};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
@@ -112,7 +112,6 @@ impl Settings {
             self.option_focus.push(cx.focus_handle().tab_stop(true));
         }
         self.close_profile_form(window, cx);
-        cleanup::toggle_preview(self, profile, cx);
     }
 
     fn request_profile_removal(
@@ -181,7 +180,6 @@ impl Settings {
         if active {
             self.set(PROFILE_SETTING, json!(Profile::General.key()), cx);
         }
-        cleanup::remove_preview(self, profile, cx);
         window.focus(&self.prompt.profiles.add_focus, cx);
     }
 }
@@ -189,27 +187,21 @@ impl Settings {
 pub(in crate::settings) fn add_profile_row(page: &Page, cx: &mut App) -> AnyElement {
     let actions = &page.settings.read(cx).prompt.profiles;
     let add = page.settings.clone();
-    let row = div().flex().flex_col().gap(px(space::SM)).child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(space::SM))
-            .child(
-                ui::secondary(page.palette)
-                    .flex_1()
-                    .min_w_0()
-                    .child("You can open two profiles at the same time."),
-            )
-            .child(ui::button(
-                page.palette,
-                id("add"),
-                "+ Add profile",
-                Kind::Plain,
-                Some(&actions.add_focus),
-                true,
-                move |window, cx| add.update(cx, |me, cx| me.open_profile_form(window, cx)),
-            )),
-    );
+    let row = div()
+        .flex()
+        .flex_col()
+        .gap(px(space::SM))
+        .px(px(size::ROW_PADDING))
+        .py(px(space::SM))
+        .child(div().flex().child(ui::button(
+            page.palette,
+            id("add"),
+            "+ Add profile",
+            Kind::Plain,
+            Some(&actions.add_focus),
+            true,
+            move |window, cx| add.update(cx, |me, cx| me.open_profile_form(window, cx)),
+        )));
     let Some(name) = &actions.name else {
         return row.into_any_element();
     };

@@ -274,10 +274,10 @@ fn own_voices_row(
     let (detail, label) = match view.own_voices().len() {
         0 => (
             "Make a voice from a short recording".to_owned(),
-            "Clone a Voice\u{2026}",
+            "Clone a Voice",
         ),
-        1 => ("1 voice".to_owned(), "Manage Voices\u{2026}"),
-        count => (format!("{count} voices"), "Manage Voices\u{2026}"),
+        1 => ("1 voice".to_owned(), "Manage Voices"),
+        count => (format!("{count} voices"), "Manage Voices"),
     };
     let open = read.clone();
     ui::labeled_row(

@@ -4,12 +4,15 @@
 use super::Page;
 use crate::enhance::Mode;
 use crate::settings::{Settings, slots};
-use crate::theme::{size, space};
+use crate::theme::space;
 use crate::ui::{self, Kind};
 use gpui_kit::{AnyElement, App, ParentElement as _, Styled as _, Window, div, px};
 
 /// The lengths offered for a dictation, in minutes, inside the range the store accepts.
 const MINUTE_CHOICES: [i64; 10] = [2, 4, 6, 10, 15, 30, 60, 120, 180, 240];
+
+/// Leaves room for the title beside the Adjust button of Custom.
+const ENHANCE_SEGMENT: f32 = 62.0;
 
 /// The boost slider runs from 100% at the left end to 200% at the right.
 pub fn input_gain(page: &Page, cx: &mut App) -> AnyElement {
@@ -19,8 +22,8 @@ pub fn input_gain(page: &Page, cx: &mut App) -> AnyElement {
         .stored_f64(crate::mic::GAIN_SETTING)
         .unwrap_or(1.5) as f32;
     let settings = page.settings.clone();
-    ui::slider_row(
-        page.palette,
+    slider(
+        page,
         "Makes a quiet microphone louder.",
         ui::Slider {
             id: super::settings_id(crate::mic::GAIN_SETTING),
@@ -31,6 +34,17 @@ pub fn input_gain(page: &Page, cx: &mut App) -> AnyElement {
         },
         move |position, cx| settings.update(cx, |me, cx| me.set_input_gain(1.0 + position, cx)),
     )
+}
+
+fn slider(
+    page: &Page,
+    detail: &str,
+    control: ui::Slider,
+    set: impl Fn(f32, &mut App) + 'static,
+) -> AnyElement {
+    let (id, title) = (control.id.clone(), control.label);
+    let control = ui::slider_with_reading(page.palette, control, set);
+    page.labeled(format!("{id}.row").into(), title, detail, control)
 }
 
 /// Off, Auto, or Custom, and with Custom the Adjust button that opens the tuning sheet.
@@ -54,7 +68,7 @@ pub fn enhance(page: &Page, cx: &mut App) -> AnyElement {
         ui::button(
             page.palette,
             super::settings_id("audio.enhance.adjust"),
-            "Adjust…",
+            "Adjust",
             Kind::Plain,
             Some(&page.focus[slots::ENHANCE_ADJUST]),
             true,
@@ -73,17 +87,16 @@ pub fn enhance(page: &Page, cx: &mut App) -> AnyElement {
             super::settings_id("audio.enhance"),
             "Clearer speech",
             &choices,
-            size::ROW_SEGMENT_WIDTH,
+            ENHANCE_SEGMENT,
             mode.key(),
             &page.focus[slots::ENHANCE],
             choose,
         ))
         .children(adjust);
-    ui::labeled_row(
-        page.palette,
+    page.stacked(
         super::settings_id("audio.enhance.row"),
         "Clearer speech",
-        Some("Adjusts the recording so the speech model hears you better.".to_owned()),
+        "Adjusts the recording so the speech model hears you better.",
         trailing,
     )
 }
@@ -138,8 +151,8 @@ pub fn cue_volume(page: &Page, cx: &mut App) -> AnyElement {
         .unwrap_or(0.05);
     let settings = page.settings.clone();
     let volume = volume as f32;
-    ui::slider_row(
-        page.palette,
+    slider(
+        page,
         "How loud the start and end sounds play.",
         ui::Slider {
             id: super::settings_id("audio.cueVolume"),

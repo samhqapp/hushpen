@@ -1,6 +1,6 @@
 //! The rows of the Shortcuts section of Settings: a row for each shortcut with, lightest to
 //! heaviest, a reset button, its recorder field, and its switch; the reason a shortcut was
-//! refused or does not run; how to free a shortcut that something else runs; and a row that
+//! refused or does not run; how to free a shortcut that something else runs; and the button that
 //! puts all of them back to their defaults.
 
 use super::Shortcuts;
@@ -72,9 +72,23 @@ pub fn keys_off_row(
     ))
 }
 
+/// How the rows look on the page that shows them.
+#[derive(Debug, Clone, Copy)]
+pub struct Look {
+    /// How wide the recorder field is.
+    pub field: f32,
+    /// Whether the help of a shortcut shows under its name.
+    pub help: bool,
+}
+
 /// The row of one shortcut with its recorder field, and the reason under it when the last
 /// shortcut recorded for it was refused.
-pub fn slot_rows(shortcuts: &Entity<Shortcuts>, slot: Slot, cx: &mut App) -> Vec<AnyElement> {
+pub fn slot_rows(
+    shortcuts: &Entity<Shortcuts>,
+    slot: Slot,
+    look: Look,
+    cx: &mut App,
+) -> Vec<AnyElement> {
     let palette = theme::palette(cx);
     let row = {
         let me = shortcuts.read(cx);
@@ -114,7 +128,7 @@ pub fn slot_rows(shortcuts: &Entity<Shortcuts>, slot: Slot, cx: &mut App) -> Vec
         }
     };
     let (error, steps) = (row.error.clone(), row.steps.clone());
-    let mut rows = vec![shortcut_row(palette, shortcuts, row)];
+    let mut rows = vec![shortcut_row(palette, shortcuts, row, look)];
     if let Some(message) = error {
         rows.push(ui::notice_row(
             palette,
@@ -153,8 +167,8 @@ pub fn slot_rows(shortcuts: &Entity<Shortcuts>, slot: Slot, cx: &mut App) -> Vec
     rows
 }
 
-/// The row that puts every shortcut back to its default and turns it on.
-pub fn reset_row(shortcuts: &Entity<Shortcuts>, cx: &mut App) -> AnyElement {
+/// The button that puts every shortcut back to its default and turns it on.
+pub fn reset_button(shortcuts: &Entity<Shortcuts>, cx: &App) -> AnyElement {
     let palette = theme::palette(cx);
     let reset_focus = shortcuts.read(cx).reset_focus.clone();
     let reset = {
@@ -167,24 +181,24 @@ pub fn reset_row(shortcuts: &Entity<Shortcuts>, cx: &mut App) -> AnyElement {
             });
         }
     };
-    ui::labeled_row(
+    ui::button(
         palette,
-        hook::id("settings", "shortcut.reset.row"),
-        "Default shortcuts",
-        None,
-        ui::button(
-            palette,
-            hook::id("settings", "shortcut.reset"),
-            "Reset to default",
-            Kind::Plain,
-            Some(&reset_focus),
-            true,
-            reset,
-        ),
+        hook::id("settings", "shortcut.reset"),
+        "Reset to default",
+        Kind::Plain,
+        Some(&reset_focus),
+        true,
+        reset,
     )
+    .into_any_element()
 }
 
-fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> AnyElement {
+fn shortcut_row(
+    palette: Palette,
+    shortcuts: &Entity<Shortcuts>,
+    row: Row,
+    look: Look,
+) -> AnyElement {
     let key = row.slot.key();
     let toggle = {
         let shortcuts = shortcuts.clone();
@@ -213,7 +227,7 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
         .flex()
         .items_center()
         .justify_center()
-        .w(px(size::FIELD_WIDTH))
+        .w(px(look.field))
         .h(px(size::BUTTON_HEIGHT))
         .px(px(size::BUTTON_PADDING))
         .rounded(px(radius::BUTTON))
@@ -299,7 +313,7 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
         palette,
         hook::id("settings", &format!("shortcut.row.{key}")),
         row.title,
-        Some(row.detail),
+        look.help.then_some(row.detail),
         div()
             .flex()
             .items_center()

@@ -1,9 +1,10 @@
-//! General: launch at login, start hidden, and the size of the window.
+//! App & updates: launch at login, start hidden, the size of the window, and the way to About.
 
 use super::Page;
-use crate::settings::{Settings, slots};
+use crate::settings::{Place, Settings, slots};
 use crate::theme::size;
 use crate::ui;
+use crate::views::View;
 use crate::window_size::WindowSize;
 use gpui_kit::{AnyElement, App};
 
@@ -24,11 +25,10 @@ pub fn window_size(page: &Page, cx: &mut App) -> AnyElement {
             }
         },
     );
-    ui::labeled_row(
-        page.palette,
+    page.stacked(
         super::settings_id("general.windowSize.row"),
         "Window size",
-        Some("Auto is 125%, or what fits on your screen.".to_owned()),
+        "Auto is 125%. The window is never larger than your screen.",
         control,
     )
 }
@@ -58,5 +58,17 @@ pub fn start_hidden(page: &Page, cx: &mut App) -> AnyElement {
         on,
         slots::HIDDEN,
         Settings::toggle_start_hidden,
+    )
+}
+
+/// The version, and the button that opens About.
+pub fn about(page: &Page) -> AnyElement {
+    let to = Place::View(View::About);
+    ui::labeled_row(
+        page.palette,
+        super::settings_id("app.about.row"),
+        format!("Version {}", hushpen_core::BUILD_VERSION),
+        Some("Website, licenses and support.".to_owned()),
+        super::open_button(page, "app.about", "Open", slots::ABOUT, to),
     )
 }

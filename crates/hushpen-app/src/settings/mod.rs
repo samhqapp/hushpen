@@ -320,7 +320,7 @@ impl Settings {
 
     /// Builds the search field of the toolbar. It needs a window, so the caller attaches it.
     pub fn attach_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
                 let value = input.read(cx).value().to_string();
@@ -410,28 +410,19 @@ impl Settings {
             self.toggle_fold(place.key(), cx);
         }
         let visit = self.flash.map_or(0, |(_, visit)| visit + 1);
-        if let Place::View(view) = place {
-            self.flash = Some((row, visit));
-            if view == crate::views::View::Models
-                && let Some(ai) = &self.ai
-            {
-                ai.models.update(cx, |models, cx| {
-                    models.pick_device(hushpen_core::remote::THIS_COMPUTER, cx);
-                    models.clear_search(window, cx);
-                });
-            }
-            cx.emit(view);
-            // The memory rows follow the catalog; the model in use leads it. Wait for the view
-            // change to reset the shared scroll handle before jumping to the matching section.
-            if view == crate::views::View::Models
-                && row != search::RowId::SpeechModel
-                && let Some(scroll) = self.scroll.clone()
-            {
-                cx.defer(move |_| scroll.scroll_to_bottom());
-            }
-            return;
+        if place == Place::View(crate::views::View::Models)
+            && let Some(ai) = &self.ai
+        {
+            ai.models.update(cx, |models, cx| {
+                models.pick_device(hushpen_core::remote::THIS_COMPUTER, cx);
+                models.clear_search(window, cx);
+            });
         }
         self.open_place(place, cx);
+        // The model in use leads the page of the models.
+        if row == search::RowId::SpeechModel {
+            return;
+        }
         // The button of a profile is in the list of the profiles.
         let row = if row == search::RowId::Prompt {
             search::RowId::Profile
@@ -451,6 +442,11 @@ impl Settings {
         match search::visible(&self.query).first() {
             Some(row) => {
                 self.open_hit(*row, window, cx);
+                true
+            }
+            None if !self.permission_hits(cx).is_empty() => {
+                self.search_for("", window, cx);
+                self.open_place(Place::Page(SettingsPage::Permissions), cx);
                 true
             }
             None => false,
@@ -496,6 +492,32 @@ impl Settings {
         }
         self.search_for("", window, cx);
         true
+    }
+
+    /// The permission checks the search finds, by their key and title. They come after the
+    /// settings, and only while there is a search.
+    pub(crate) fn permission_hits(&self, cx: &App) -> Vec<(&'static str, &'static str)> {
+        let query = self.query.to_lowercase();
+        let Some(permissions) = self
+            .permissions
+            .as_ref()
+            .filter(|_| !query.trim().is_empty())
+        else {
+            return Vec::new();
+        };
+        permissions
+            .read(cx)
+            .rows(cx)
+            .into_iter()
+            .filter(|check| {
+                let text = format!("permissions capabilities access {}", check.title);
+                let (text, detail) = (text.to_lowercase(), check.detail.to_lowercase());
+                query
+                    .split_whitespace()
+                    .all(|word| text.contains(word) || detail.contains(word))
+            })
+            .map(|check| (check.id.key(), check.title))
+            .collect()
     }
 
     pub fn toggle_picker(&mut self, picker: &'static str, cx: &mut Context<Self>) {
