@@ -311,6 +311,7 @@ fn header(palette: Palette, me: &Models) -> impl IntoElement {
                 .aria_label("TinyASR language packs")
                 .text_token(TOOLBAR_TITLE)
                 .text_color(palette.label)
+                .truncate_tight()
                 .child("TinyASR language packs"),
         )
         .child(

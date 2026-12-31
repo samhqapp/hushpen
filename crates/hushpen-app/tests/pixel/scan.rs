@@ -1,6 +1,7 @@
 //! Scans of a capture against the hook tree the same frame gave: where color may appear, which
 //! lines may appear, and how tall each row of a group is.
 
+use hushpen_app::theme::{BODY, SECONDARY, TOOLBAR_TITLE, TextToken, size};
 use image::RgbaImage;
 use std::fmt::Write as _;
 
@@ -295,6 +296,12 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
         return Some("the track of a slider");
     }
     if visible()
+        .filter(|node| node.id == "settings.path")
+        .any(|node| node.rect.has(line.from + 1.0, line.at))
+    {
+        return Some("the line between two steps of the path");
+    }
+    if visible()
         .filter(|node| node.focused)
         .any(|node| node.rect.inflated(BLEED).has(line.from + 1.0, line.at))
     {
@@ -361,14 +368,16 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
             {
                 return Some("group outline");
             }
-            // A line between rows spans the whole group, edge to edge. A group in a sheet sits
-            // over a group of the page, so a line that fits neither tries the next group.
+            // A line between rows starts and ends where the text of the rows does. A group in a
+            // sheet sits over a group of the page, so a line that fits neither tries the next
+            // group.
+            let inset = size::ROW_PADDING;
             if line.at > rect.y
                 && line.at < rect.bottom()
-                && (line.from - rect.x).abs() <= TOLERANCE
-                && (line.to - rect.right()).abs() <= TOLERANCE
+                && (line.from - rect.x - inset).abs() <= TOLERANCE
+                && (rect.right() - inset - line.to).abs() <= TOLERANCE
             {
-                return Some("hairline between rows, full width");
+                return Some("hairline between rows, as wide as their text");
             }
         } else {
             if line.from < rect.y - TOLERANCE || line.to > rect.bottom() + TOLERANCE {
@@ -432,17 +441,24 @@ pub fn line_report(image: &RgbaImage, nodes: &[Node]) -> (String, Vec<String>) {
     (report, problems)
 }
 
-/// The room a row has for its text: 13 px body at 1.3 and 11 px secondary at 1.3.
+/// The height of one line of text in a type.
+const fn line_of(text: TextToken) -> f32 {
+    text.size * 1.3
+}
+
+/// A row holds a title and at most two lines of help, so no word of the help is cut.
 const ROW_MIN: f32 = 36.0;
-const ROW_MAX: f32 = 36.0 + 11.0 * 1.3 + 1.0;
+const ROW_MAX: f32 = 61.5;
 /// A box lower than this hides the bottoms of "g" and "y" in 13 px type.
-const TITLE_MIN: f32 = 13.0 * 1.3 - 0.4;
-const TITLE_MAX: f32 = 13.0 * 1.3 + 1.0;
-const SECONDARY_MAX: f32 = 11.0 * 1.3 + 1.0;
-/// Rows that hold more than a line by design: the text areas of Read aloud, of the words of a new
-/// voice and of the cleanup prompt, the lines to read for Find best settings, and the pairing
-/// code and number.
-const TALL_ROWS: [&str; 7] = [
+const TITLE_MIN: f32 = line_of(BODY) - 0.4;
+const TITLE_MAX: f32 = line_of(BODY) + 1.0;
+/// The title of a page or a sheet has the larger type.
+const PAGE_TITLE_MAX: f32 = line_of(TOOLBAR_TITLE) + 1.0;
+const SECONDARY_MAX: f32 = 2.0 * line_of(SECONDARY) + 1.0;
+/// Rows that hold more by design: the text areas of Read aloud, of the words of a new voice and of
+/// the cleanup prompt, the lines to read for Find best settings, the pairing code and number, the
+/// note on what an online service gets, and what the chosen AI model can do.
+const TALL_ROWS: [&str; 9] = [
     "read.text",
     "voices.words",
     "home.transcript",
@@ -450,7 +466,18 @@ const TALL_ROWS: [&str; 7] = [
     "enhance.reading",
     "devices.add.code.row",
     "devices.add.number.row",
+    "devices.online.note.text",
+    "settings.cleanup.aiModel.row",
 ];
+
+/// The list inside a card that scrolls by itself, the day over its rows, and the line of help at
+/// the end of a card: not rows.
+fn not_a_row(id: &str) -> bool {
+    id == "history.rows"
+        || id == "models.packs.list.scroll"
+        || id.starts_with("history.day.")
+        || id.ends_with(".help")
+}
 
 /// The rows of every group, as `(group, row, height)`, from the elements that span a group.
 pub fn rows_of(nodes: &[Node]) -> Vec<(String, String, f32)> {
@@ -523,7 +550,7 @@ pub fn row_report(nodes: &[Node]) -> (String, Vec<String>) {
     }
     for (group, row, height) in rows {
         writeln!(report, "row {height:>6.1} px {row} in {group}").unwrap();
-        if TALL_ROWS.contains(&row.as_str()) {
+        if TALL_ROWS.contains(&row.as_str()) || not_a_row(&row) {
             continue;
         }
         if height < ROW_MIN - 0.1 || height > ROW_MAX {
@@ -536,8 +563,15 @@ pub fn row_report(nodes: &[Node]) -> (String, Vec<String>) {
         .iter()
         .filter(|node| node.visible && !node.is("Group"))
     {
-        let limit = if node.id.ends_with(".title") {
+        let page_title = node.id == "view.title"
+            || node.id.ends_with(".sheet.title")
+            || (node.is("Heading") && node.id.ends_with(".title"));
+        let limit = if page_title {
+            PAGE_TITLE_MAX
+        } else if node.id.ends_with(".title") {
             TITLE_MAX
+        } else if node.id == "settings.cleanup.aiModel.row.detail" {
+            SECONDARY_MAX + line_of(SECONDARY)
         } else if node.id.ends_with(".detail") || node.id.ends_with(".help") {
             SECONDARY_MAX
         } else {
@@ -551,7 +585,7 @@ pub fn row_report(nodes: &[Node]) -> (String, Vec<String>) {
         }
         if node.rect.h > limit {
             problems.push(format!(
-                "{} is {:.1} px high: more than one line",
+                "{} is {:.1} px high: more lines than it may have",
                 node.id, node.rect.h
             ));
         }

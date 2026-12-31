@@ -30,7 +30,7 @@ use hushpen_app::flow_bar::view::{
 use hushpen_app::flow_bar::working::{LONG_WAIT_MS, Mix, Stage};
 use hushpen_app::mic::{MicBackend, MicSession};
 use hushpen_app::settings::SettingsPage;
-use hushpen_app::theme::{self, Appearance, chrome, space};
+use hushpen_app::theme::{self, Appearance, chrome, size, space};
 use hushpen_app::views::View;
 use hushpen_audio::{CaptureError, EventSink, InputDevice};
 use hushpen_core::flow_bar::{Ask, BarState, learn_text, result_text};
@@ -90,10 +90,14 @@ fn hex_at(image: &RgbaImage, x: u32, y: u32) -> String {
     format!("#{r:02X}{g:02X}{b:02X}")
 }
 
-/// A point inside a sidebar row's fill, right of its label. Rows are 28 px high, 2 px apart,
-/// and the first one starts below the title bar strip.
+/// Where the rows of the sidebar start: under the title bar strip and the icon with the name.
+const NAV_TOP: f32 = space::SIDEBAR_TOP + size::SIDEBAR_BADGE + space::MD;
+
+/// A point inside a sidebar row's fill, right of its label. Rows are 2 px apart.
 fn nav_fill_point(index: u32) -> (u32, u32) {
-    (200, space::SIDEBAR_TOP as u32 + 30 * index + 14)
+    let row = size::NAV_ITEM_HEIGHT;
+    let y = NAV_TOP + (row + space::XXS) * index as f32 + row / 2.0;
+    (200, y as u32)
 }
 
 /// `color` (`0xRRGGBBAA`) laid over the opaque `base`, as `#RRGGBB`.
@@ -228,7 +232,7 @@ fn assert_shell_tokens(
             &format!("{name}: sidebar item {}", view.key()),
         );
     }
-    for y in (space::SIDEBAR_TOP as u32 * SCALE)..image.height() {
+    for y in (NAV_TOP as u32 * SCALE)..image.height() {
         for x in 0..(space::SIDEBAR_WIDTH as u32 * SCALE) {
             let [r, g, b, _] = image.get_pixel(x, y).0;
             let spread = r.max(g).max(b) - r.min(g).min(b);
@@ -347,7 +351,7 @@ fn selected_view(scene: Scene) -> Option<View> {
 }
 
 /// Runs the three scans over a capture: color only inside the controls and words that may
-/// have it, only the lines a group draws, and rows of one line plus at most one secondary line.
+/// have it, only the lines a group draws, and rows of one line plus at most two lines of help.
 /// The reports go to the output folder. Returns what broke a rule.
 fn scan_shot(scene: Scene, name: &str, shot: &Shot, failures: &mut Vec<String>) {
     let (colors, color_problems) = scan::colored_regions(&shot.image, &shot.nodes);
@@ -389,7 +393,12 @@ fn check_scenes(scenes: &[Scene], appearance: Appearance) {
                 Scene::AboutBottom
                     | Scene::HomeRecent
                     | Scene::ModelsBottom
+                    // The sort header stays under the toolbar, and its card has an edge.
+                    | Scene::ModelsHead
                     | Scene::DevicesBottom
+                    | Scene::Settings(
+                        SettingsShot::Bottom | SettingsShot::Search | SettingsShot::NoMatch
+                    )
                     | Scene::Files(FilesShot::Queue)
             );
             assert_shell_tokens(&shot.image, appearance, Some(view), scrolled, &name);
@@ -513,7 +522,7 @@ fn speech_models_match_their_approved_baselines() {
 #[test]
 fn model_badges_center_their_caps() {
     for appearance in [Appearance::Light, Appearance::Dark] {
-        let shot = scenes::capture(Scene::Models, appearance);
+        let shot = scenes::capture(Scene::ModelsBottom, appearance);
         let badges: Vec<_> = shot
             .nodes
             .iter()
@@ -587,6 +596,10 @@ fn the_light_and_dark_baselines_differ_and_follow_the_palette_for_every_scene() 
             .unwrap_or_else(|error| panic!("{name}: {error}"))
             .to_rgba8()
     };
+    let margin = (
+        space::WINDOW_WIDTH as u32 - 15,
+        space::WINDOW_HEIGHT as u32 - 30,
+    );
     let mut known = Vec::new();
     for scene in Scene::all() {
         let name = scene.name();
@@ -606,13 +619,13 @@ fn the_light_and_dark_baselines_differ_and_follow_the_palette_for_every_scene() 
             }
         };
         assert_near(
-            &hex_at(&dark, 1318, 830),
+            &hex_at(&dark, margin.0, margin.1),
             &content(theme::dark::SCRIM, theme::dark::CONTENT),
             1,
             &format!("{name}: dark content"),
         );
         assert_near(
-            &hex_at(&light, 1318, 830),
+            &hex_at(&light, margin.0, margin.1),
             &content(theme::light::SCRIM, theme::light::CONTENT),
             1,
             &format!("{name}: light content"),
@@ -642,10 +655,11 @@ fn the_light_and_dark_baselines_differ_and_follow_the_palette_for_every_scene() 
 #[test]
 fn onboarding_takes_the_whole_window_with_no_sidebar() {
     for (appearance, content) in [
-        (Appearance::Dark, "#1E1E1E"),
-        (Appearance::Light, "#F5F5F5"),
+        (Appearance::Dark, theme::dark::CONTENT),
+        (Appearance::Light, theme::light::CONTENT),
     ] {
         let shot = scenes::capture(Scene::Onboarding(Step::Permissions), appearance);
+        let content = format!("#{:06X}", content >> 8);
         assert_eq!(hex_at(&shot.image, 100, 450), content, "no sidebar color");
         assert_eq!(hex_at(&shot.image, 26, 26), "#FF5F57", "close light");
         assert_eq!(hex_at(&shot.image, 46, 26), "#FEBC2E", "minimize light");
