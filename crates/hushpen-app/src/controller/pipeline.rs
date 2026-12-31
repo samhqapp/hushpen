@@ -733,6 +733,7 @@ impl Controller {
             None => (None, model.to_owned(), self.language()),
         };
         let model = model.as_str();
+        let guessed = hushpen_engine::live_language_is_a_guess(model, &language);
         let prompt = dictionary::prompt_for_model(model, &self.dictionary());
         let run = self.run_of(session);
         let Some(wav) = run.wav.clone() else {
@@ -795,7 +796,13 @@ impl Controller {
                     )),
                 }
             };
-            let outcome = match live.map(|job| job.finish(&token)) {
+            let outcome = match live.map(|job| {
+                let mut outcome = job.finish(&token);
+                if guessed && let JobOutcome::Done(done) = &mut outcome {
+                    done.language = "und".into();
+                }
+                outcome
+            }) {
                 // A live job that failed (an older paired host, a lost connection) still has
                 // the whole recording on disk: transcribe it the usual way.
                 Some(JobOutcome::Failed(failure))

@@ -61,6 +61,12 @@ pub fn live_language(setting: &str) -> Option<String> {
     select_live_language(setting, sys_locale::get_locales)
 }
 
+/// Nemotron Unified hears no language. Under Auto, one that its live job names is the guess that
+/// [`live_language`] took from the system setting, so it counts as unknown.
+pub fn live_language_is_a_guess(model: &str, setting: &str) -> bool {
+    model == catalog::SPEECH_UNIFIED && setting == language::AUTO
+}
+
 fn select_live_language<I: Iterator<Item = String>>(
     setting: &str,
     locales: impl FnOnce() -> I,

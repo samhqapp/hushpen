@@ -203,6 +203,36 @@ fn english_words_from_an_engine_that_names_no_language_are_cleaned_as_english(
     assert_eq!(calls.lock().unwrap().language.as_deref(), Some("en"));
 }
 
+/// Nemotron Unified hears no language: under Auto, the one its live job names is the guess made
+/// from the system setting.
+#[gpui_kit::test]
+fn a_guess_from_the_system_setting_is_not_the_language_heard(cx: &mut TestAppContext) {
+    let (rig, _inserter) = setup(cx);
+    rig.outcomes.lock().unwrap().clear();
+    let calls = ai_answers(cx, &rig, Attempt::Done(RULE.into()), Ok(()));
+
+    send_at(cx, &rig, 1_000, AppEvent::HoldDown).unwrap();
+    let (live, answer) = std::sync::mpsc::channel();
+    live.send(outcome_text("ich komme morgen nach hause", "en"))
+        .unwrap();
+    rig.controller.update(cx, |controller, _| {
+        let session = controller.machine.session();
+        controller.run_of(session).live = Some(super::runs::Live {
+            job: crate::remote_jobs::LiveJob::Routed {
+                closed: Arc::default(),
+                answer,
+            },
+            model: hushpen_core::catalog::SPEECH_UNIFIED.into(),
+            language: "auto".into(),
+        });
+    });
+    send_at(cx, &rig, 3_000, AppEvent::HoldUp).unwrap();
+    settle(cx, &rig);
+
+    assert_eq!(calls.lock().unwrap().language.as_deref(), Some(""));
+    assert_eq!(only_row(&rig).language_detected, None);
+}
+
 #[gpui_kit::test]
 fn the_endpoint_provider_runs_with_its_own_six_second_timeout(cx: &mut TestAppContext) {
     let (rig, inserter) = setup(cx);
