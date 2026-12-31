@@ -179,7 +179,7 @@ pub const SECTIONS: &[Section] = &[
     Section {
         id: "llm-models",
         title: "LLM models",
-        note: "The cleanup models Hushpen downloads on request: S1-mini by Superwhisper (a fine-tune of Qwen3-0.6B by the Alibaba Cloud Qwen team, from https://huggingface.co/superwhisper/s1-mini-GGUF) and Qwen3.5 2B (Alibaba Cloud Qwen team, from https://huggingface.co/unsloth/Qwen3.5-2B-GGUF). Both are published under the Apache License 2.0. S1-mini adds one term: any use, distribution, or integration of the model must identify it by its original name, \"S1-mini\" by \"Superwhisper\".",
+        note: "The cleanup models Hushpen downloads on request: S1-mini by Superwhisper (a fine-tune of Qwen3-0.6B by the Alibaba Cloud Qwen team, from https://huggingface.co/superwhisper/s1-mini-GGUF) and Qwen3.5 2B (Alibaba Cloud Qwen team, from https://huggingface.co/unsloth/Qwen3.5-2B-GGUF). Both are published under the Apache License 2.0. S1-mini adds one term: any use, distribution, or integration of the model must identify it by its original name, \"S1-mini\" by \"Superwhisper\". The built-in English classifier uses statistical weights trained on sentences by Tatoeba contributors (https://tatoeba.org/en/downloads, CC BY 2.0 FR, https://creativecommons.org/licenses/by/2.0/fr/).",
         texts: &[APACHE],
     },
     Section {
@@ -248,12 +248,6 @@ pub const SECTIONS: &[Section] = &[
         title: "Unknown-word pronunciation model",
         note: "The model that gives Read aloud the sounds of words no word list has, such as names, built into the hushpen-tts worker. Hushpen trained it on two word lists: misaki's US gold and silver lexicons by hexgrad (https://github.com/hexgrad/misaki), Apache License 2.0, and the Carnegie Mellon Pronouncing Dictionary (https://github.com/cmusphinx/cmudict), whose license follows.",
         texts: &[APACHE, "packaging/licenses/manual/bsd-cmudict.txt"],
-    },
-    Section {
-        id: "scowl",
-        title: "SCOWL word lists",
-        note: "The English words Hushpen tells English text by, built into every app: Spell Checker Oriented Word Lists up to size 35, by Kevin Atkinson and others (http://wordlist.sourceforge.net/). Hushpen splits them into two lists by which of them the spelling dictionaries of other languages accept.",
-        texts: &["packaging/licenses/manual/scowl.txt"],
     },
 ];
 

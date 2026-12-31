@@ -15,7 +15,7 @@ fn notices() -> String {
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
 }
 
-const SECTIONS: [(&str, &str); 29] = [
+const SECTIONS: [(&str, &str); 34] = [
     ("provider-icons", "Model provider icons"),
     (
         "speaker-labels",
@@ -47,12 +47,19 @@ const SECTIONS: [(&str, &str); 29] = [
     ("neutts-voice-encoder", "NeuTTS Voice Encoder"),
     ("open-jtalk-dictionary", "Open JTalk dictionary"),
     ("misaki", "misaki"),
-    ("scowl", "SCOWL word lists"),
+    ("jna", "Java Native Access and libffi"),
+    ("permissionflow", "PermissionFlow"),
+    ("cohere-transcribe", "Cohere Transcribe 2 speech models"),
+    ("speaker-models", "Speaker label model"),
+    ("pos-tagger", "Part-of-speech tagger"),
+    ("g2p-model", "Unknown-word pronunciation model"),
 ];
 
 #[test]
 fn the_notices_hold_every_manual_section() {
     let html = notices();
+    assert!(html.contains("Tatoeba contributors"));
+    assert!(html.contains("https://creativecommons.org/licenses/by/2.0/fr/"));
     for (id, title) in SECTIONS {
         assert!(
             html.contains(&format!("<section class=\"manual\" id=\"{id}\">")),

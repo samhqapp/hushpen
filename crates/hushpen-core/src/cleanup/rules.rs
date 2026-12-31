@@ -19,7 +19,7 @@ impl Default for Options {
 }
 
 /// Words a speaker says without meaning. `err` is not here: it is a real word.
-pub(crate) const FILLERS: [&str; 10] = [
+const FILLERS: [&str; 10] = [
     "um", "umm", "uh", "uhh", "uhm", "er", "erm", "hmm", "hm", "mmm",
 ];
 

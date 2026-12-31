@@ -1,12 +1,9 @@
 //! The languages whisper can decode, the `dictation.language` setting value that picks one, and
 //! the check that a text is English.
 
-use std::collections::HashSet;
-use std::sync::LazyLock;
-
 use unicode_normalization::UnicodeNormalization;
 
-use crate::cleanup::rules::FILLERS;
+mod features;
 
 /// The setting value that asks the engine to detect the language.
 pub const AUTO: &str = "auto";
@@ -201,115 +198,107 @@ pub fn push_recent(recent: &[String], code: &str) -> Vec<String> {
     next
 }
 
-/// Common English words (SCOWL) that no spelling dictionary of another language in Latin letters
-/// has, and the other common ones. `scripts/english_words.sh` writes both lists.
-static ONLY_ENGLISH: LazyLock<HashSet<&str>> =
-    LazyLock::new(|| include_str!("language/english_only.txt").lines().collect());
-static SHARED_ENGLISH: LazyLock<HashSet<&str>> = LazyLock::new(|| {
-    include_str!("language/english_shared.txt")
-        .lines()
-        .collect()
-});
-
-/// Words of English grammar that other languages do not write. One of them is proof.
-const GRAMMAR: &str = "the you your yours yourself with what that this these those they them their \
-    theirs themselves there would could should might which who whose why how where when \
-    whoever whatever whenever wherever does did doing done isn't aren't wasn't weren't don't \
-    doesn't didn't can't couldn't won't wouldn't shouldn't haven't hasn't hadn't mustn't needn't \
-    ain't i'm i've i'll i'd you're you've you'll you'd we're we've we'll we'd they're they've \
-    they'll they'd he's he'll he'd she's she'll she'd it's it'll that's there's here's what's who's \
-    where's how's let's here our ours ourselves she his him himself herself itself myself because \
-    through without within until unless although though between against during toward towards \
-    behind beyond around another each every both such than some something anything everything \
-    nothing anyone someone everyone nobody anybody somebody everybody anymore anyway always never \
-    already really very again before after yesterday tomorrow tonight please thank thanks";
-
-/// Words of English grammar that a few other languages write too. Two different ones are proof.
-const WEAK_GRAMMAR: &str = "am an and are as at be by can for had have he i if in is it must my of \
-    on or so to was we were will";
-
-/// Abbreviations that SCOWL keeps apart. Other languages write them too, so they prove nothing.
-const ABBREVIATIONS: &str = "cm dr etc gb kg km mb mm mr mrs ms pm tv url vs";
-
-/// The endings after an apostrophe, as in "Ana's" and "we're".
-const CLITICS: [&str; 6] = ["'s", "'m", "'re", "'ve", "'ll", "'d"];
-
-/// Whether `text` reads as English, for an English-only model when no engine said which language it
-/// heard. Such a model rewrites other languages, so a doubt counts as no:
-///
-/// 1. Each word is a listed English word, or has a capital as a name does.
-/// 2. Names are at most half of the words.
-/// 3. Something proves English: a word of [`GRAMMAR`], or three listed words or more with one that
-///    only English writes, or with no name and two different words of [`WEAK_GRAMMAR`].
-///
-/// Fillers and numbers do not count, so the rules that drop fillers cannot change the answer.
-// shortcut: word lists, so English with a lower-case word that is not listed, or with no proof
-// ("Milk and eggs."), is left as it was. Raise the SCOWL size in `scripts/english_words.sh`, or try
-// a language detector again, when people report English that was not cleaned.
+/// Fallback for raw text with no language from the speaker or recognizer.
+/// The model trained by scripts/train_english.rs scores character trigrams,
+/// words and adjacent pairs. Require both a strong word and context. Short
+/// fragments with little context need stronger evidence per word.
 pub fn reads_as_english(text: &str) -> bool {
-    let has = |list: &str, word: &str| list.split_ascii_whitespace().any(|known| known == word);
-    let listed = |word: &str| {
-        ONLY_ENGLISH.contains(word)
-            || SHARED_ENGLISH.contains(word)
-            || has(GRAMMAR, word)
-            || has(ABBREVIATIONS, word)
-    };
-    // A letter and its accent mark are one letter, not two words.
+    use features::{Feature, SIZE};
+    const WEIGHTS: &[u8; SIZE] = include_bytes!("language/english.bin");
+    const CONTEXT: &[u8; 3 * SIZE / 8] = include_bytes!("language/context.bin");
+    let seen = |index: usize| CONTEXT[index / 8] & (1 << (index % 8)) != 0;
+
     let text: String = text.nfc().collect();
-    let (mut words, mut names) = (0, 0);
-    let (mut grammar, mut only, mut two_weak) = (false, false, false);
-    let mut weak = None;
-    for chunk in text.split_whitespace().filter(|chunk| !is_address(chunk)) {
-        for word in chunk.split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '’')) {
-            let word = word.trim_matches(['\'', '’']);
-            // A number, or a code such as "A4".
-            if word.is_empty() || word.contains(char::is_numeric) {
-                continue;
-            }
-            let lower = word.to_lowercase().replace('’', "'");
-            // A letter alone says nothing, except "a" and "I".
-            if FILLERS.contains(&lower.as_str()) || lower.len() == 1 && lower != "a" && lower != "i"
-            {
-                continue;
-            }
-            let capital = word.chars().any(char::is_uppercase);
-            let stem = CLITICS.iter().find_map(|end| lower.strip_suffix(end));
-            if listed(&lower) || stem.is_some_and(listed) {
-                words += 1;
-                grammar |= has(GRAMMAR, lower.strip_suffix("'s").unwrap_or(&lower))
-                    || has(GRAMMAR, &lower);
-                only |= !capital && ONLY_ENGLISH.contains(lower.as_str());
-                if has(WEAK_GRAMMAR, &lower) {
-                    two_weak |= weak.as_ref().is_some_and(|seen| *seen != lower);
-                    weak = Some(lower);
+    // The compact model was trained on Latin text. Other scripts must not
+    // turn into accidental matches when their characters are hashed.
+    if text
+        .chars()
+        .any(|c| c.is_alphabetic() && c > '\u{024f}' && !('\u{1e00}'..='\u{1eff}').contains(&c))
+    {
+        return false;
+    }
+    let (mut score, mut word, mut strongest) = (0i64, 0i64, 0i64);
+    let (mut words, mut common) = (0i64, 0i64);
+    let mut negative = false;
+    let mut phrase = false;
+    features::features(&text, |index, kind| {
+        let weight = i64::from(WEIGHTS[index] as i8);
+        score += weight;
+        match kind {
+            Feature::Pair => {
+                if seen(index) {
+                    common += 1;
                 }
-            } else if capital && word.chars().all(is_latin) {
-                names += 1;
-            } else {
-                return false;
+                phrase |= seen(2 * SIZE + index);
+            }
+            Feature::Trigram => word += weight,
+            Feature::Word(capital) => {
+                word += weight;
+                // Names in a sentence can come from any language.
+                if capital && words > 0 && word < 0 {
+                    score -= word;
+                }
+                negative |= word < -5;
+                strongest = strongest.max(word);
+                if seen(SIZE + index) {
+                    strongest = strongest.max(40);
+                }
+                word = 0;
+                words += 1;
             }
         }
+    });
+    // Scores are log odds scaled by 12 with an intercept of -60. A pair
+    // common in English can stand on its own even when both words are loans.
+    if words == 2 && phrase && !negative && score > 0 {
+        return true;
     }
-    names <= words && (grammar || words >= 3 && (only || two_weak && names == 0))
-}
-
-/// An address or a file name, such as "ana@example.com" or "notes.txt".
-fn is_address(chunk: &str) -> bool {
-    let parts: Vec<&str> = chunk.split('.').collect();
-    chunk.contains('@')
-        || chunk.contains("://")
-        || parts.windows(2).any(|pair| {
-            pair[0].ends_with(char::is_alphanumeric) && pair[1].starts_with(char::is_alphanumeric)
-        })
-}
-
-fn is_latin(c: char) -> bool {
-    c < '\u{250}' || ('\u{1e00}'..'\u{1f00}').contains(&c) || c == '’'
+    let strong = strongest >= 38 || common >= 3 && score >= 100;
+    let context = common >= 2
+        || score >= 135
+        || !negative && (common > 0 || score >= 90 || words == 2 && score >= 80);
+    words >= 2 && score >= 67 && strong && context
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_messages_and_typing_errors_are_english() {
+        for text in [
+            "Call me back.",
+            "Sounds good.",
+            "Server is down.",
+            "Fix the login bug.",
+            "Good morning.",
+            "No problem.",
+            "Count me in.",
+            "Wait a minute.",
+            "Check my email.",
+            "Please send me teh report before noon.",
+            "Please download the latest version and send me a screenshot.",
+            "My friend's dog.",
+            "My brother's car.",
+            "That'll work.",
+            "What'd he say?",
+            "Check this.It's broken.",
+            "CALL ME BACK SOON",
+        ] {
+            assert!(reads_as_english(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn short_messages_in_other_languages_stay_out_of_english_cleanup() {
+        assert!(!reads_as_english("日本語です。Sounds good, thanks!"));
+        let samples = include_str!("../examples/language_samples.txt");
+        let cases = samples.split("\n\n").nth(1).unwrap();
+        assert_eq!(cases.lines().count(), 30);
+        for text in cases.lines() {
+            assert!(!reads_as_english(text), "{text}");
+        }
+    }
 
     #[test]
     fn english_text_reads_as_english_with_names_and_loanwords() {
