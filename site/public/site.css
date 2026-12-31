@@ -434,8 +434,8 @@ main > .sec:last-child { margin-bottom: 32px; }
 .vz-b { position: relative; min-height: 380px; } .vz-b svg { display: block; overflow: visible; touch-action: pan-y; } .vz-b text { font-size: 13px; fill: var(--ink-3); font-variant-numeric: tabular-nums; } .vz-b .grid line { stroke: rgb(66 52 30 / .1); stroke-width: 1; shape-rendering: crispEdges; }
 .vz-y, .vz-x { font-size: 15px; color: var(--ink-2); } .vz-y { margin-bottom: 4px; } .vz-x { margin-top: 8px; }
 .vz-b .front { fill: none; stroke: var(--p1); stroke-width: 2; stroke-linejoin: round; } .vz-b .front.more { stroke-dasharray: 3 5; }
-.best { pointer-events: none; } .best rect { fill: rgb(234 243 237 / .74); stroke: rgb(47 111 70 / .62); stroke-width: 1.5; stroke-dasharray: .1 5; stroke-linecap: round; } .vz-b .best text { fill: #2f6f46; font-weight: 600; }
-.vz-k .k-best::before { width: 16px; height: 12px; border: 1.5px dotted rgb(47 111 70 / .7); border-radius: 4px; background: rgb(47 111 70 / .08); vertical-align: -1px; }
+.best { pointer-events: none; } .best .bf { fill: url(#vz-best-fill); } .best .bl { fill: none; stroke: url(#vz-best-line); stroke-width: 1.5; stroke-dasharray: .1 5; stroke-linecap: round; } .vz-b .best text { fill: #2f6f46; font-weight: 600; }
+.vz-k .k-best::before { width: 16px; height: 12px; border: dotted rgb(47 111 70 / .7); border-width: 0 1.5px 1.5px 0; border-radius: 0 0 4px 0; background: linear-gradient(135deg, transparent, rgb(47 111 70 / .13)); vertical-align: -1px; }
 .pt { outline: none; cursor: default; } .pt .hit { fill: transparent; stroke: none; } .pt circle:not(.hit) { stroke: var(--raise); stroke-width: 2; } .pt.us circle:not(.hit) { fill: var(--p3); } .pt.lead circle:not(.hit) { fill: var(--p1); } .pt.them circle:not(.hit) { fill: var(--them); } .pt text { font-size: 13px; stroke: var(--raise); stroke-width: 4px; stroke-linejoin: round; paint-order: stroke; } .pt.us text { fill: var(--ink); font-weight: 600; } .pt.them text { fill: var(--ink-3); font-weight: 500; } .pt.on circle:not(.hit) { stroke: var(--ink); }
 .vz-tip { position: absolute; z-index: 3; width: max-content; max-width: 240px; padding: 12px 16px; border-radius: 14px; background: #fff; box-shadow: var(--sh-raise); font-size: 14px; pointer-events: none; } .vz-tip b { font-weight: 600; } .vz-tip small { display: block; color: var(--ink-3); font-size: 13px; } .vz-tip dl { display: grid; gap: 4px; margin-top: 8px; } .vz-tip dl > div { display: flex; justify-content: space-between; gap: 20px; } .vz-tip dt { color: var(--ink-2); } .vz-tip dd { font-weight: 600; font-variant-numeric: tabular-nums; }
 .vz-k { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 20px; font-size: 14px; color: var(--ink-2); } .vz-k span::before, .vz-tip dt[class]::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; background: var(--p3); } .vz-k .k-front::before { background: var(--p1); } .vz-k .k-them::before { background: var(--them); } .vz-tip dt.k-us::before { background: var(--us); } .vz-tip dt.k-them::before { background: var(--them); } .vz-k .off { opacity: .4; } .vz-k .k-line::before { width: 20px; height: 2px; border-radius: 1px; vertical-align: 4px; } .vz-n { margin-top: 12px; }
@@ -444,7 +444,7 @@ main > .sec:last-child { margin-bottom: 32px; }
 .wv-big { position: absolute; left: 16px; top: 44px; max-width: 300px; font-size: 20px; color: var(--ink-2); pointer-events: none; } .wv-big b { font-size: clamp(36px, 5vw, 56px); font-weight: 600; line-height: 1.05; letter-spacing: -.018em; color: var(--ink); } .wv-big span { display: block; font-size: 14px; color: var(--ink-3); margin-top: 4px; }
 .vz-f { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 24px; margin-top: 12px; } .vz-f .vz-x { margin: 0; }
 .pth { position: relative; display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: clamp(40px, 6vw, 84px); align-items: center; } .pth svg { position: absolute; inset: 0; overflow: visible; pointer-events: none; } .pth path { fill: none; stroke: #ddd7cb; stroke-width: 1; } .pth path.on { stroke: var(--p2); stroke-width: 1.25; }
-.pth-c { position: relative; display: grid; gap: 16px; } .pth-t { position: absolute; bottom: calc(100% + 10px); left: 0; font-size: 14px; color: var(--ink-3); } .pth { padding-top: 32px; }
+.pth .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } .pth-c { position: relative; display: grid; gap: 16px; } .pth-t { position: absolute; bottom: calc(100% + 10px); left: 0; font-size: 14px; color: var(--ink-3); } .pth { padding-top: 32px; }
 .nd { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; width: 100%; padding: 14px 16px; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px rgb(66 52 30 / .14); text-align: left; font-size: 15px; transition: background .15s; } .nd b { font-weight: 600; } .nd small { grid-column: 1; color: var(--ink-3); font-size: 13px; line-height: 1.4; } .nd em { grid-area: 1 / 2 / 3; align-self: center; font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; } button.nd:hover, button.nd:focus-visible { background: #f8f7f4; } .nd[aria-pressed=true] { background: #f1f5fe; box-shadow: 0 0 0 1px var(--p2); }
 .nd-0 { background: #1e1c19; color: #fff; } .nd-0 small { color: #cbc6bc; } .nd-9 { display: block; padding: 20px; } .nd-9 strong { display: block; margin: 6px 0 12px; font-size: 40px; font-weight: 600; line-height: 1.1; letter-spacing: -.018em; font-variant-numeric: tabular-nums; } .nd-9 small { display: block; margin-top: 8px; } .pth-b { display: flex; height: 8px; border-radius: 4px; background: #efece6; overflow: hidden; } .pth-b u { background: var(--p2); } .pth-b u + u { background: var(--p3); }
 @media (max-width: 1000px) { .pth { grid-template-columns: minmax(0, 1fr); gap: 64px; } .pth-c { max-width: 460px; width: 100%; margin-inline: auto; } .pth-t { background: var(--raise); padding: 2px 8px 2px 0; z-index: 1; bottom: calc(100% + 4px); } }
@@ -466,7 +466,7 @@ main > .sec:last-child { margin-bottom: 32px; }
 :root { --co: #ff5c4d; --co-ink: #b23a28; --am: #dc9427; --am-ink: #83540e; --te: #3f7f8c; --te-ink: #2c6270; }
 :is(#speed, #b-numbers) { --c: #10b981; } #read-aloud, .demo-mix { --c: var(--am); --c-ink: var(--am-ink); } :is(#platforms, #setup, #devices, #picks, #model-list) { --c: var(--te); --c-ink: var(--te-ink); }
 /* A full highlight behind a key number. It covers the whole number, never half of it. */
-:is(#speed, #read-aloud, #b-numbers) .stat > b { width: fit-content; margin-inline: -.14em; padding: .06em .14em; border-radius: .16em; background: color-mix(in srgb, var(--c) 26%, transparent); }
+:is(#speed, #read-aloud, #b-numbers) .stat > b { width: fit-content; margin-inline: -.14em; padding: .06em .14em; border-radius: .16em; background: linear-gradient(color-mix(in srgb, var(--c) 26%, transparent) 0 0) 0 0 / 100% 100% no-repeat; }
 /* The color of a result is its place, from PLACE in kit.js: green for the first, blue for the second, indigo for the third or lower,
    coral for a loss or no result. Hushpen has the full color. Other apps always have the soft one. */
 :root { --p1: #10b981; --p1-ink: #0a7a55; --p2: #2563eb; --p3: #6366f1; --px: var(--co); --soft-mix: #cbc6bc; --them: #98a0a8; }
@@ -519,3 +519,24 @@ p.pl.note { display: flex; flex-wrap: wrap; gap: 6px 22px; max-width: none; marg
   input.rng { height: 44px; margin-block: -8px; }
   :is(.btn-s, .next, .seg button, th button) { position: relative; } :is(.btn-s, .next, .seg button, th button)::after { content: ""; position: absolute; inset: -4px 0; }
 }
+
+/* ---------- Motion: parts fade in and rise as you reach them, one after the other, and charts draw themselves. kit.js adds .rv, .rv-on, .hold and .go, and takes them away again. ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  .rv { opacity: 0; translate: 0 20px; } .rv.rv-on { opacity: 1; translate: none; transition: opacity .7s var(--soft) var(--wait), translate .9s var(--soft) var(--wait); }
+  .hero > .in > * { animation: rise .8s var(--soft) backwards; } .hero > .in > :nth-child(2) { animation-delay: .06s; } .hero > .in > :nth-child(3) { animation-delay: .12s; } .hero > .in > :nth-child(4) { animation-delay: .18s; } .hero > .in > :nth-child(n + 5) { animation-delay: .24s; }
+  .rv.rv-on > b { animation: mark .8s var(--soft) calc(var(--wait) + .3s) backwards; }
+  .hold :is(td u, .bar u, .pr-b i) { scale: 0 1; } .go :is(td u, .bar u, .pr-b i) { transform-origin: 0 50%; animation: grow 1s var(--soft) calc(var(--i, 0) * 50ms) backwards; }
+  .hold .vz-b svg > :not(.grid, defs), .hold .wv-big, .hold .pth path, .hold .nd { opacity: 0; }
+  .go .best, .go .wv-big { animation: show .9s var(--soft) .1s backwards; } .go .vz-b g > path:not(.bf, .bl), .go .wv :is(.ar, .ln) { animation: wipe 1.4s var(--soft) .15s backwards; }
+  .go .pt { transform-box: fill-box; transform-origin: 50% 50%; animation: pop .6s var(--soft) calc(var(--d) * 1s + .2s) backwards; } .go .wv :is(circle, .nm) { animation: show .6s var(--soft) 1s backwards; }
+  .go .nd { animation: rise .7s var(--soft) backwards; } .go .pth-c:nth-of-type(2) .nd { animation-delay: .25s; } .go .pth-c:nth-of-type(3) .nd { animation-delay: .5s; } .go .pth-c:nth-of-type(4) .nd { animation-delay: .75s; }
+  .go .pth path:not(.run) { animation: wipe .7s var(--soft) calc(var(--s) * .25s + .2s) backwards; }
+  .pth path.on { stroke: color-mix(in srgb, var(--p2) 42%, #fff); transition: stroke .3s; } .pth .run { display: none; } .pth.live .run { display: inline; }
+}
+:root { --soft: cubic-bezier(.22, .8, .24, 1); }
+/* Light runs from your last word to the text: seven strands, a little apart, through the three steps. */
+.pth path.run { stroke: var(--p2); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 22 200; stroke-dashoffset: 23; animation: run 3s linear calc(var(--s) * .62s + var(--k) * .05s + .6s) infinite; } @media (prefers-reduced-motion: reduce) { .pth path.run { display: none; } }
+@keyframes run { 0% { stroke-dashoffset: 23; } 27%, 100% { stroke-dashoffset: -101; } }
+@keyframes rise { from { opacity: 0; translate: 0 20px; } } @keyframes show { from { opacity: 0; } } @keyframes pop { from { opacity: 0; scale: .5; } }
+@keyframes grow { from { scale: 0 1; } } @keyframes mark { from { background-size: 0 100%; } } @keyframes wipe { from { clip-path: inset(-8px 100% -8px -8px); } to { clip-path: inset(-8px -8px -8px -8px); } }
+@media print { .rv, .hold * { opacity: 1 !important; translate: none !important; scale: none !important; } }

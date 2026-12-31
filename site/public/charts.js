@@ -24,6 +24,7 @@ window.BENCH = {
   const sec = (v) => (v < 10 ? v.toFixed(2) : v.toFixed(1)) + ' s';
   const seg = (label, items, on) => `<div class="seg" role="group" aria-label="${label}">${items.map(([v, t]) => `<button type="button" data-v="${v}" aria-pressed="${v === on}">${t}</button>`).join('')}</div>`;
   const onSeg = (s, f) => s.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; s.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b)); f(b.dataset.v); });
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const LOWER = '<span class="coral">Lower is better.</span>';
   // Draws again when the box gets another width, so text keeps its real size on every screen.
   const fit = (box, draw) => { let w = 0; new ResizeObserver(() => { if (box.clientWidth && box.clientWidth !== w) { w = box.clientWidth; draw(); } }).observe(box); };
@@ -51,16 +52,16 @@ window.BENCH = {
       const line = P.map((p, i) => (i ? 'L' : 'M') + p.join(' ')).join('');
       dots = show.map((a) => ({ a, x: X(a.s1), y: low(a) ? H - B - 8 : Y(a.acc) }));
       // The best corner: 94 or more words right, in under 1 second.
-      const bx = L + 6, bw = X(1) - bx, best94 = `<g class="best"><rect x="${bx}" y="${T - 6}" width="${bw}" height="${Y(94) - T + 6}" rx="${slim ? 12 : 18}"/><text x="${bx + (slim ? 10 : 16)}" y="${T + 14}">${slim ? 'Best' : bw < 220 ? 'Best balance' : 'Best balance: fast &amp; accurate'}</text></g>`;
+      const bx = L + 6, bw = X(1) - bx, by = Y(94), br = slim ? 12 : 18, best94 = `<g class="best"><path class="bf" d="M${bx} ${T - 6}H${bx + bw}V${by - br}a${br} ${br} 0 0 1 ${-br} ${br}H${bx}Z"/><path class="bl" d="M${bx} ${by}H${bx + bw - br}a${br} ${br} 0 0 0 ${br} ${-br}V${T - 6}"/><text x="${bx + (slim ? 10 : 16)}" y="${T + 14}">${slim ? 'Best' : bw < 220 ? 'Best balance' : 'Best balance: fast &amp; accurate'}</text></g>`;
       svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-      svg.innerHTML = `<defs><linearGradient id="vz-front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#10b981" stop-opacity=".2"/><stop offset=".55" stop-color="#10b981" stop-opacity=".07"/><stop offset="1" stop-color="#10b981" stop-opacity="0"/></linearGradient><clipPath id="vz-clip"><rect x="${L}" y="0" width="${W - L - Rr}" height="${H - B}"/></clipPath></defs>
+      svg.innerHTML = `<defs><linearGradient id="vz-front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#10b981" stop-opacity=".2"/><stop offset=".55" stop-color="#10b981" stop-opacity=".07"/><stop offset="1" stop-color="#10b981" stop-opacity="0"/></linearGradient>${[['fill', .3], ['line', .95]].map(([k, o]) => `<radialGradient id="vz-best-${k}" cx="1" cy="1" r="1"><stop offset="0" stop-color="#2f6f46" stop-opacity="${k === 'fill' ? .08 : o}"/><stop offset="${k === 'fill' ? .5 : .35}" stop-color="#2f6f46" stop-opacity="${k === 'fill' ? .035 : .6}"/><stop offset="1" stop-color="#2f6f46" stop-opacity="0"/></radialGradient>`).join('')}<clipPath id="vz-clip"><rect x="${L}" y="0" width="${W - L - Rr}" height="${H - B}"/></clipPath></defs>
         <g class="grid">${[92, 93, 94, 95].map((v) => `<line x1="${L}" x2="${W - Rr}" y1="${Y(v)}" y2="${Y(v)}"/><text x="0" y="${Y(v) + 5}">${v}</text>`).join('')}${ticks.map((v) => `<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H - B}"/><text x="${X(v)}" y="${H - 10}" text-anchor="middle">${v} s</text>`).join('')}</g>
         <g clip-path="url(#vz-clip)"><path d="${line}L${W - Rr} ${end[1]}L${W - Rr} ${H - B}L${P[0][0]} ${H - B}Z" fill="url(#vz-front)"/></g>${best94}
         <g clip-path="url(#vz-clip)"><path class="front" d="${line}"/><path class="front more" d="M${end.join(' ')}H${W - Rr}"/></g>
         ${dots.map(({ a, x, y }, i) => {
           const side = low(a) ? 't' : a.side, text = low(a) ? `${slim ? '' : a.n + ' '}${a.acc} ↓` : a.n, half = text.length * 3.7;
           const lx = side === 'r' ? x + 12 : Math.max(half, Math.min(W - half, x)), ly = side === 'r' ? y + 5 : side === 't' ? y - 13 : y + 24;
-          return `<g class="pt ${a.us ? 'us' : 'them'}${front.includes(a) ? ' lead' : ''}${low(a) ? ' low' : ''}" data-i="${i}" tabindex="0" role="img" aria-label="${a.n}, ${a.m}: ${a.acc} words right out of 100, ${sec(a.s1)} for 1 minute of talk"><circle class="hit" cx="${x}" cy="${y}" r="13"/><circle cx="${x}" cy="${y}" r="${a.us ? 6.5 : 6}"/>${slim && !a.phone ? '' : `<text x="${lx}" y="${ly}" text-anchor="${side === 'r' ? 'start' : 'middle'}">${text}</text>`}</g>`;
+          return `<g class="pt ${a.us ? 'us' : 'them'}${front.includes(a) ? ' lead' : ''}${low(a) ? ' low' : ''}" data-i="${i}" style="--d:${(x / W).toFixed(2)}" tabindex="0" role="img" aria-label="${a.n}, ${a.m}: ${a.acc} words right out of 100, ${sec(a.s1)} for 1 minute of talk"><circle class="hit" cx="${x}" cy="${y}" r="13"/><circle cx="${x}" cy="${y}" r="${a.us ? 6.5 : 6}"/>${slim && !a.phone ? '' : `<text x="${lx}" y="${ly}" text-anchor="${side === 'r' ? 'start' : 'middle'}">${text}</text>`}</g>`;
         }).join('')}`;
       el.querySelectorAll('.k-them').forEach((k) => { k.classList.toggle('off', !all); });
       hide();
@@ -120,24 +121,31 @@ window.BENCH = {
       <div class="pth-c"><p class="pth-t">Start</p><div class="nd nd-0"><b>You stop talking</b><small>0 s</small></div></div>
       <div class="pth-c" role="group" aria-label="Speech model"><p class="pth-t">Speech to text</p>${M.map((x, i) => `<button type="button" class="nd" data-m="${i}"><b>${x[0]}</b><small>${x[1]}</small><em>${x[2].toFixed(2)} s</em></button>`).join('')}</div>
       <div class="pth-c" role="group" aria-label="Text cleanup"><p class="pth-t">Text cleanup</p><button type="button" class="nd" data-c="0"><b>No AI cleanup</b><small>Rules only</small><em>0 s</em></button><button type="button" class="nd" data-c="1"><b>S1-mini</b><small>AI cleanup</small><em></em></button></div>
-      <div class="pth-c"><p class="pth-t">Result</p><div class="nd nd-9" aria-live="polite"><b>Text in your app</b><strong></strong><i class="pth-b"><u></u><u></u></i><small></small><small></small></div></div></div>`;
+      <div class="pth-c"><p class="pth-t">Result</p><div class="nd nd-9"><b>Text in your app</b><strong aria-hidden="true"></strong><span class="sr" aria-live="polite"></span><i class="pth-b"><u></u><u></u></i><small></small><small></small></div></div></div>`;
     const $ = (s) => el.querySelector(s), $$ = (s) => [...el.querySelectorAll(s)], w = $('.pth'), svg = $('svg');
     const wire = () => {
       const r = w.getBoundingClientRect(), side = getComputedStyle(w).gridTemplateColumns.split(' ').length > 1;
       const p = (e, out) => { const b = e.getBoundingClientRect(); return side ? [(out ? b.right : b.left) - r.left, b.top + b.height / 2 - r.top] : [b.left + b.width / 2 - r.left, (out ? b.bottom : b.top) - r.top]; };
       // Seven thin strands for each link: they leave and arrive spread out and run together in the middle.
-      const link = (a, b, on) => { const [x, y] = p(a, 1), [X, Y] = p(b, 0); return [-3, -2, -1, 0, 1, 2, 3].map((k) => { const s = k * 3.2, h = side ? (X - x) / 2 : (Y - y) / 2; return `<path class="${on ? 'on' : ''}" d="${side ? `M${x} ${y + s}C${x + h} ${y + s / 3} ${X - h} ${Y + s / 3} ${X} ${Y + s}` : `M${x + s} ${y}C${x + s / 3} ${y + h} ${X + s / 3} ${Y - h} ${X + s} ${Y}`}"/>`; }).join(''); };
-      const ms = $$('[data-m]'), cs = $$('[data-c]'), L = []; ms.forEach((a, i) => { L.push([$('.nd-0'), a, i === m]); cs.forEach((b, j) => L.push([a, b, i === m && j === c])); }); cs.forEach((b, j) => L.push([b, $('.nd-9'), j === c]));
+      const link = (a, b, on, s) => { const [x, y] = p(a, 1), [X, Y] = p(b, 0); return [-3, -2, -1, 0, 1, 2, 3].map((k) => { const q = k * 3.2, h = side ? (X - x) / 2 : (Y - y) / 2; const d = side ? `M${x} ${y + q}C${x + h} ${y + q / 3} ${X - h} ${Y + q / 3} ${X} ${Y + q}` : `M${x + q} ${y}C${x + q / 3} ${y + h} ${X + q / 3} ${Y - h} ${X + q} ${Y}`; return `<path class="${on ? 'on' : ''}" style="--s:${s}" d="${d}"/>${on ? `<path class="run" pathLength="100" style="--s:${s};--k:${(k * 3 + 9) % 7}" d="${d}"/>` : ''}`; }).join(''); };
+      const ms = $$('[data-m]'), cs = $$('[data-c]'), L = []; ms.forEach((a, i) => { L.push([$('.nd-0'), a, i === m, 0]); cs.forEach((b, j) => L.push([a, b, i === m && j === c, 1])); }); cs.forEach((b, j) => L.push([b, $('.nd-9'), j === c, 2]));
       svg.setAttribute('width', w.clientWidth); svg.setAttribute('height', w.clientHeight); svg.innerHTML = L.sort((a, b) => a[2] - b[2]).map((l) => link(...l)).join('');
     };
-    const show = () => {
+    // The clock and its bar run at real speed: a wait of 0.30 s takes 0.30 s here.
+    let tick = 0;
+    const clock = (speech, total, run) => {
+      const [u, v] = $$('.pth-b u'), from = performance.now(); cancelAnimationFrame(tick);
+      const at = (t) => { $('.nd-9 strong').textContent = t.toFixed(2) + ' s'; u.style.width = Math.min(t, speech) / 2.17 * 100 + '%'; v.style.width = Math.max(0, t - speech) / 2.17 * 100 + '%'; };
+      const step = (now) => { const t = Math.max(0, now - from) / 1000; at(Math.min(t, total)); if (t < total) tick = requestAnimationFrame(step); };
+      if (run) step(from); else at(total);
+    };
+    const show = (run) => {
       const x = M[m], total = c ? x[4] : x[2];
       $$('[data-m]').forEach((b, i) => b.setAttribute('aria-pressed', i === m)); $$('[data-c]').forEach((b, i) => b.setAttribute('aria-pressed', i === c));
-      $('[data-c="1"] em').textContent = `+${(x[4] - x[2]).toFixed(2)} s`; $('.nd-9 strong').textContent = total.toFixed(2) + ' s';
-      const [u, v] = $$('.pth-b u'); u.style.width = x[2] / 2.17 * 100 + '%'; v.style.width = (c ? x[4] - x[2] : 0) / 2.17 * 100 + '%';
+      $('[data-c="1"] em').textContent = `+${(x[4] - x[2]).toFixed(2)} s`; $('.nd-9 .sr').textContent = total.toFixed(2) + ' s'; clock(x[2], total, run && !calm);
       const [a, b] = $$('.nd-9 small'); a.textContent = 'Middle run. All runs: ' + (c ? x[5] : x[3]); b.textContent = `First use: ${x[6].toFixed(1)} s to load the model`; wire();
     };
-    el.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.m) m = +b.dataset.m; else c = +b.dataset.c; show(); });
-    show(); new ResizeObserver(wire).observe(w); document.fonts?.ready.then(wire);
+    el.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; el.classList.remove('go'); if (b.dataset.m) m = +b.dataset.m; else c = +b.dataset.c; show(true); });
+    el.addEventListener('seen', () => show(true)); show(); new ResizeObserver(wire).observe(w); document.fonts?.ready.then(wire);
   };
 })();

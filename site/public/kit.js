@@ -49,3 +49,28 @@ document.querySelectorAll('.bd table, .cp-tbl:has(.br) table').forEach((t) => {
   if (across) cells.forEach((r) => { for (let i = 0; i < r.length; i += 2) paint(r.slice(i, i + 2)); }); else cells[0].forEach((_, i) => paint(cells.map((r) => r[i])));
   const box = t.closest('.cp-tbl, .panel'); if (!box.parentNode.querySelector('.pl')) (across ? box : t).insertAdjacentHTML('afterend', across ? '<p class="pl note"><span data-p="1">Quicker</span><span data-p="x">Slower</span><span class="pl-s">Strong colors are Hushpen, soft colors are the other app.</span></p>' : window.PLACES);
 });
+
+// Parts come in once, when you first reach them: a fade and a small rise, one after the other. Then the bars and charts draw themselves (.hold, .go).
+// What is on the screen while the page loads never hides again. Nobody who asked for less motion sees any of it.
+document.addEventListener('DOMContentLoaded', () => {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const all = (s, el = document) => [...el.querySelectorAll(s)], below = (el) => el.getBoundingClientRect().top > innerHeight * .92;
+  const LISTS = '.sh, .stats, .bento, .trust, .plats, .setup, .faq, .steps, .closing, .cp-two, .cp-steps, .cp-list';
+  const parts = all('main .sec > .in > *').flatMap((el) => el.matches(LISTS) ? [...el.children] : el.matches('.flow') ? [...el.children].flatMap((c) => [...c.children]) : [el]).filter(below);
+  const reach = new IntersectionObserver((es) => es.filter((e) => e.isIntersecting).forEach((e, i) => {
+    const el = e.target, wait = Math.min(i, 7) * 70; reach.unobserve(el);
+    el.style.setProperty('--wait', wait + 'ms'); el.classList.add('rv-on');
+    setTimeout(() => { el.classList.remove('rv', 'rv-on'); el.style.removeProperty('--wait'); }, wait + 1500);
+  }), { rootMargin: '0px 0px -8% 0px' });
+  parts.forEach((el) => { el.classList.add('rv'); reach.observe(el); });
+
+  const charts = all('.bd table, .cp-tbl:has(.br) table, .panel:has(.pr), [data-demo]');
+  const draw = (el) => { el.classList.replace('hold', 'go') || el.classList.add('go'); el.dispatchEvent(new Event('seen')); setTimeout(() => el.classList.remove('go'), 3200); }; // later a sort or a switch must not draw it again
+  const see = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { see.unobserve(e.target); draw(e.target); } }), { rootMargin: '0px 0px -22% 0px' });
+  charts.forEach((el) => {
+    all('tbody tr, .bar, .pr', el).forEach((r, i) => r.style.setProperty('--i', Math.min(i, 14)));
+    if (below(el)) { el.classList.add('hold'); see.observe(el); } else draw(el);
+  });
+  // The light on the path runs only while you can see it.
+  const live = new IntersectionObserver((es) => es.forEach((e) => e.target.classList.toggle('live', e.isIntersecting))); all('.pth').forEach((el) => live.observe(el));
+});
