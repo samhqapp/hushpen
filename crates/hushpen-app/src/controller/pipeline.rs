@@ -14,6 +14,7 @@ use gpui_kit::Context;
 use hushpen_core::catalog::{LLM_EDIT, LLM_GENERAL, Languages, SPEECH_UNIFIED, llm_file};
 use hushpen_core::dictation::{AppEvent, Cue, Mode, RowStatus, State};
 use hushpen_core::error::{CAPTURE_FAILED, ENGINE_CRASHED, ENGINE_NO_SPEECH, LLM_UNAVAILABLE};
+use hushpen_core::language::reads_as_english;
 use hushpen_core::llm_prompt::{Profile, PromptFamily};
 use hushpen_core::onboarding::KeyGate;
 use hushpen_core::remote::{ModelKind, THIS_COMPUTER};
@@ -55,15 +56,23 @@ pub(super) fn model_timeout(base: Duration, text: &str) -> Duration {
 }
 
 /// The language of a dictated text, or an empty string when nothing says which: the one the
-/// engine heard, else the fixed `setting`, else English for an English speech model.
-pub(super) fn text_language(heard: Option<String>, setting: &str, speech_model: &str) -> String {
+/// engine heard, else the fixed `setting`, else English for an English speech model or for a
+/// `text` that reads as English.
+pub(super) fn text_language(
+    heard: Option<String>,
+    setting: &str,
+    speech_model: &str,
+    text: &str,
+) -> String {
     heard
         .into_iter()
         .chain([setting.to_owned()])
         .find(|code| !matches!(code.as_str(), "" | "auto" | "und"))
         .or_else(|| {
-            let entry = hushpen_core::catalog::embedded().whisper(speech_model)?;
-            (entry.languages == Languages::English).then(|| "en".to_owned())
+            let entry = hushpen_core::catalog::embedded().whisper(speech_model);
+            (entry.is_some_and(|entry| entry.languages == Languages::English)
+                || reads_as_english(text))
+            .then(|| "en".to_owned())
         })
         .unwrap_or_default()
 }
@@ -191,7 +200,7 @@ impl Controller {
                 .get(&session)
                 .and_then(|run| run.pending.model_id.as_deref());
             let model = model.unwrap_or_default();
-            cleaner.set_language(&text_language(heard, &self.language(), model));
+            cleaner.set_language(&text_language(heard, &self.language(), model, &rule));
         }
         let timeout = if self.ai_uses_endpoint() {
             self.ai_timeout()
@@ -1048,6 +1057,22 @@ fn finish_recording(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_words_say_the_language_when_nothing_else_does() {
+        for model in [
+            "cohere-transcribe-2-nano-q8_0",
+            "parakeet-v3-q4_k",
+            "nemotron-labs-unified-asr-0.6b-q8_0",
+        ] {
+            let language = |text: &str| text_language(Some("und".into()), "auto", model, text);
+            assert_eq!(language("We meet at ten tomorrow."), "en", "{model}");
+            assert_eq!(language("Wir treffen uns morgen um zehn."), "", "{model}");
+        }
+        // A named language wins over the words.
+        assert_eq!(text_language(Some("de".into()), "auto", "", "hello"), "de");
+        assert_eq!(text_language(None, "fr", "", "hello"), "fr");
+    }
 
     #[test]
     fn the_model_limit_grows_with_the_dictated_words() {

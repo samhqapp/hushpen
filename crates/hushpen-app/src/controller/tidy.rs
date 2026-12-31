@@ -138,7 +138,7 @@ impl Controller {
             return;
         }
         // A selection is written text: it gets a proofread, never the dictation profile's style.
-        let language = pipeline::text_language(None, &self.language(), "");
+        let language = pipeline::text_language(None, &self.language(), "", &rule);
         let cleaner = self.cleanup_cleaner(None).map(|mut cleaner| {
             // Nothing detects the language of written text: the dictation setting says it.
             cleaner.set_language(if language.is_empty() { "en" } else { &language });

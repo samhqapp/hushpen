@@ -193,9 +193,98 @@ pub fn push_recent(recent: &[String], code: &str) -> Vec<String> {
     next
 }
 
+/// Everyday English words that are not everyday words of another language in Latin letters.
+const ENGLISH: &str = "about after again also and any are ask back because been before both bring \
+    but buy call can't cannot check could day did didn't does doesn't don't done email every from \
+    get give going good got great has have hello here him his how i'll i'm i've if into isn't it \
+    it's its just know let let's like look make maybe meet more morning much must my need new next \
+    not now only or other our out please really right said say send she should some soon sounds \
+    take than thank thanks that that's the their them then there there's these they thing think \
+    this those time today tomorrow tonight too up very visit we'll we're what what's when where \
+    which while who why with without won't work would yes yesterday you you'll you're your";
+
+/// English words that other languages use too.
+const SHARED: &str = "a all am an as at be by can do for had he i in is last man me no of on one \
+    over so to us want was we week will";
+
+/// Everyday words of other languages in Latin letters that are not English words.
+const OTHER: &str = "ich du er sie wir ihr und oder aber nicht das der den dem ein eine einen ist \
+    mit auf zu für auch wie noch schon heute morgen ja nein kein danke bitte habe kann mir \
+    mich dich het een niet ik je jij wij zij dat maar ook voor naar zijn heb heeft dit deze nog le \
+    les des du une est tu il elle nous vous ne avec dans qui que ce cette bonjour merci oui demain \
+    très suis el los las y pero como con por para sí yo él ella nos está estoy hola gracias mañana \
+    mi lo gli che sono ciao grazie ci domani questo questa não você eu ele ela uma um para \
+    obrigado obrigada amanhã isso jest nie się że jak tak czy dziękuję och att jag inte ett som på \
+    är og jeg ikke et så har morgon";
+
+/// Whether `text` reads as English, for an English-only model when no engine said which language it
+/// heard. It takes an English word, more English than other words, and one known word in five.
+pub fn reads_as_english(text: &str) -> bool {
+    let listed = |list: &str, word: &str| list.split_ascii_whitespace().any(|known| known == word);
+    let (mut english, mut shared, mut other, mut words) = (0, 0, 0, 0);
+    for word in text.split(|c: char| !(c.is_alphabetic() || c == '\'' || c == '’')) {
+        let word = word.trim_matches(['\'', '’']);
+        if word.is_empty() {
+            continue;
+        }
+        words += 1;
+        let lower = word.to_lowercase().replace('’', "'");
+        // Only English writes the word "I" with a capital in the middle of a sentence.
+        if word == "I" || listed(ENGLISH, &lower) {
+            english += 1;
+        } else if listed(SHARED, &lower) {
+            shared += 1;
+        } else if listed(OTHER, &lower) {
+            other += 1;
+        }
+    }
+    english > 0 && english + shared > other && (english + shared) * 5 >= words
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn english_text_reads_as_english_with_names_and_loanwords() {
+        for text in [
+            "Hello there.",
+            "We meet at the café tomorrow.",
+            "Send me your résumé.",
+            "The naïve answer is at 5 pm",
+            "I flew to São Paulo",
+            "Visit São Paulo soon",
+            "Call Ben about the van and the bin",
+            "Sounds good, thanks!",
+            "I’m on my way.",
+            "Email me at example.com",
+        ] {
+            assert!(reads_as_english(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn other_languages_do_not_read_as_english() {
+        for text in [
+            "ich komme morgen nach hause",
+            "hola como estas nos vemos",
+            "no me digas",
+            "je serai là demain matin",
+            "ci vediamo domani",
+            "vejo você amanhã",
+            "dat is in orde",
+            "das ist so cool, thanks",
+            "I morgon kommer jag",
+            "jeg kommer i morgen",
+            "to jest bardzo dobre",
+            "saya akan datang besok",
+            "Привет, как дела",
+            "12:30",
+            "",
+        ] {
+            assert!(!reads_as_english(text), "{text}");
+        }
+    }
 
     #[test]
     fn the_list_has_at_least_90_unique_languages() {

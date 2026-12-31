@@ -21,6 +21,7 @@ pub(crate) const RULE: &str =
 #[derive(Default)]
 pub(crate) struct Calls {
     pub(crate) profile: Option<Tuned>,
+    pub(crate) language: Option<String>,
     pub(crate) asked: usize,
     pub(crate) seen: Vec<(String, Duration)>,
     /// The dictionary words each cleanup was told to keep.
@@ -38,6 +39,10 @@ struct Scripted {
 impl Cleaner for Scripted {
     fn set_profile(&mut self, profile: Tuned) {
         self.calls.lock().unwrap().profile = Some(profile);
+    }
+
+    fn set_language(&mut self, language: &str) {
+        self.calls.lock().unwrap().language = Some(language.to_owned());
     }
 
     fn prepare(&self, _: &CancelToken, _: &Progress) -> Result<(), String> {
@@ -181,6 +186,21 @@ fn auto_applies_the_destination_profiles_edits_without_changing_the_pick(cx: &mu
         rig.storage.settings.get("cleanup.profile"),
         Some(json!("auto"))
     );
+}
+
+/// Parakeet and Cohere do not say which language they heard.
+#[gpui_kit::test]
+fn english_words_from_an_engine_that_names_no_language_are_cleaned_as_english(
+    cx: &mut TestAppContext,
+) {
+    let (rig, _inserter) = setup(cx);
+    rig.outcomes.lock().unwrap().clear();
+    say(&rig, outcome_text(SPOKEN, "und"));
+    let calls = ai_answers(cx, &rig, Attempt::Done(RULE.into()), Ok(()));
+
+    hold_run(cx, &rig, 1_000);
+
+    assert_eq!(calls.lock().unwrap().language.as_deref(), Some("en"));
 }
 
 #[gpui_kit::test]
