@@ -141,8 +141,8 @@ Check this answer before the upload of a build with a GIF key. When a person tur
 
 - No account, analytics, advertising, or crash-reporting SDK is in the app or in any of its extensions.
 - Audio, text, and settings stay on the device. The keyboard and the app share dictated text only through the App Group `group.com.mandalsuraj.hushpen`.
-- By itself the app uses the internet only to download a speech, cleanup, speaker or voice model when the user taps Download. Hushpen sends no identifier or content in it. Like any file host, the server sees the request address.
-- Two optional features send recordings or text off the device, and both are off until the user sets them up in Settings: a computer of their own that they pair (speech, cleanup, and encrypted sync of notes and history), and a server whose address they enter. Neither goes through a server of the developer.
+- By itself the app uses the internet only to download a speech, cleanup or voice model when the user taps Download. Hushpen sends no identifier or content in it. Like any file host, the server sees the request address.
+- Two optional features send recordings or text off the device, and both are off until the user sets them up in Settings: a computer of their own that they pair (speech and cleanup), and a server whose address they enter. Neither goes through a server of the developer.
 - The keyboard uses the internet only for GIF search, in a build with a GIF key and after the user turned it on.
 - The voices and the Share sheet action read text on the device. They do not use the internet and do not keep the text.
 - The privacy manifest `Shared/PrivacyInfo.xcprivacy` declares no tracking, no collected data types, and the required-reason APIs.
@@ -175,10 +175,10 @@ To review the voices for other apps:
 Why Full Access: the keyboard extension can only read the text that the app made through the App Group container (group.com.mandalsuraj.hushpen) with Full Access. The keyboard has no microphone access and no analytics. It uses the network only for GIF search (KLIPY), which is off until the user turns it on.
 
 Permissions:
-- Microphone: records speech after the user taps the microphone button. Audio is deleted after the text is made. If the text could not be made, the recording stays in Notes on the device until the user deletes it.
+- Microphone: records speech after the user taps the microphone button. Audio is deleted after the text is made. If the text could not be made, the recording stays on the device until the text is made or the user deletes it.
 - Background audio: lets a recording continue after the user returns to the app they were typing in. A Live Activity shows the state. Read Aloud also goes on in the background until the text ends.
 - Continued processing task (`com.mandalsuraj.hushpen.download.*`): a model download that the user started goes on after they leave the app. iOS shows its progress and a stop button.
-- Internet: the app downloads the speech, cleanup, speaker or voice model the user picks. Each file is checked against a fixed SHA-256 checksum. The keyboard uses the internet only for GIF search, after the user turns it on.
+- Internet: the app downloads the speech, cleanup or voice model the user picks. Each file is checked against a fixed SHA-256 checksum. The keyboard uses the internet only for GIF search, after the user turns it on.
 - Local network and camera: only for the optional pairing with the user's own computer (Settings > Paired Computer). The camera scans the QR code on that computer. The user can also enter the address of a server that turns speech into text. Both are off until the user sets them up.
 
 Optional features that need other hardware (you can skip them): Cleanup with Apple's on-device AI model needs a device that supports it and is off by default (Settings > Use Text Cleanup).
