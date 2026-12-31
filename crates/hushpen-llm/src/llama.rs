@@ -119,7 +119,7 @@ impl Backend for LlamaRuntime {
         }
         let model = model.map_err(|failure| load_error(failure.to_string()))?;
         let threads = i32::try_from(spec.threads).unwrap_or(i32::MAX);
-        let context = model
+        let made = model
             .new_context(
                 &self.backend,
                 LlamaContextParams::default()
@@ -127,7 +127,18 @@ impl Backend for LlamaRuntime {
                     .with_n_threads(threads)
                     .with_n_threads_batch(threads),
             )
-            .map_err(|failure| load_error(failure.to_string()))?;
+            .map_err(|failure| load_error(failure.to_string()));
+        if made.is_err() && layers > 0 {
+            // The weights fit in the GPU memory and the working memory did not.
+            drop(made);
+            drop(model);
+            let spec = LoadSpec {
+                gpu: false,
+                ..spec.clone()
+            };
+            return self.with_session(&spec, body);
+        }
+        let context = made?;
         let mut session = LlamaSession {
             context,
             model: &model,
