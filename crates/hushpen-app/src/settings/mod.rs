@@ -1,11 +1,12 @@
-//! The Settings view: six pages of grouped sections that the sidebar swaps to, a search across
-//! all of them, the controls that write the settings store, launch at login, and the data
-//! folder move.
+//! The Settings view: General with the settings people change most, the pages it leads to, a
+//! search across all of them, the controls that write the settings store, launch at login, and
+//! the data folder move.
 
 mod ai;
 mod data_folder;
 pub mod endpoint;
 mod login;
+mod pages;
 mod panel;
 mod prompt;
 mod registry;
@@ -29,7 +30,8 @@ pub(crate) use ai::AiStatus;
 pub use data_folder::{MoveState, move_sheet};
 use login::LoginCache;
 pub use login::LoginToggle;
-pub(crate) use panel::{attention, model_controls, quick, render, search_field};
+pub use pages::{Place, Section, SettingsPage};
+pub(crate) use panel::{Around, attention, hits, model_controls, quick, render, search_field};
 
 impl gpui_kit::EventEmitter<crate::views::View> for Settings {}
 pub(crate) use prompt::render as prompt_sheet;
@@ -54,7 +56,8 @@ pub(crate) mod slots {
     pub const THREADS: usize = 16;
     pub const FLOWBAR: usize = 17;
     pub const FLOWBAR_IDLE: usize = 18;
-    pub const POSITION: usize = 19;
+    /// The top edge of the small screen; the bottom one is `POSITION_BOTTOM`.
+    pub const POSITION_TOP: usize = 19;
     pub const CHANGE_FOLDER: usize = 20;
     pub const RETENTION: usize = 21;
     pub const UPDATES_CHECK: usize = 22;
@@ -74,7 +77,8 @@ pub(crate) mod slots {
     pub const LOAD_BEFORE_SPEAK: usize = 36;
     /// The button of a notice about a missing permission; a page shows one at most.
     pub const PERMISSIONS: usize = 37;
-    pub const ADVANCED: usize = 38;
+    /// The row that opens a fold; a page has one at most.
+    pub const FOLD: usize = 38;
     pub const CLEANUP_SOURCE: usize = 39;
     pub const NOTES: usize = 40;
     pub const MEETINGS: usize = 41;
@@ -83,185 +87,18 @@ pub(crate) mod slots {
     pub const NOTICE: usize = 43;
     pub const QUICK_MODEL: usize = 44;
     pub const WINDOW_SIZE: usize = 45;
-    pub const COUNT: usize = 46;
+    pub const POSITION_BOTTOM: usize = 46;
+    /// Off, Bottom or Top, on General.
+    pub const BAR: usize = 47;
+    pub const ABOUT: usize = 48;
+    /// The button that goes back to General.
+    pub const BACK: usize = 49;
+    /// The five steps of the path, then the ten rows of All other settings.
+    pub const PATH: usize = 50;
+    pub const LIST: usize = 55;
+    pub const COUNT: usize = 65;
     /// The options of the open picker. One picker is open at a time, so they share a pool.
     pub const OPTIONS: usize = 12;
-}
-
-/// The page Settings showed last, so the next visit opens on it.
-pub const LAST_PAGE: &str = "ui.lastSettingsPage";
-
-/// The pages of Settings. The sidebar swaps to them while Settings is open (D-26).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingsPage {
-    General,
-    Dictation,
-    Shortcuts,
-    Audio,
-    ReadAloud,
-    Cleanup,
-    Permissions,
-    Advanced,
-}
-
-impl SettingsPage {
-    pub const ALL: [SettingsPage; 8] = [
-        SettingsPage::General,
-        SettingsPage::Dictation,
-        SettingsPage::Shortcuts,
-        SettingsPage::Audio,
-        SettingsPage::ReadAloud,
-        SettingsPage::Cleanup,
-        SettingsPage::Permissions,
-        SettingsPage::Advanced,
-    ];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            SettingsPage::General => "General",
-            SettingsPage::Dictation => "Dictation",
-            SettingsPage::Shortcuts => "Shortcuts",
-            SettingsPage::Audio => "Audio",
-            SettingsPage::ReadAloud => "Read aloud",
-            SettingsPage::Cleanup => "Cleanup",
-            SettingsPage::Permissions => "Permissions",
-            SettingsPage::Advanced => "Advanced",
-        }
-    }
-
-    /// The few words beside the title that say what the page is for.
-    pub fn subtitle(self) -> &'static str {
-        match self {
-            SettingsPage::General => "How Hushpen starts, shows and updates",
-            SettingsPage::Dictation => "What happens when you talk",
-            SettingsPage::Shortcuts => "The keys that work in any app",
-            SettingsPage::Audio => "Your microphone and the sounds",
-            SettingsPage::ReadAloud => "The voice that reads your text",
-            SettingsPage::Cleanup => "How your text is fixed",
-            SettingsPage::Permissions => "What your system lets Hushpen do",
-            SettingsPage::Advanced => "The engine and your files",
-        }
-    }
-
-    pub fn key(self) -> &'static str {
-        match self {
-            SettingsPage::General => "general",
-            SettingsPage::Dictation => "dictation",
-            SettingsPage::Shortcuts => "shortcuts",
-            SettingsPage::Audio => "audio",
-            SettingsPage::ReadAloud => "readAloud",
-            SettingsPage::Cleanup => "cleanup",
-            SettingsPage::Permissions => "permissions",
-            SettingsPage::Advanced => "advanced",
-        }
-    }
-
-    pub fn from_key(key: &str) -> Option<SettingsPage> {
-        Self::ALL.into_iter().find(|page| page.key() == key)
-    }
-
-    pub fn icon(self) -> gpui_kit::assets::IconName {
-        use gpui_kit::assets::IconName;
-        match self {
-            SettingsPage::General => IconName::ToggleLeft,
-            SettingsPage::Dictation => IconName::AudioWaveform,
-            SettingsPage::Shortcuts => IconName::Keyboard,
-            SettingsPage::Audio => IconName::Volume2,
-            SettingsPage::ReadAloud => IconName::AudioLines,
-            SettingsPage::Cleanup => IconName::Type,
-            SettingsPage::Permissions => IconName::ShieldCheck,
-            SettingsPage::Advanced => IconName::SlidersHorizontal,
-        }
-    }
-}
-
-/// The sections of Settings, in page order. Each has a heading above its group.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Section {
-    General,
-    FlowBar,
-    Updates,
-    Recording,
-    Shortcuts,
-    Audio,
-    ReadAloud,
-    Cleanup,
-    Engine,
-    Storage,
-}
-
-impl Section {
-    pub const ALL: [Section; 10] = [
-        Section::General,
-        Section::FlowBar,
-        Section::Updates,
-        Section::Recording,
-        Section::Shortcuts,
-        Section::Audio,
-        Section::ReadAloud,
-        Section::Cleanup,
-        Section::Engine,
-        Section::Storage,
-    ];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Section::General => "General",
-            Section::FlowBar => "Dictation bar",
-            Section::Updates => "Updates",
-            Section::Recording => "Recording",
-            Section::Shortcuts => "Shortcuts",
-            Section::Audio => "Audio",
-            Section::ReadAloud => "Read aloud",
-            Section::Cleanup => "Cleanup",
-            Section::Engine => "Speech engine",
-            Section::Storage => "Storage",
-        }
-    }
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Section::General => "general",
-            Section::FlowBar => "flowbar",
-            Section::Updates => "updates",
-            Section::Recording => "recording",
-            Section::Shortcuts => "shortcuts",
-            Section::Audio => "audio",
-            Section::ReadAloud => "readAloud",
-            Section::Cleanup => "cleanup",
-            Section::Engine => "engine",
-            Section::Storage => "storage",
-        }
-    }
-
-    pub fn page(self) -> SettingsPage {
-        match self {
-            Section::General | Section::FlowBar | Section::Updates => SettingsPage::General,
-            Section::Recording => SettingsPage::Dictation,
-            Section::Shortcuts => SettingsPage::Shortcuts,
-            Section::Audio => SettingsPage::Audio,
-            Section::ReadAloud => SettingsPage::ReadAloud,
-            Section::Cleanup => SettingsPage::Cleanup,
-            Section::Engine | Section::Storage => SettingsPage::Advanced,
-        }
-    }
-
-    /// The one line of help under the group.
-    pub fn footer(self) -> Option<&'static str> {
-        match self {
-            Section::Shortcuts => Some("Click a shortcut, then press the keys. Esc cancels."),
-            Section::ReadAloud => Some(
-                "The read-aloud shortcut and the Read aloud tab on Home use this voice. All voice \
-                 models run on this computer.",
-            ),
-            Section::Cleanup => None,
-            Section::Engine => Some("GPU and thread changes reload the speech model."),
-            Section::FlowBar => {
-                Some("Dragging the bar overrides the position until you pick again.")
-            }
-            _ => None,
-        }
-    }
 }
 
 pub struct Settings {
@@ -282,10 +119,19 @@ pub struct Settings {
     /// What the search field holds. It is never saved.
     pub(crate) query: String,
     pub(crate) search: Option<Entity<InputState>>,
-    /// The page the sidebar picked. A search shows the matching rows of every page.
+    /// The page on screen. A search lists the matching rows of every page.
     pub(crate) page: SettingsPage,
     /// The row a search hit opened, which the next frame scrolls into view.
     pub(crate) reveal: Option<search::RowId>,
+    /// The same row, tinted for a moment. The number tells one visit from the next.
+    pub(crate) flash: Option<(search::RowId, usize)>,
+    /// How strong that tint is in this frame, from 1 to 0. The shell sets it, since the row can
+    /// be in any of the views of Settings.
+    pub(crate) flash_at: f32,
+    /// The next frame scrolls the search field of General into view.
+    pub(crate) reveal_field: bool,
+    /// One for each hit of the last search.
+    pub(crate) hit_focus: Vec<FocusHandle>,
     /// The scroll position of the content pane, which a new query puts back at the top.
     scroll: Option<ScrollHandle>,
     ai: Option<AiParts>,
@@ -335,19 +181,21 @@ impl Settings {
             restart,
         } = parts;
         cx.observe(&mic, |_, _, cx| cx.notify()).detach();
-        let page = storage
-            .settings
-            .get(LAST_PAGE)
-            .and_then(|value| value.as_str().and_then(SettingsPage::from_key))
-            .unwrap_or(SettingsPage::General);
         let prompt = prompt::PromptSheet::new(
             crate::ai_cleanup::profiles(&storage).map(|tuned| tuned.profile),
             cx,
         );
         let profile_count = prompt.card_focus.len();
         let mut me = Self {
-            page,
+            page: SettingsPage::General,
             reveal: None,
+            flash: None,
+            flash_at: 0.0,
+            reveal_field: false,
+            // Every setting can be a hit at once, and so can the permissions after them.
+            hit_focus: (0..search::ROWS.len() + 8)
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect(),
             storage,
             mic,
             permissions: None,
@@ -492,24 +340,50 @@ impl Settings {
         self.scroll = Some(scroll);
     }
 
-    /// Shows only the rows that match `query`; an empty one shows every row.
+    /// Lists the rows that match `query`; an empty one shows the page again.
     pub fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
         if self.query == query {
             return;
         }
         self.query = query;
         self.picker = None;
-        if let Some(scroll) = &self.scroll {
+        // On General the hits come under the field, so the page stays where it is.
+        if let Some(scroll) = self
+            .scroll
+            .as_ref()
+            .filter(|_| self.page != SettingsPage::General)
+        {
             scroll.set_offset(Point::default());
         }
         hook::record_event("settings", "search");
         cx.notify();
     }
 
-    /// Shows `page` from its top and saves it for the next visit.
+    /// Forgets the search, such as when a page opens. The field shows it in its next frame.
+    pub(crate) fn drop_query(&mut self, cx: &mut Context<Self>) {
+        if !self.query.is_empty() {
+            self.query.clear();
+            cx.notify();
+        }
+    }
+
+    /// Opens a page of Settings, or the view that opens from it, from any view.
+    pub fn open_place(&mut self, place: Place, cx: &mut Context<Self>) {
+        self.drop_query(cx);
+        match place {
+            Place::Page(page) => {
+                self.open_page(page, cx);
+                cx.emit(crate::views::View::Settings);
+            }
+            Place::View(view) => cx.emit(view),
+        }
+    }
+
+    /// Shows `page` from its top.
     pub fn open_page(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
         self.picker = None;
         self.reveal = None;
+        self.flash = None;
         if self.page == page {
             return;
         }
@@ -518,29 +392,26 @@ impl Settings {
             scroll.set_offset(Point::default());
         }
         hook::record_event("settings_page", page.key());
-        if let Err(error) = self
-            .storage
-            .settings
-            .set_internal_later(LAST_PAGE, json!(page.key()))
-        {
-            log::warn!("could not save the settings page: {error}");
-        }
         cx.notify();
     }
 
-    /// Opens or folds the Advanced rows of the page.
-    pub fn toggle_advanced(&mut self, cx: &mut Context<Self>) {
-        self.storage.toggle_advanced(self.page.key());
+    /// Opens or folds the rows few people change, on the page or view `key`.
+    pub fn toggle_fold(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.storage.toggle_advanced(key);
         cx.notify();
     }
 
-    /// A search hit: clears the search, opens the page of `row`, and scrolls the row into view.
+    /// A search hit: clears the search, opens the page of `row`, scrolls the row into view and
+    /// tints it for a moment.
     pub fn open_hit(&mut self, row: search::RowId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(meta) = search::ROWS.iter().find(|meta| meta.id == row) else {
-            return;
-        };
         self.search_for("", window, cx);
-        if let Some(view) = row.destination() {
+        let place = row.place();
+        if row.folded() && !self.storage.advanced_open(place.key()) {
+            self.toggle_fold(place.key(), cx);
+        }
+        let visit = self.flash.map_or(0, |(_, visit)| visit + 1);
+        if let Place::View(view) = place {
+            self.flash = Some((row, visit));
             if view == crate::views::View::Models
                 && let Some(ai) = &self.ai
             {
@@ -550,21 +421,25 @@ impl Settings {
                 });
             }
             cx.emit(view);
-            // The idle controls follow the catalog. Wait for the view change to reset the
-            // shared scroll handle before jumping to the matching section.
+            // The memory rows follow the catalog; the model in use leads it. Wait for the view
+            // change to reset the shared scroll handle before jumping to the matching section.
             if view == crate::views::View::Models
+                && row != search::RowId::SpeechModel
                 && let Some(scroll) = self.scroll.clone()
             {
                 cx.defer(move |_| scroll.scroll_to_bottom());
             }
             return;
         }
-        self.open_page(meta.section.page(), cx);
-        if row.advanced() && !self.storage.advanced_open(self.page.key()) {
-            self.toggle_advanced(cx);
-        }
-        // The language leads its page, above the list this scrolls to.
-        self.reveal = (row != search::RowId::Language).then_some(row);
+        self.open_place(place, cx);
+        // The button of a profile is in the list of the profiles.
+        let row = if row == search::RowId::Prompt {
+            search::RowId::Profile
+        } else {
+            row
+        };
+        self.reveal = Some(row);
+        self.flash = Some((row, visit));
         cx.notify();
     }
 
@@ -585,6 +460,7 @@ impl Settings {
     /// The revealed row was laid out at `row`: scroll the pane so it shows with room above it.
     pub(crate) fn reveal_at(&mut self, row: gpui_kit::Bounds<gpui_kit::Pixels>) {
         self.reveal = None;
+        self.reveal_field = false;
         let Some(scroll) = &self.scroll else {
             return;
         };

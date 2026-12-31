@@ -104,10 +104,21 @@ pub fn back_button<F: Fn(&mut Window, &mut App) + 'static>(
     focus: Option<&FocusHandle>,
     press: F,
 ) -> impl IntoElement + use<F> {
+    back_to(palette, id, "Back", focus, press)
+}
+
+/// A [`back_button`] that names the place it goes back to.
+pub fn back_to<F: Fn(&mut Window, &mut App) + 'static>(
+    palette: Palette,
+    id: SharedString,
+    label: &'static str,
+    focus: Option<&FocusHandle>,
+    press: F,
+) -> impl IntoElement + use<F> {
     push_button(
         palette,
         id,
-        "Back",
+        label,
         Some((IconName::ChevronLeft, space::XXS)),
         0.0,
         Kind::Plain,

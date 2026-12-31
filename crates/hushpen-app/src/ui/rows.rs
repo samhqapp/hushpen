@@ -5,7 +5,7 @@ use super::controls::{Slider, field, slider, switch};
 use super::menu::{PopUp, pop_up};
 use super::{ROW_GAP, icon, secondary, text_column, title, value};
 use crate::hook;
-use crate::theme::{BODY, Palette, StyledType, radius, size, space};
+use crate::theme::{BODY, Palette, SECONDARY, StyledType, radius, size, space};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
@@ -71,9 +71,21 @@ pub fn named_lines(
         }))
 }
 
-/// A row with a title on the left, at most one short line of help under it, and a value or
-/// control on the right. `id` names the row; the title and the help take `<id>.title` and
-/// `<id>.detail`.
+/// The help of the row `id`, under `<id>.detail`. It takes a second line where the room is
+/// narrow, so none of it is cut.
+fn help(palette: Palette, id: &SharedString, text: String) -> impl IntoElement + use<> {
+    div()
+        .id(SharedString::from(format!("{id}.detail")))
+        .test_support()
+        .aria_label(text.clone())
+        .w_full()
+        .text_token(SECONDARY)
+        .text_color(palette.label_secondary)
+        .child(text)
+}
+
+/// A row with a title on the left, a short help under it, and a value or control on the right.
+/// `id` names the row; the title and the help take `<id>.title` and `<id>.detail`.
 pub fn labeled_row(
     palette: Palette,
     id: SharedString,
@@ -81,18 +93,64 @@ pub fn labeled_row(
     detail: Option<String>,
     trailing: impl IntoElement,
 ) -> AnyElement {
-    let text = named_lines(
-        palette,
-        format!("{id}.title").into(),
-        label,
-        detail.map(|detail| (format!("{id}.detail").into(), detail)),
-    );
+    let text = named_lines(palette, format!("{id}.title").into(), label, None)
+        .children(detail.map(|detail| help(palette, &id, detail)));
     row(palette)
         .id(id)
         .test_support()
         .child(text)
         .child(div().flex_none().flex().items_center().child(trailing))
         .into_any_element()
+}
+
+/// A [`labeled_row`] for a wide control or a long help: the help runs under both, over the whole
+/// width of the row.
+pub fn stacked_row(
+    palette: Palette,
+    id: SharedString,
+    label: impl Into<SharedString>,
+    detail: String,
+    trailing: impl IntoElement,
+) -> AnyElement {
+    let label = label.into();
+    // A wide control leaves little room, so a long title takes a second line.
+    let title = div()
+        .id(SharedString::from(format!("{id}.title")))
+        .test_support()
+        .aria_label(label.clone())
+        .flex_1()
+        .min_w_0()
+        .child(label);
+    let help = help(palette, &id, detail);
+    row(palette)
+        .flex_col()
+        .items_start()
+        .justify_center()
+        .gap(px(space::XS))
+        .py(px(space::SM))
+        .id(id)
+        .test_support()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(ROW_GAP))
+                .w_full()
+                .child(title)
+                .child(div().flex_none().flex().items_center().child(trailing)),
+        )
+        .child(help)
+        .into_any_element()
+}
+
+/// A [`labeled_row`] with no help, for a page that shows the settings people change most.
+pub fn short_row(
+    palette: Palette,
+    id: SharedString,
+    label: impl Into<SharedString>,
+    trailing: impl IntoElement,
+) -> AnyElement {
+    labeled_row(palette, id, label, None, trailing)
 }
 
 /// A row of a card: the muted name of a fact or a setting at the left, and its value or control
@@ -160,6 +218,22 @@ pub fn slider_row(
     set: impl Fn(f32, &mut App) + 'static,
 ) -> AnyElement {
     let (id, title) = (control.id.clone(), control.label);
+    labeled_row(
+        palette,
+        format!("{id}.row").into(),
+        title,
+        Some(detail.to_owned()),
+        slider_with_reading(palette, control, set),
+    )
+}
+
+/// The slider of a [`slider_row`] with its reading, for a row that is built another way.
+pub fn slider_with_reading(
+    palette: Palette,
+    control: Slider,
+    set: impl Fn(f32, &mut App) + 'static,
+) -> AnyElement {
+    let id = control.id.clone();
     let reading = value(palette)
         .id(SharedString::from(format!("{id}.value")))
         .test_support()
@@ -168,20 +242,14 @@ pub fn slider_row(
         .text_right()
         .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
         .child(control.reading.clone());
-    let trailing = div()
+    div()
         .flex_none()
         .flex()
         .items_center()
         .gap(px(space::XS))
         .child(reading)
-        .child(slider(palette, control, set));
-    labeled_row(
-        palette,
-        format!("{id}.row").into(),
-        title,
-        Some(detail.to_owned()),
-        trailing,
-    )
+        .child(slider(palette, control, set))
+        .into_any_element()
 }
 
 /// A row with a pop-up button on the right, titled with the label of the button. The row takes

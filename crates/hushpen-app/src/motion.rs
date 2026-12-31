@@ -10,8 +10,8 @@
 
 use gpui_kit::base::motion::{MotionStatus, Transition, transition_with_status};
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, ParentElement as _, RenderOnce, Rgba, SharedString,
-    Styled, Window, div, px,
+    AnyElement, App, ElementId, FocusHandle, IntoElement, ParentElement as _, RenderOnce, Rgba,
+    SharedString, Styled, Window, div, px,
 };
 use std::time::{Duration, Instant};
 
@@ -72,8 +72,13 @@ pub const FAST: Duration = Duration::from_millis(150);
 pub const SLIDE: Duration = Duration::from_millis(180);
 /// A surface that appears or changes: the view in the content pane, a sheet, an onboarding step.
 pub const BASE: Duration = Duration::from_millis(280);
-/// The sidebar while its two lists trade places, the largest move in the window.
-pub const SWAP: Duration = Duration::from_millis(320);
+/// A word that takes the place of another one under the pointer, on the path of Settings.
+pub const WORD: Duration = Duration::from_millis(220);
+/// The calm pace of the pill and of the pictures of Settings: the bar on the small screen, the
+/// example text, a fold.
+pub const CALM: Duration = Duration::from_millis(380);
+/// How long the row a search opened stays tinted.
+pub const FLASH: Duration = Duration::from_millis(1400);
 /// How far a surface travels into its place while it fades in, in pixels.
 pub const TRAVEL: f32 = 8.0;
 /// How far something small travels, such as a tooltip.
@@ -311,9 +316,23 @@ pub fn hover(
     window: &mut Window,
     cx: &mut App,
 ) -> (f32, impl Fn(&bool, &mut Window, &mut App) + 'static) {
+    pointed(id, None, FAST, window, cx)
+}
+
+/// [`hover`] in `duration`, for a place that answers keyboard focus in the same way: it is all
+/// the way there while `focus` has the keyboard.
+pub fn pointed(
+    id: &SharedString,
+    focus: Option<&FocusHandle>,
+    duration: Duration,
+    window: &mut Window,
+    cx: &mut App,
+) -> (f32, impl Fn(&bool, &mut Window, &mut App) + 'static) {
     let over = window.use_keyed_state(format!("{id}.hover"), cx, |_, _| false);
-    let target = if *over.read(cx) { 1.0 } else { 0.0 };
-    let at = toward(format!("{id}.hover.at"), target, FAST, window, cx);
+    let focused =
+        window.last_input_was_keyboard() && focus.is_some_and(|focus| focus.is_focused(window));
+    let target = if focused || *over.read(cx) { 1.0 } else { 0.0 };
+    let at = toward(format!("{id}.hover.at"), target, duration, window, cx);
     let follow = move |inside: &bool, _: &mut Window, cx: &mut App| {
         over.update(cx, |over, cx| {
             *over = *inside;

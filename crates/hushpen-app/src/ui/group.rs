@@ -3,12 +3,15 @@
 
 use super::secondary;
 use crate::motion;
-use crate::theme::{self, HEADING, Palette, StyledType, TOOLBAR_TITLE, radius, size, space};
+use crate::theme::{
+    self, BODY, HEADING, Palette, SECONDARY, StyledType, TOOLBAR_TITLE, radius, size, space,
+};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AbsoluteLength, AnyElement, App, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    Role, SharedString, StatefulInteractiveElement, Styled, Transformation, div, px, radians, svg,
+    AbsoluteLength, AnyElement, App, Div, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Transformation, div, px,
+    radians, svg,
 };
 
 /// A section with a stroke and a soft fill. `rows` go in as they are; a line is drawn between
@@ -93,8 +96,152 @@ pub fn card_head(
         .children(trailing)
 }
 
+/// A card with a short title over its rows, and an optional line of help under them. The title
+/// takes `<id>.heading` and the help `<id>.help`.
+pub fn card(
+    id: SharedString,
+    palette: Palette,
+    title: impl Into<SharedString>,
+    rows: Vec<AnyElement>,
+    help: Option<String>,
+) -> AnyElement {
+    let title = title.into();
+    let part = |name: &str| SharedString::from(format!("{id}.{name}"));
+    let heading = div()
+        .id(part("heading"))
+        .test_support()
+        .role(Role::Heading)
+        .aria_label(title.clone())
+        .flex_none()
+        .px(px(size::ROW_PADDING))
+        .pt(px(space::LG))
+        .pb(px(space::XS + space::XXS))
+        .text_token(TOOLBAR_TITLE)
+        .text_color(palette.label)
+        .child(title);
+    let help = help.map(|text| {
+        div()
+            .id(part("help"))
+            .test_support()
+            .aria_label(text.clone())
+            .flex_none()
+            .px(px(size::ROW_PADDING))
+            .pt(px(space::XS))
+            .text_token(SECONDARY)
+            .text_color(palette.label_secondary)
+            .child(text)
+    });
+    let mut card = group_frame(id, palette).pb(px(space::SM)).child(heading);
+    for (index, row) in rows.into_iter().enumerate() {
+        if index > 0 {
+            card = card.child(line(palette));
+        }
+        card = card.child(row);
+    }
+    card.children(help).into_any_element()
+}
+
+/// Two columns of cards, or one column in the order of the numbers where the page is narrow.
+pub fn columns(
+    wide: bool,
+    left: Vec<(usize, AnyElement)>,
+    right: Vec<(usize, AnyElement)>,
+) -> AnyElement {
+    let column = |cards: Vec<(usize, AnyElement)>| {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap(px(size::CARD_GAP))
+            .children(cards.into_iter().map(|(_, card)| card))
+    };
+    if wide {
+        return div()
+            .flex()
+            .items_start()
+            .gap(px(size::CARD_GAP))
+            .w_full()
+            .child(column(left))
+            .child(column(right))
+            .into_any_element();
+    }
+    let mut cards = left;
+    cards.extend(right);
+    cards.sort_by_key(|(order, _)| *order);
+    div()
+        .flex()
+        .w_full()
+        .child(column(cards))
+        .into_any_element()
+}
+
+/// The rows of a card that few people change, folded under one row that opens them.
+pub fn fold(
+    palette: Palette,
+    id: SharedString,
+    label: &'static str,
+    open: bool,
+    focus: &FocusHandle,
+    rows: Vec<AnyElement>,
+    toggle: impl Fn(&mut App) + 'static,
+) -> AnyElement {
+    /// More than a row with two lines of help takes, so no row is cut while the fold is open.
+    const ROW_ROOM: f32 = 72.0;
+    let part = |name: &str| SharedString::from(format!("{id}.{name}"));
+    let (toggle_id, focus) = (part("toggle"), focus.clone());
+    motion::moving(part("motion"), f32::from(open), motion::CALM, move |at| {
+        let fill = super::row_fill(&toggle_id, palette, Some(&focus));
+        let header = div()
+            .id(toggle_id)
+            .relative()
+            .child(fill)
+            .test_support()
+            .role(Role::Button)
+            .aria_label(label)
+            .aria_expanded(open)
+            .track_focus(&focus)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .min_h(px(size::CARD_ROW_HEIGHT))
+            .px(px(size::ROW_PADDING))
+            .cursor_pointer()
+            .text_token(BODY)
+            .text_color(palette.label_secondary)
+            .child(label)
+            .child(
+                svg()
+                    .path(IconName::ChevronRight.path())
+                    .with_transformation(Transformation::rotate(radians(
+                        at * std::f32::consts::FRAC_PI_2,
+                    )))
+                    .size(px(size::GLYPH))
+                    .text_color(palette.label_tertiary),
+            )
+            .on_click(move |_, _, cx| toggle(cx));
+        let fold = div().flex().flex_col().w_full().flex_none().child(header);
+        if at == 0.0 {
+            return fold;
+        }
+        let room = rows.len() as f32 * ROW_ROOM;
+        let mut content = div().id(id).flex().flex_col().w_full().flex_none();
+        for row in rows {
+            content = content.child(line(palette)).child(row);
+        }
+        fold.child(if at == 1.0 {
+            content
+        } else {
+            content.max_h(px(room * at)).overflow_hidden().opacity(at)
+        })
+    })
+    .into_any_element()
+}
+
 /// The line between two rows of a group. It is as wide as the text and the controls of the rows.
-pub fn line(palette: Palette) -> impl IntoElement {
+pub fn line(palette: Palette) -> Div {
     div()
         .mx(px(size::ROW_PADDING))
         .flex_none()

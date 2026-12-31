@@ -1,87 +1,75 @@
-//! The row registry of the Settings list: every row in page order, its section, and the words a
+//! The registry of every setting: each row in page order, the card it is in, and the words a
 //! search finds it by.
 
-use super::Section::{
-    self, Audio, Cleanup, Engine, FlowBar, General, Recording, Shortcuts, Storage, Updates,
-};
+use super::Section;
 use RowId::*;
 
 impl RowId {
-    pub(super) fn destination(self) -> Option<crate::views::View> {
-        use crate::views::View;
-        match self {
-            IdlePolicy | IdleMinutes => Some(View::Models),
-            AiSource | EndpointPreset | EndpointUrl | EndpointModel | EndpointKey
-            | EndpointTest => Some(View::Devices),
-            _ => None,
-        }
-    }
-
-    /// Whether the row sits in the folded Advanced rows at the bottom of its page.
-    pub(super) fn advanced(self) -> bool {
-        matches!(
-            self,
-            FlowBarIdle | MaxLength | ResetShortcuts | Enhance | Blend
-        )
+    /// Whether the row sits in the fold at the end of its card.
+    pub(super) fn folded(self) -> bool {
+        matches!(self, Gpu | Threads | Blend)
     }
 }
 
-/// One row of the Settings list. A row may draw more than one line, such as the options of an
-/// open picker or a notice that belongs to it.
+/// One setting. A row may draw more than one line, such as a notice that belongs to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowId {
-    LaunchAtLogin,
-    StartHidden,
-    WindowSize,
     HoldKey,
     HandsFree,
     PasteLast,
+    /// The button at the top of Shortcuts.
+    ResetShortcuts,
     CommandMode,
     ReadAloud,
     CleanSelection,
-    ResetShortcuts,
-    /// The page shows it in the Dictation group above the list, so only a search draws it.
-    Language,
     Microphone,
     InputGain,
     Enhance,
-    MuteOutput,
     Sounds,
     CueVolume,
+    MuteOutput,
+    Language,
     MaxLength,
-    Voice,
-    ReadSpeed,
-    ReadPreview,
-    Blend,
+    ShowFlowBar,
+    FlowBarPosition,
+    FlowBarIdle,
     Rules,
     SpokenPunctuation,
     AiCleanup,
-    AiSource,
-    AiWhere,
     AiModel,
+    AiWhere,
+    Profile,
+    /// The View button of the profile in use.
+    Prompt,
+    SpeechModel,
+    KeepLoaded,
+    IdlePolicy,
+    IdleMinutes,
+    Gpu,
+    Threads,
+    AiSource,
     EndpointPreset,
     EndpointUrl,
     EndpointModel,
     EndpointKey,
     EndpointTest,
-    Profile,
-    Prompt,
-    Gpu,
-    Threads,
-    IdlePolicy,
-    IdleMinutes,
-    ShowFlowBar,
-    FlowBarIdle,
-    FlowBarPosition,
-    DataFolder,
-    Retention,
+    Voice,
+    ReadSpeed,
+    ReadPreview,
+    Blend,
     VoiceNotes,
     Meetings,
     MeetingsIgnored,
+    Retention,
+    ShareUsage,
+    DataFolder,
+    LaunchAtLogin,
+    StartHidden,
+    WindowSize,
     UpdateCheck,
     AutoInstall,
     UpdateStatus,
-    ShareUsage,
+    About,
 }
 
 pub struct RowMeta {
@@ -121,11 +109,17 @@ impl RowMeta {
     /// Whether this computer has the row. Calls need a system that can notice one, which is
     /// known only while the app runs. Voice notes is hidden with the Notes page; its saved
     /// choice stays.
-    fn here(&self) -> bool {
+    pub(super) fn here(&self) -> bool {
         let calls = matches!(self.id, RowId::Meetings | RowId::MeetingsIgnored);
         self.here
             && self.id != RowId::VoiceNotes
             && (!calls || hushpen_platform::meeting_probe::supported())
+    }
+
+    /// Whether the list on General names the row as part of its page. A button at the side of
+    /// something else is not named.
+    pub(super) fn shows(&self) -> bool {
+        self.here() && !matches!(self.id, RowId::Prompt | RowId::ResetShortcuts)
     }
 
     const fn under(self, row: RowId) -> Self {
@@ -144,10 +138,11 @@ impl RowMeta {
         }
     }
 
-    /// Whether the label, the section title, or a keyword holds `word`, which is lower case.
+    /// Whether the label, a name of the card, or a keyword holds `word`, which is lower case.
     fn finds(&self, word: &str) -> bool {
         self.label.to_lowercase().contains(word)
             || self.section.title().to_lowercase().contains(word)
+            || self.section.also().contains(word)
             || self.keywords.iter().any(|keyword| keyword.contains(word))
     }
 }
@@ -159,141 +154,29 @@ const MEETING: &[&str] = &[
 
 const SHORTCUT: &[&str] = &["shortcut", "hotkey", "keyboard", "key", "disable"];
 const ENDPOINT: &[&str] = &["endpoint", "server", "openai", "ollama", "lm studio"];
+const MEMORY: &[&str] = &[
+    "memory",
+    "ram",
+    "swap",
+    "page out",
+    "pageout",
+    "unload",
+    "when idle",
+];
 
+// The row keys keep the names of the sections they were in first: they are hook ids that scripts
+// use.
 pub static ROWS: &[RowMeta] = &[
     RowMeta::new(
-        LaunchAtLogin,
-        General,
-        "general.launchAtLogin",
-        "Launch at login",
-        &["login", "startup", "autostart", "boot", "open at login"],
-    ),
-    RowMeta::new(
-        StartHidden,
-        General,
-        "general.startHidden",
-        "Start hidden",
-        &["startup", "tray", "menu bar", "background", "minimized"],
-    ),
-    RowMeta::new(
-        WindowSize,
-        General,
-        "general.windowSize",
-        "Window size",
-        &["scale", "zoom", "bigger", "larger", "smaller", "percent"],
-    ),
-    RowMeta::new(
-        ShowFlowBar,
-        FlowBar,
-        "flowbar.enabled",
-        "Show the dictation bar",
-        &["overlay", "pill", "hud", "floating", "flow bar"],
-    ),
-    RowMeta::new(
-        FlowBarIdle,
-        FlowBar,
-        "flowbar.idle",
-        "Show between dictations",
-        &["overlay", "always", "visible", "idle", "flow bar"],
-    ),
-    RowMeta::new(
-        FlowBarPosition,
-        FlowBar,
-        "flowbar.position",
-        "Position",
-        &["overlay", "top", "bottom", "place", "flow bar"],
-    ),
-    RowMeta::new(
-        UpdateCheck,
-        Updates,
-        "updates.check",
-        "Check for updates",
-        &["update", "version", "release", "github"],
-    ),
-    RowMeta::new(
-        AutoInstall,
-        Updates,
-        "updates.autoInstall",
-        "Install updates automatically",
-        &["update", "auto", "download"],
-    ),
-    RowMeta::new(
-        UpdateStatus,
-        Updates,
-        "updates.status",
-        "Check now",
-        &["update", "version", "release notes", "restart"],
-    ),
-    RowMeta::new(
-        ShareUsage,
-        Updates,
-        "updates.shareUsage",
-        "Share anonymous usage",
-        &["privacy", "telemetry", "analytics", "statistics"],
-    ),
-    RowMeta::new(
-        Language,
-        Recording,
-        "dictation.language",
-        "Language",
-        &["spoken", "detect"],
-    ),
-    // The row keys keep their old section names: they are hook ids that scripts use.
-    RowMeta::new(
-        MaxLength,
-        Recording,
-        "audio.maxMinutes",
-        "Maximum length",
-        &[
-            "maximum",
-            "limit",
-            "length",
-            "minutes",
-            "hours",
-            "never",
-            "duration",
-            "recording",
-        ],
-    ),
-    RowMeta::new(
-        Retention,
-        Recording,
-        "storage.retention",
-        "Keep dictation audio",
-        &["retention", "delete", "recordings", "history", "days"],
-    ),
-    RowMeta::new(
-        VoiceNotes,
-        Recording,
-        "notes.detect",
-        "Voice notes",
-        &["note", "to-do", "todo", "reminder", "detect", "automatic"],
-    ),
-    RowMeta::new(
-        Meetings,
-        Recording,
-        "meetings.mode",
-        "Record calls",
-        MEETING,
-    ),
-    RowMeta::new(
-        MeetingsIgnored,
-        Recording,
-        "meetings.ignored",
-        "Never record calls in",
-        MEETING,
-    )
-    .under(Meetings),
-    RowMeta::new(
         HoldKey,
-        Shortcuts,
+        Section::Dictate,
         "shortcut.hold",
         "Hold to dictate",
         SHORTCUT,
     ),
     RowMeta::new(
         HandsFree,
-        Shortcuts,
+        Section::Dictate,
         "shortcut.handsFree",
         "Dictate without holding a key",
         &[
@@ -307,14 +190,36 @@ pub static ROWS: &[RowMeta] = &[
     ),
     RowMeta::new(
         PasteLast,
-        Shortcuts,
+        Section::Dictate,
         "shortcut.pasteLast",
         "Paste last transcript",
         SHORTCUT,
     ),
     RowMeta::new(
+        ResetShortcuts,
+        Section::Dictate,
+        "shortcut.reset",
+        "Default shortcuts",
+        &["shortcut", "hotkey", "reset", "restore"],
+    ),
+    RowMeta::new(
+        CommandMode,
+        Section::SelectedText,
+        "shortcut.command",
+        "Edit by voice",
+        &[
+            "shortcut",
+            "hotkey",
+            "keyboard",
+            "key",
+            "disable",
+            "command mode",
+            "selected text",
+        ],
+    ),
+    RowMeta::new(
         ReadAloud,
-        Shortcuts,
+        Section::SelectedText,
         "shortcut.readAloud",
         "Read aloud",
         &[
@@ -330,7 +235,7 @@ pub static ROWS: &[RowMeta] = &[
     ),
     RowMeta::new(
         CleanSelection,
-        Shortcuts,
+        Section::SelectedText,
         "shortcut.cleanSelection",
         "Clean up selection",
         &[
@@ -345,37 +250,24 @@ pub static ROWS: &[RowMeta] = &[
         ],
     ),
     RowMeta::new(
-        CommandMode,
-        Shortcuts,
-        "shortcut.command",
-        "Edit by voice",
+        Microphone,
+        Section::Microphone,
+        "audio.mic",
+        "Microphone",
+        &["mic", "input", "device", "recording", "test"],
+    ),
+    RowMeta::new(
+        InputGain,
+        Section::Microphone,
+        "audio.inputGain",
+        "Microphone boost",
         &[
-            "shortcut",
-            "hotkey",
-            "keyboard",
-            "key",
-            "disable",
-            "command mode",
-            "selected text",
+            "mic", "input", "gain", "boost", "volume", "louder", "quiet", "level",
         ],
     ),
     RowMeta::new(
-        ResetShortcuts,
-        Shortcuts,
-        "shortcut.reset",
-        "Default shortcuts",
-        &["shortcut", "hotkey", "reset", "restore"],
-    ),
-    RowMeta::new(
-        Microphone,
-        Audio,
-        "audio.mic",
-        "Microphone",
-        &["mic", "input", "device", "recording"],
-    ),
-    RowMeta::new(
         Enhance,
-        Audio,
+        Section::Microphone,
         "audio.enhance",
         "Clearer speech",
         &[
@@ -392,136 +284,94 @@ pub static ROWS: &[RowMeta] = &[
         ],
     ),
     RowMeta::new(
-        MuteOutput,
-        Audio,
-        "audio.muteWhileDictating",
-        "Mute other audio while dictating",
-        &["mute", "silence", "music", "pause"],
-    ),
-    RowMeta::new(
         Sounds,
-        Audio,
+        Section::Sounds,
         "audio.sounds",
         "Sounds",
         &["cue", "beep", "chime", "sound"],
     ),
     RowMeta::new(
         CueVolume,
-        Audio,
+        Section::Sounds,
         "audio.cueVolume",
         "Sound volume",
         &["cue", "volume", "loud", "beep", "sound"],
     ),
     RowMeta::new(
-        InputGain,
-        Audio,
-        "audio.inputGain",
-        "Microphone boost",
+        MuteOutput,
+        Section::Sounds,
+        "audio.muteWhileDictating",
+        "Mute other audio while dictating",
+        &["mute", "silence", "music", "pause"],
+    ),
+    RowMeta::new(
+        Language,
+        Section::Speech,
+        "dictation.language",
+        "Language",
+        &["spoken", "detect"],
+    ),
+    RowMeta::new(
+        MaxLength,
+        Section::Speech,
+        "audio.maxMinutes",
+        "Maximum length",
         &[
-            "mic",
-            "microphone",
-            "input",
-            "gain",
-            "boost",
-            "volume",
-            "louder",
-            "quiet",
-            "level",
+            "maximum",
+            "limit",
+            "length",
+            "minutes",
+            "hours",
+            "never",
+            "duration",
+            "recording",
         ],
     ),
     RowMeta::new(
-        Voice,
-        super::Section::ReadAloud,
-        "readAloud.voice",
-        "Voice",
-        &[
-            "read aloud",
-            "speak",
-            "speech",
-            "tts",
-            "text to speech",
-            "kokoro",
-            "phonon",
-            "neutts",
-            "clone",
-            "your voices",
-            "language",
-            "model",
-            "voice",
-            "accent",
-            "american",
-            "british",
-        ],
+        ShowFlowBar,
+        Section::Bar,
+        "flowbar.enabled",
+        "Show the dictation bar",
+        &["overlay", "pill", "hud", "floating"],
     ),
     RowMeta::new(
-        ReadSpeed,
-        super::Section::ReadAloud,
-        "readAloud.speed",
-        "Speed",
-        &[
-            "read aloud",
-            "speak",
-            "speech",
-            "tts",
-            "fast",
-            "slow",
-            "rate",
-        ],
+        FlowBarPosition,
+        Section::Bar,
+        "flowbar.position",
+        "Position",
+        &["overlay", "top", "bottom", "place", "screen"],
     ),
     RowMeta::new(
-        ReadPreview,
-        super::Section::ReadAloud,
-        "readAloud.preview",
-        "Preview",
-        &[
-            "read aloud",
-            "speak",
-            "speech",
-            "tts",
-            "listen",
-            "hear",
-            "test",
-            "sample",
-        ],
-    ),
-    RowMeta::new(
-        Blend,
-        super::Section::ReadAloud,
-        "readAloud.blend",
-        "Mix voices",
-        &["read aloud", "blend", "mix", "weight"],
+        FlowBarIdle,
+        Section::Bar,
+        "flowbar.idle",
+        "Show between dictations",
+        &["overlay", "always", "visible", "idle"],
     ),
     RowMeta::new(
         Rules,
-        Cleanup,
+        Section::Text,
         "cleanup.rules",
         "Clean up text",
         &["filler", "um", "stutter", "rules", "format"],
     ),
     RowMeta::new(
+        SpokenPunctuation,
+        Section::Text,
+        "cleanup.spokenPunctuation",
+        "Spoken punctuation",
+        &["comma", "period", "question mark", "new line"],
+    ),
+    RowMeta::new(
         AiCleanup,
-        Cleanup,
+        Section::AiCleanup,
         "cleanup.ai",
         "AI cleanup",
         &["llm", "language model"],
     ),
     RowMeta::new(
-        AiSource,
-        Cleanup,
-        "cleanup.provider",
-        "Where AI cleanup runs",
-        &[
-            "ai source",
-            "provider",
-            "llm",
-            "local",
-            "endpoint",
-            "server",
-        ],
-    ),
-    RowMeta::new(
         AiModel,
-        Cleanup,
+        Section::AiCleanup,
         "cleanup.aiModel",
         "AI model",
         &[
@@ -534,70 +384,15 @@ pub static ROWS: &[RowMeta] = &[
         ],
     ),
     RowMeta::new(
-        EndpointPreset,
-        Cleanup,
-        "cleanup.endpointPreset",
-        "API service",
-        ENDPOINT,
-    )
-    .under(AiSource),
-    RowMeta::new(
-        EndpointUrl,
-        Cleanup,
-        "cleanup.endpointUrl",
-        "Address",
-        &["endpoint", "url", "host", "server"],
-    )
-    .under(AiSource),
-    RowMeta::new(
-        EndpointModel,
-        Cleanup,
-        "cleanup.endpointModel",
-        "Model",
-        &["endpoint", "model name"],
-    )
-    .under(AiSource),
-    RowMeta::new(
-        EndpointKey,
-        Cleanup,
-        "cleanup.endpointKey",
-        "API key",
-        &[
-            "endpoint",
-            "key",
-            "api",
-            "credential",
-            "token",
-            "secret",
-            "password",
-        ],
-    )
-    .under(AiSource),
-    RowMeta::new(
-        EndpointTest,
-        Cleanup,
-        "cleanup.endpointTest",
-        "Test connection",
-        &["endpoint", "check", "connection"],
-    )
-    .under(AiSource),
-    RowMeta::new(
-        SpokenPunctuation,
-        Cleanup,
-        "cleanup.spokenPunctuation",
-        "Spoken punctuation",
-        &["comma", "period", "question mark", "new line"],
-    ),
-    RowMeta::new(
         AiWhere,
-        Cleanup,
+        Section::AiCleanup,
         "cleanup.where",
         "Device for AI cleanup",
         &[],
     ),
     RowMeta::new(
         Profile,
-        Cleanup,
+        Section::Profile,
         "cleanup.profile",
         "Profile",
         &[
@@ -607,7 +402,7 @@ pub static ROWS: &[RowMeta] = &[
     ),
     RowMeta::new(
         Prompt,
-        Cleanup,
+        Section::Profile,
         "cleanup.prompt",
         "Prompt",
         &[
@@ -624,43 +419,29 @@ pub static ROWS: &[RowMeta] = &[
         ],
     ),
     RowMeta::new(
-        Gpu,
-        Engine,
-        "engine.gpu",
-        "Use the GPU",
-        &["gpu", "metal", "graphics", "acceleration", "speed"],
-    )
-    // The Linux engine is built for the CPU only (D-19), so the switch would do nothing there.
-    .macos_only(),
+        SpeechModel,
+        Section::Models,
+        "dictation.model",
+        "Speech model",
+        &["tinyasr", "parakeet", "whisper", "accuracy", "download"],
+    ),
     RowMeta::new(
-        Threads,
-        Engine,
-        "engine.threads",
-        "Threads",
-        &["cpu", "cores", "threads", "speed", "performance"],
+        KeepLoaded,
+        Section::Models,
+        "engine.loadBeforeSpeak",
+        "Keep the speech model loaded",
+        &["memory", "ram", "load before you speak", "preload", "slow"],
     ),
     RowMeta::new(
         IdlePolicy,
-        Engine,
+        Section::Models,
         "engine.idlePolicy",
         "When the model is not used",
-        &[
-            "memory",
-            "ram",
-            "swap",
-            "page out",
-            "pageout",
-            "unload",
-            "model",
-            "keep",
-            "load before you speak",
-            "preload",
-            "when idle",
-        ],
+        MEMORY,
     ),
     RowMeta::new(
         IdleMinutes,
-        Engine,
+        Section::Models,
         "engine.idleMinutes",
         "Idle time",
         &[
@@ -668,15 +449,221 @@ pub static ROWS: &[RowMeta] = &[
         ],
     ),
     RowMeta::new(
+        Gpu,
+        Section::Models,
+        "engine.gpu",
+        "Use the GPU",
+        &["gpu", "metal", "graphics", "acceleration", "speed", "slow"],
+    )
+    // The Linux engine is built for the CPU only (D-19), so the switch would do nothing there.
+    .macos_only(),
+    RowMeta::new(
+        Threads,
+        Section::Models,
+        "engine.threads",
+        "Threads",
+        &["cpu", "cores", "threads", "speed", "performance", "slow"],
+    ),
+    RowMeta::new(
+        AiSource,
+        Section::Devices,
+        "cleanup.provider",
+        "Where AI cleanup runs",
+        &[
+            "ai source",
+            "provider",
+            "llm",
+            "local",
+            "endpoint",
+            "server",
+        ],
+    ),
+    RowMeta::new(
+        EndpointPreset,
+        Section::Devices,
+        "cleanup.endpointPreset",
+        "API service",
+        ENDPOINT,
+    )
+    .under(AiSource),
+    RowMeta::new(
+        EndpointUrl,
+        Section::Devices,
+        "cleanup.endpointUrl",
+        "Address",
+        &["endpoint", "url", "host", "server"],
+    )
+    .under(AiSource),
+    RowMeta::new(
+        EndpointModel,
+        Section::Devices,
+        "cleanup.endpointModel",
+        "Model",
+        &["endpoint", "model name"],
+    )
+    .under(AiSource),
+    RowMeta::new(
+        EndpointKey,
+        Section::Devices,
+        "cleanup.endpointKey",
+        "API key",
+        &[
+            "endpoint",
+            "key",
+            "api",
+            "credential",
+            "token",
+            "secret",
+            "password",
+        ],
+    )
+    .under(AiSource),
+    RowMeta::new(
+        EndpointTest,
+        Section::Devices,
+        "cleanup.endpointTest",
+        "Test connection",
+        &["endpoint", "check", "connection"],
+    )
+    .under(AiSource),
+    RowMeta::new(
+        Voice,
+        Section::Voice,
+        "readAloud.voice",
+        "Voice",
+        &[
+            "speak",
+            "speech",
+            "tts",
+            "text to speech",
+            "kokoro",
+            "phonon",
+            "neutts",
+            "clone",
+            "your voices",
+            "language",
+            "model",
+            "accent",
+            "american",
+            "british",
+        ],
+    ),
+    RowMeta::new(
+        ReadSpeed,
+        Section::Voice,
+        "readAloud.speed",
+        "Speed",
+        &["speak", "speech", "tts", "fast", "slow", "rate"],
+    ),
+    RowMeta::new(
+        ReadPreview,
+        Section::Voice,
+        "readAloud.preview",
+        "Preview",
+        &["speak", "speech", "tts", "listen", "hear", "test", "sample"],
+    ),
+    RowMeta::new(
+        Blend,
+        Section::Voice,
+        "readAloud.blend",
+        "Mix voices",
+        &["blend", "mix", "weight"],
+    ),
+    RowMeta::new(
+        VoiceNotes,
+        Section::Calls,
+        "notes.detect",
+        "Voice notes",
+        &["note", "to-do", "todo", "reminder", "detect", "automatic"],
+    ),
+    RowMeta::new(
+        Meetings,
+        Section::Calls,
+        "meetings.mode",
+        "Record calls",
+        MEETING,
+    ),
+    RowMeta::new(
+        MeetingsIgnored,
+        Section::Calls,
+        "meetings.ignored",
+        "Never record calls in",
+        MEETING,
+    )
+    .under(Meetings),
+    RowMeta::new(
+        Retention,
+        Section::YourData,
+        "storage.retention",
+        "Keep dictation audio",
+        &["retention", "delete", "recordings", "history", "days"],
+    ),
+    RowMeta::new(
+        ShareUsage,
+        Section::YourData,
+        "updates.shareUsage",
+        "Share anonymous usage",
+        &["telemetry", "analytics", "statistics"],
+    ),
+    RowMeta::new(
         DataFolder,
-        Storage,
+        Section::YourData,
         "storage.dataFolder",
         "Data folder",
         &["location", "path", "directory", "move", "disk"],
     ),
+    RowMeta::new(
+        LaunchAtLogin,
+        Section::Start,
+        "general.launchAtLogin",
+        "Launch at login",
+        &["login", "startup", "autostart", "boot", "open at login"],
+    ),
+    RowMeta::new(
+        StartHidden,
+        Section::Start,
+        "general.startHidden",
+        "Start hidden",
+        &["startup", "tray", "menu bar", "background", "minimized"],
+    ),
+    RowMeta::new(
+        WindowSize,
+        Section::Window,
+        "general.windowSize",
+        "Window size",
+        &["scale", "zoom", "bigger", "larger", "smaller", "percent"],
+    ),
+    RowMeta::new(
+        UpdateCheck,
+        Section::Updates,
+        "updates.check",
+        "Check for updates",
+        &["update", "version", "release", "github"],
+    ),
+    RowMeta::new(
+        AutoInstall,
+        Section::Updates,
+        "updates.autoInstall",
+        "Install updates automatically",
+        &["update", "auto", "download"],
+    ),
+    RowMeta::new(
+        UpdateStatus,
+        Section::Updates,
+        "updates.status",
+        "Check now",
+        &["update", "version", "release notes", "restart"],
+    ),
+    RowMeta::new(
+        About,
+        Section::About,
+        "app.about",
+        "About Hushpen",
+        &["version", "website", "license", "support", "help", "contact"],
+    ),
 ];
 
-/// The rows a query shows, in page order: every row of this platform whose label, section, or
+/// The rows a query shows, in page order: every row of this platform whose label, card, or
 /// keywords hold each word of the query, and the rows those show under. An empty query shows
 /// every row.
 pub fn visible(query: &str) -> Vec<RowId> {
@@ -724,13 +711,21 @@ mod tests {
     }
 
     #[test]
+    fn every_row_is_found_by_its_own_name() {
+        for meta in ROWS.iter().filter(|meta| meta.here()) {
+            assert!(visible(meta.label).contains(&meta.id), "{}", meta.key);
+        }
+    }
+
+    #[test]
     fn a_label_matches_whatever_its_case() {
         assert_eq!(keys("LAUNCH"), ["general.launchAtLogin"]);
     }
 
     #[test]
     fn aliases_find_their_rows() {
-        assert_eq!(keys("mic"), ["audio.mic", "audio.inputGain"]);
+        let microphone = ["audio.mic", "audio.inputGain", "audio.enhance"];
+        assert_eq!(keys("mic"), microphone);
         assert_eq!(keys("input"), ["audio.mic", "audio.inputGain"]);
         assert_eq!(keys("boost"), ["audio.inputGain"]);
         assert_eq!(keys("gain"), ["audio.inputGain"]);
@@ -749,22 +744,32 @@ mod tests {
             keys("speak"),
             [
                 "shortcut.readAloud",
+                "engine.loadBeforeSpeak",
                 "readAloud.voice",
                 "readAloud.speed",
                 "readAloud.preview",
-                "engine.idlePolicy"
             ]
         );
         assert_eq!(keys("blend"), ["readAloud.blend"]);
         assert_eq!(
             keys("language"),
-            ["dictation.language", "readAloud.voice", "cleanup.ai"]
+            ["dictation.language", "cleanup.ai", "readAloud.voice"]
         );
         for alias in ["mute", "silence", "music", "pause"] {
             assert_eq!(keys(alias), ["audio.muteWhileDictating"]);
         }
-        for alias in ["swap", "unload", "memory", "ram", "page out", "pageout"] {
+        for alias in ["swap", "unload", "page out", "pageout"] {
             assert_eq!(keys(alias), ["engine.idlePolicy", "engine.idleMinutes"]);
+        }
+        for alias in ["memory", "ram"] {
+            assert_eq!(
+                keys(alias)
+                    .into_iter()
+                    .filter(|key| key.starts_with("engine."))
+                    .count(),
+                3,
+                "{alias}"
+            );
         }
         for alias in [
             "enhance",
@@ -780,14 +785,18 @@ mod tests {
     }
 
     #[test]
-    fn a_section_title_shows_the_whole_section() {
+    fn a_card_title_and_its_old_name_show_the_whole_card() {
         for query in ["dictation bar", "flow bar"] {
             assert_eq!(
                 keys(query),
-                ["flowbar.enabled", "flowbar.idle", "flowbar.position"],
+                ["flowbar.enabled", "flowbar.position", "flowbar.idle"],
                 "{query}"
             );
         }
+        assert!(keys("storage").contains(&"storage.dataFolder"));
+        assert!(keys("privacy").contains(&"updates.shareUsage"));
+        assert!(keys("speech engine").contains(&"engine.threads"));
+        assert_eq!(keys("audio enhance"), ["audio.enhance"]);
     }
 
     #[test]
