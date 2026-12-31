@@ -52,7 +52,11 @@ impl RenderOnce for List {
     }
 }
 
-fn draw(palette: Palette, row: ListRow, at: f32) -> gpui_kit::Stateful<gpui_kit::Div> {
+fn draw(
+    palette: Palette,
+    row: ListRow,
+    at: f32,
+) -> impl StatefulInteractiveElement + IntoElement + use<> {
     /// How far the fill reaches past the text and the controls of the row.
     const REACH: f32 = space::SM;
     let ListRow {

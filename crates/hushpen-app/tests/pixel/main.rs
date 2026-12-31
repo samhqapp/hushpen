@@ -207,21 +207,14 @@ fn assert_shell_tokens(
     assert_eq!(hex_at(image, 26, 26), "#FF5F57", "{name}: close light");
     assert_eq!(hex_at(image, 46, 26), "#FEBC2E", "{name}: minimize light");
     let selection = over(selection, sidebar_base);
-    // Manual has no sidebar row; Home stays selected while it shows.
-    let selected = selected.map(|view| {
-        if view == View::Manual {
-            View::Home
-        } else {
-            view
-        }
+    // Manual has no sidebar row; Home stays selected while it shows. Settings stays selected
+    // for the views that open from it.
+    let selected = selected.map(|view| match view {
+        View::Manual => View::Home,
+        view if view.in_settings() => View::Settings,
+        view => view,
     });
-    // Settings swaps the sidebar for its own page list, so the main rows are not there.
-    let main_rows = if selected.is_some_and(View::in_settings) {
-        &[][..]
-    } else {
-        &View::SIDEBAR[..]
-    };
-    for (index, view) in main_rows.iter().copied().enumerate() {
+    for (index, view) in View::SIDEBAR.into_iter().enumerate() {
         let (x, y) = nav_fill_point(index as u32);
         let want = if Some(view) == selected {
             selection.clone()
@@ -664,7 +657,7 @@ fn onboarding_takes_the_whole_window_with_no_sidebar() {
 fn the_shortcut_and_menu_buttons_keep_their_letters() {
     for (page, id) in [
         (SettingsPage::Shortcuts, "settings.shortcut.hold.text"),
-        (SettingsPage::General, "settings.flowbar.position.current"),
+        (SettingsPage::General, "settings.general.profile.current"),
     ] {
         let scene = Scene::Settings(SettingsShot::Page(page));
         let shot = scenes::capture(scene, Appearance::Dark);
@@ -676,20 +669,18 @@ fn the_shortcut_and_menu_buttons_keep_their_letters() {
     }
 }
 
-/// A search shows the matching rows of each section under its heading, and nothing else.
+/// A search on a page of Settings shows the names of the matching rows, and nothing else.
 #[test]
-fn a_settings_search_keeps_the_matching_rows_under_their_headings() {
-    let shot = scenes::capture(Scene::Settings(SettingsShot::Search), Appearance::Dark);
+fn a_settings_search_shows_only_the_matching_rows() {
+    let shot = scenes::capture(
+        Scene::Settings(SettingsShot::SearchOnPage),
+        Appearance::Dark,
+    );
     let shown = |id: &str| shot.nodes.iter().any(|node| node.id == id && node.visible);
-    for id in [
-        "settings.audio.heading",
-        "settings.audio.mic",
-        "settings.recording.heading",
-        "settings.storage.retention",
-    ] {
+    for id in ["settings.hit.audio.mic", "settings.hit.storage.retention"] {
         assert!(shown(id), "{id} shows");
     }
-    for id in ["settings.general.heading", "settings.storage.changeFolder"] {
+    for id in ["settings.hit.storage.dataFolder", "settings.dictate"] {
         assert!(!shown(id), "{id} is filtered out");
     }
 }

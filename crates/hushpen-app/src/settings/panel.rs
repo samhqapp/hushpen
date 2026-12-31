@@ -312,7 +312,7 @@ fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
         RowId::LaunchAtLogin => vec![general::launch_at_login(page, cx)],
         RowId::StartHidden => vec![general::start_hidden(page, cx)],
         RowId::WindowSize => vec![general::window_size(page, cx)],
-        RowId::About => vec![general::about(page)],
+        RowId::About => vec![general::about(page, cx)],
         RowId::HoldKey => shortcuts::slot(page, Slot::Hold, cx),
         RowId::HandsFree => shortcuts::slot(page, Slot::HandsFree, cx),
         RowId::PasteLast => shortcuts::slot(page, Slot::PasteLast, cx),
@@ -737,7 +737,7 @@ fn general(page: &Page, cx: &mut App) -> AnyElement {
         .child(if searching {
             hits(&page.settings, cx)
         } else {
-            places(page, cx)
+            places(page)
         })
         .into_any_element()
 }
@@ -800,7 +800,7 @@ fn all_other(page: &Page, cx: &App) -> AnyElement {
 }
 
 /// The two cards of places General leads to: the name of each over the names of what is there.
-fn places(page: &Page, cx: &mut App) -> AnyElement {
+fn places(page: &Page) -> AnyElement {
     let palette = page.palette;
     let mut focus = page.focus[slots::LIST..].iter();
     let mut columns = Vec::new();
@@ -841,7 +841,6 @@ fn places(page: &Page, cx: &mut App) -> AnyElement {
             .child(ui::list(palette, rows));
         columns.push((index, card.into_any_element()));
     }
-    let _ = cx;
     let right = columns.split_off(1);
     ui::columns(page.wide, columns, right)
 }

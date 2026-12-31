@@ -92,8 +92,11 @@ fn color_owners(nodes: &[Node]) -> Vec<(String, Rect)> {
             || node.id == "home.map"
             // A running Transcribe file draws its progress ring in the accent.
             || node.id.starts_with("import.progress.")
-            // The accent check of the Cleanup profile in use.
-            || (node.id.starts_with("settings.cleanup.card.") && node.id.ends_with(".active"))
+            // The bar on the small screen of Settings, a step of the path that needs a fix, and
+            // the words the example changed.
+            || node.id.starts_with("settings.flowbar.position")
+            || node.id.starts_with("settings.path.")
+            || node.id.starts_with("settings.cleanup.example.")
             || node.id.contains("status")
             || node.id.contains(".state.");
         if allowed {

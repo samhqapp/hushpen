@@ -65,7 +65,6 @@ pub(crate) mod slots {
     pub const UPDATES_AUTO: usize = 23;
     pub const UPDATES_NOW: usize = 24;
     pub const UPDATES_NOTES: usize = 25;
-    pub const SEARCH_CLEAR: usize = 26;
     pub const INPUT_GAIN: usize = 27;
     pub const ENHANCE: usize = 28;
     pub const ENHANCE_ADJUST: usize = 29;

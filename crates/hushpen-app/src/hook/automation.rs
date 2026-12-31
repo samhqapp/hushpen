@@ -769,10 +769,6 @@ mod tests {
                 *view
             );
             assert_eq!(state(cx, &fixture)["view"], view.key());
-            if *view == View::Settings {
-                // Settings swaps the sidebar to its pages.
-                ask(cx, &fixture, Call::Click("sidebar.back".into())).unwrap();
-            }
         }
     }
 
@@ -940,7 +936,11 @@ mod tests {
         let Ok(Answer::Value(value)) = ask(cx, &fixture, deep) else {
             panic!("open-view with a page failed");
         };
-        assert_eq!(value, json!({"view": "settings", "page": "audio"}));
+        assert_eq!(
+            value,
+            json!({"view": "settings", "page": "sound"}),
+            "a key from before the pages were named by problem"
+        );
         assert_eq!(
             fixture.shell.read_with(cx, |shell, _| shell.active()),
             View::Settings

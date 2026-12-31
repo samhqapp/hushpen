@@ -4,7 +4,6 @@ use crate::settings::{Parts as SettingsParts, Settings};
 use crate::shell::Shell;
 use crate::storage;
 use crate::theme::space;
-use crate::views::View;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext, WindowBounds,
@@ -604,12 +603,11 @@ fn open_settings(cx: &mut TestAppContext, rig: &Rig) -> Window {
     });
     settings.update(cx, |settings, cx| {
         settings.attach_updater(rig.updater.clone(), cx);
-        settings.set_query("updates".into(), cx);
     });
     shell.update(cx, |shell, cx| {
         shell.attach_updater(rig.updater.clone(), cx);
         shell.attach_settings(settings.clone(), cx);
-        shell.select(View::Settings, cx);
+        shell.open_settings(crate::settings::SettingsPage::App, cx);
     });
     let window = Window { handle };
     frame(cx, &window);

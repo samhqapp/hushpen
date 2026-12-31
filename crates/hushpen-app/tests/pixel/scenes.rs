@@ -186,7 +186,7 @@ pub enum Scene {
     EnhanceTune,
     /// The audio enhance sheet on Find best settings, waiting for the reading.
     EnhanceFind,
-    /// Cleanup searched by "profile": an edited Notes profile and the Prompt row.
+    /// The Cleanup page with AI cleanup on and an edited Notes profile.
     CleanupProfile,
     /// The prompt sheet for Qwen3.5 2B: the editable prompt and what goes with it.
     PromptQwen,
@@ -239,21 +239,21 @@ impl AddShot {
     }
 }
 
-/// What a Settings baseline shows: one page of the drill-in sidebar, or a search across pages.
+/// What a Settings baseline shows: one page, or a search across pages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsShot {
-    /// A page as it opens from its row in the Settings sidebar.
+    /// A page as it opens from its row on General.
     Page(SettingsPage),
-    /// "audio" in the search field: rows from two pages under their headings.
+    /// The end of General: the list of all other settings.
+    Bottom,
+    /// "audio" in the search field of General: rows of two pages.
     Search,
+    /// The same words in the title bar of another page.
+    SearchOnPage,
     /// A query no row matches.
     NoMatch,
-    /// "memory" in the search field with the default idle policy of this system.
-    Memory,
-    /// "memory" with Keep in memory: the Idle time row is hidden.
-    MemoryKeep,
-    /// "memory" with Unload: the longest line under the policy row.
-    MemoryUnload,
+    /// The bar turned off, with its ghost on the small screen.
+    BarOff,
 }
 
 /// What the sheet of the user's own voices shows.
@@ -382,30 +382,31 @@ impl FilesShot {
 }
 
 impl SettingsShot {
-    pub const ALL: [SettingsShot; 13] = [
+    pub const ALL: [SettingsShot; 14] = [
         SettingsShot::Page(SettingsPage::General),
-        SettingsShot::Page(SettingsPage::Dictation),
         SettingsShot::Page(SettingsPage::Shortcuts),
-        SettingsShot::Page(SettingsPage::Audio),
-        SettingsShot::Page(SettingsPage::ReadAloud),
+        SettingsShot::Page(SettingsPage::Sound),
+        SettingsShot::Page(SettingsPage::Dictation),
         SettingsShot::Page(SettingsPage::Cleanup),
+        SettingsShot::Page(SettingsPage::ReadAloud),
+        SettingsShot::Page(SettingsPage::Calls),
         SettingsShot::Page(SettingsPage::Permissions),
-        SettingsShot::Page(SettingsPage::Advanced),
+        SettingsShot::Page(SettingsPage::App),
+        SettingsShot::Bottom,
         SettingsShot::Search,
+        SettingsShot::SearchOnPage,
         SettingsShot::NoMatch,
-        SettingsShot::Memory,
-        SettingsShot::MemoryKeep,
-        SettingsShot::MemoryUnload,
+        SettingsShot::BarOff,
     ];
 
     fn key(self) -> &'static str {
         match self {
             SettingsShot::Page(page) => page.key(),
+            SettingsShot::Bottom => "general-bottom",
             SettingsShot::Search => "search",
+            SettingsShot::SearchOnPage => "search-page",
             SettingsShot::NoMatch => "search-empty",
-            SettingsShot::Memory => "memory",
-            SettingsShot::MemoryKeep => "memory-keep",
-            SettingsShot::MemoryUnload => "memory-unload",
+            SettingsShot::BarOff => "dictation-bar-off",
         }
     }
 }
@@ -557,8 +558,9 @@ impl Scene {
     }
 
     /// Whether the scene is one of the views whose rows stay one line plus one secondary line:
-    /// History, Dictionary, Models, Settings, and About. Home and onboarding have their own
-    /// panels (a level meter, a transcript box) that are taller on purpose.
+    /// History, Dictionary, Models, and About. Home and onboarding have their own panels (a level
+    /// meter, a transcript box) that are taller on purpose, and in the narrow cards of Settings
+    /// the help of a row takes a second line.
     pub fn has_rows(self) -> bool {
         !matches!(
             self,
@@ -570,10 +572,10 @@ impl Scene {
                 | Scene::Onboarding(_)
                 | Scene::Capabilities(_)
                 | Scene::PermissionsChanged
-                // The memory rows moved to Models; the search shows only a link to them.
-                | Scene::Settings(
-                    SettingsShot::Memory | SettingsShot::MemoryKeep | SettingsShot::MemoryUnload
-                )
+                | Scene::Settings(_)
+                | Scene::CleanupProfile
+                | Scene::ShortcutRecorder
+                | Scene::FocusSwitch
         )
     }
 
@@ -1325,9 +1327,15 @@ fn scroll_by(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, pix
     cx.run_until_parked();
 }
 
+/// Opens Settings, then a page or a view from the list on General, like a user.
+fn open_place(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, key: &str) {
+    click(cx, handle, "sidebar.settings");
+    click_scrolled(cx, handle, &format!("settings.list.{key}"));
+}
+
 /// Clicks the Settings search field and types `query`, like a user.
 fn type_search(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, query: &str) {
-    click(cx, handle, "settings.search");
+    click_scrolled(cx, handle, "settings.search");
     cx.update_window(handle, |_, window, cx| window.input(query, cx))
         .expect("type the query");
     cx.run_until_parked();
@@ -1497,16 +1505,11 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                 .settings
                 .set("engine.threads", json!(4))
                 .expect("store the thread count");
-            let policy = match shot {
-                SettingsShot::MemoryKeep => Some("keep"),
-                SettingsShot::MemoryUnload => Some("unload"),
-                _ => None,
-            };
-            if let Some(policy) = policy {
+            if shot == SettingsShot::BarOff {
                 storage
                     .settings
-                    .set("engine.idlePolicy", json!(policy))
-                    .expect("store the idle policy");
+                    .set("overlay.enabled", json!(false))
+                    .expect("turn the bar off");
             }
             if shot == SettingsShot::Page(SettingsPage::ReadAloud) {
                 seed_kokoro_mix(&storage);
@@ -1517,6 +1520,9 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
             settings
                 .set("cleanup.profile", json!("notes"))
                 .expect("store the profile");
+            settings
+                .set("cleanup.llm.enabled", json!(true))
+                .expect("turn AI cleanup on");
             settings
                 .set("cleanup.profileEdits", json!({"notes.styling": "casual"}))
                 .expect("store an edit");
@@ -1696,6 +1702,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                         if matches!(
                             scene,
                             Scene::CleanupProfile
+                                | Scene::Settings(_)
                                 | Scene::PromptQwen
                                 | Scene::PromptS1
                                 | Scene::ModelsCleanupReady
@@ -2183,28 +2190,28 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             click_scrolled(cx, handle, "read.own");
         }
         Scene::ModelsAccess => {
-            click(cx, handle, "sidebar.models");
+            open_place(cx, handle, "models");
             let index = hushpen_core::catalog::embedded()
                 .models()
                 .position(|entry| entry.id == neutts::MODEL_ID)
                 .expect("NeuTTS in the catalog");
             click_scrolled(cx, handle, &format!("models.download.{index}"));
         }
-        Scene::Models | Scene::ModelsCleanupReady => click(cx, handle, "sidebar.models"),
+        Scene::Models | Scene::ModelsCleanupReady => open_place(cx, handle, "models"),
         Scene::ModelsBottom => {
-            click(cx, handle, "sidebar.models");
+            open_place(cx, handle, "models");
             scroll_by(cx, handle, -5_000.0);
         }
         Scene::ModelsPacks => {
-            click(cx, handle, "sidebar.models");
+            open_place(cx, handle, "models");
             click_scrolled(cx, handle, "models.packs");
         }
         Scene::ModelsHead => {
-            click(cx, handle, "sidebar.models");
+            open_place(cx, handle, "models");
             scroll_by(cx, handle, -420.0);
         }
         Scene::ModelsDetails => {
-            click(cx, handle, "sidebar.models");
+            open_place(cx, handle, "models");
             let index = hushpen_core::catalog::embedded()
                 .whisper
                 .iter()
@@ -2215,7 +2222,7 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             click(cx, handle, &format!("models.pack.row.{index}"));
         }
         Scene::ModelsSearch | Scene::ModelsNoMatch => {
-            click(cx, handle, "sidebar.models");
+            open_place(cx, handle, "models");
             click(cx, handle, "models.search");
             let query = if matches!(scene, Scene::ModelsSearch) {
                 "fast"
@@ -2227,9 +2234,7 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             cx.run_until_parked();
         }
         Scene::Menu(shot) => {
-            // The dictation group with its language menu leads Settings > Dictation.
-            click(cx, handle, "sidebar.settings");
-            click(cx, handle, "sidebar.settings.dictation");
+            open_place(cx, handle, "dictation");
             click(cx, handle, "home.language");
             // The search field of the open menu already has the focus.
             let query = match shot {
@@ -2244,8 +2249,8 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             }
         }
         Scene::About | Scene::AboutBottom | Scene::AboutChecked | Scene::FocusButton => {
-            click(cx, handle, "sidebar.settings");
-            click(cx, handle, "sidebar.about");
+            open_place(cx, handle, "app");
+            click_scrolled(cx, handle, "settings.app.about");
             match scene {
                 Scene::AboutBottom => scroll_by(cx, handle, -5_000.0),
                 Scene::AboutChecked => click(cx, handle, "about.checkForUpdates"),
@@ -2254,80 +2259,81 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             }
         }
         Scene::FocusSwitch => {
-            click(cx, handle, "sidebar.settings");
-            click(cx, handle, "sidebar.settings.general");
+            open_place(cx, handle, "app");
             tab_to(cx, handle, "settings.general.launchAtLogin");
         }
-        Scene::Settings(shot) => {
-            click(cx, handle, "sidebar.settings");
-            match shot {
-                SettingsShot::Page(page) => {
-                    let row = format!("sidebar.settings.{}", page.key());
-                    click(cx, handle, &row);
-                }
-                SettingsShot::Search => type_search(cx, handle, "audio"),
-                SettingsShot::NoMatch => type_search(cx, handle, "zebra"),
-                SettingsShot::Memory | SettingsShot::MemoryKeep | SettingsShot::MemoryUnload => {
-                    type_search(cx, handle, "memory")
-                }
+        Scene::Settings(shot) => match shot {
+            SettingsShot::Page(SettingsPage::General) => click(cx, handle, "sidebar.settings"),
+            SettingsShot::Page(page) => open_place(cx, handle, page.key()),
+            SettingsShot::Bottom => {
+                click(cx, handle, "sidebar.settings");
+                scroll_by(cx, handle, -5_000.0);
             }
-        }
+            SettingsShot::Search | SettingsShot::NoMatch => {
+                click(cx, handle, "sidebar.settings");
+                let query = if shot == SettingsShot::Search {
+                    "audio"
+                } else {
+                    "zebra"
+                };
+                type_search(cx, handle, query);
+                scroll_by(cx, handle, -5_000.0);
+            }
+            SettingsShot::SearchOnPage => {
+                open_place(cx, handle, "shortcuts");
+                type_search(cx, handle, "audio");
+            }
+            SettingsShot::BarOff => open_place(cx, handle, "dictation"),
+        },
         Scene::ShortcutRecorder => {
-            click(cx, handle, "sidebar.settings");
-            click(cx, handle, "sidebar.settings.shortcuts");
+            open_place(cx, handle, "shortcuts");
             click_scrolled(cx, handle, "settings.shortcut.hold");
         }
         Scene::EnhanceTune => {
-            click(cx, handle, "sidebar.settings");
-            click(cx, handle, "sidebar.settings.audio");
-            click(cx, handle, "settings.advanced.rows.toggle");
+            open_place(cx, handle, "sound");
             click_scrolled(cx, handle, "settings.audio.enhance.adjust");
         }
         Scene::EnhanceFind => {
-            click(cx, handle, "sidebar.settings");
-            click(cx, handle, "sidebar.settings.audio");
-            click(cx, handle, "settings.advanced.rows.toggle");
+            open_place(cx, handle, "sound");
             click_scrolled(cx, handle, "settings.audio.enhance.adjust");
             click(cx, handle, "enhance.find");
         }
-        Scene::CleanupProfile => {
-            click(cx, handle, "sidebar.settings");
-            type_search(cx, handle, "profile");
-        }
+        Scene::CleanupProfile => open_place(cx, handle, "cleanup"),
         Scene::PromptQwen | Scene::PromptS1 => {
-            click(cx, handle, "sidebar.settings");
-            type_search(cx, handle, "profile");
-            click(cx, handle, "settings.cleanup.prompt");
+            // Auto has no prompt of its own to show.
+            open_place(cx, handle, "cleanup");
+            click_scrolled(cx, handle, "settings.cleanup.card.general.use");
+            click_scrolled(cx, handle, "settings.cleanup.prompt");
         }
         Scene::DictionaryPreview => {
             click(cx, handle, "sidebar.dictionary");
             click(cx, handle, "dictionary.pack.tech-terms.preview");
         }
-        Scene::Devices => click(cx, handle, "sidebar.devices"),
+        Scene::Devices => open_place(cx, handle, "devices"),
         Scene::DevicesBottom => {
-            click(cx, handle, "sidebar.devices");
+            open_place(cx, handle, "devices");
             scroll_by(cx, handle, -5_000.0);
         }
         Scene::DevicesAdd(_) => {
-            click(cx, handle, "sidebar.devices");
+            open_place(cx, handle, "devices");
             click_scrolled(cx, handle, "devices.add");
         }
         Scene::DevicesDetail | Scene::DevicesKeep => {
-            click(cx, handle, "sidebar.devices");
+            open_place(cx, handle, "devices");
             click_scrolled(cx, handle, "devices.device.office.info");
         }
         Scene::DevicesShare => {
-            click(cx, handle, "sidebar.devices");
+            open_place(cx, handle, "devices");
             click_scrolled(cx, handle, "devices.device.office.info");
             click(cx, handle, "devices.share");
         }
         Scene::ModelsDevice => {
-            click(cx, handle, "sidebar.models");
+            open_place(cx, handle, "models");
             click(cx, handle, "models.device");
         }
         Scene::EndpointFailure => {
             // The endpoint form lives under the servers on Devices.
-            click(cx, handle, "sidebar.devices");
+            open_place(cx, handle, "devices");
             for step in [
                 "settings.cleanup.provider",
                 "settings.cleanup.provider.option.endpoint",

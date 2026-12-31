@@ -1737,33 +1737,6 @@ mod tests {
         );
     }
 
-    /// The two sidebar lists trade places slowly, but the new one takes a click from its first
-    /// frame, also when the move before it still runs.
-    #[gpui_kit::test]
-    fn a_second_click_never_waits_for_the_sidebar(cx: &mut TestAppContext) {
-        let (handle, shell) = open(cx);
-        cx.update(|cx| cx.set_global(motion::tests::Play));
-        let active = |cx: &mut TestAppContext| shell.read_with(cx, |shell, _| shell.active());
-        let row = rect(cx, handle, "sidebar.settings");
-        click(cx, handle, "sidebar.settings");
-        let start = rect(cx, handle, "sidebar.settings.audio");
-        assert_eq!(start.0, row.0 + SWAP_TRAVEL, "the page list starts beside");
-        assert!(
-            !present(cx, handle, "sidebar.home"),
-            "the old list is a picture"
-        );
-        click(cx, handle, "sidebar.settings.audio");
-        assert_eq!(active(cx), View::Settings);
-        click(cx, handle, "sidebar.back");
-        assert_eq!(active(cx), View::Home);
-        click(cx, handle, "sidebar.history");
-        assert_eq!(active(cx), View::History);
-        cx.executor().advance_clock(motion::SWAP);
-        cx.update_window(handle, |_, window, cx| window.simulate_next_frame(cx))
-            .unwrap();
-        assert_eq!(rect(cx, handle, "sidebar.settings"), row, "in place");
-    }
-
     #[gpui_kit::test]
     fn home_is_active_at_first_launch(cx: &mut TestAppContext) {
         let (handle, shell) = open(cx);
@@ -1796,16 +1769,34 @@ mod tests {
         );
         shell.update(cx, |shell, cx| shell.select(View::Manual, cx));
         assert_eq!(storage.settings.get(LAST_VIEW), Some(json!("files")));
-        click(cx, handle, "sidebar.models");
-        assert_eq!(storage.settings.get(LAST_VIEW), Some(json!("models")));
+        click(cx, handle, "sidebar.history");
+        assert_eq!(storage.settings.get(LAST_VIEW), Some(json!("history")));
         // As at quit.
         storage.settings.flush().unwrap();
 
         let (next_handle, next) = open_window(cx);
         attach_storage(cx, &next, storage_at(&root));
-        assert_eq!(next.read_with(cx, |shell, _| shell.active()), View::Models);
+        assert_eq!(next.read_with(cx, |shell, _| shell.active()), View::History);
         render(cx, next_handle);
-        assert!(present(cx, next_handle, "models.placeholder"));
+        assert!(present(cx, next_handle, "history.placeholder"));
+    }
+
+    /// Settings always opens on General, so a view that opens from it does not come back by
+    /// itself.
+    #[gpui_kit::test]
+    fn a_last_view_inside_settings_opens_settings(cx: &mut TestAppContext) {
+        for view in [View::Models, View::Devices, View::About, View::Settings] {
+            let folder = tempfile::tempdir().unwrap();
+            let storage = storage_at(&folder.path().join("data"));
+            storage
+                .settings
+                .set_internal(LAST_VIEW, json!(view.key()))
+                .unwrap();
+            let (_, shell) = open(cx);
+            attach_storage(cx, &shell, storage);
+            let active = shell.read_with(cx, |shell, _| shell.active());
+            assert_eq!(active, View::Settings, "{view:?}");
+        }
     }
 
     #[gpui_kit::test]
@@ -1845,12 +1836,13 @@ mod tests {
             "Manual is a Home tab"
         );
         assert!(!present(cx, handle, "sidebar.notes"), "Notes has no row");
+        for id in ["sidebar.models", "sidebar.devices", "sidebar.about"] {
+            assert!(!present(cx, handle, id), "{id} opens from Settings");
+        }
         for (view, id) in View::SIDEBAR.into_iter().zip([
             "sidebar.home",
             "sidebar.history",
             "sidebar.dictionary",
-            "sidebar.models",
-            "sidebar.devices",
             "sidebar.settings",
         ]) {
             click(cx, handle, id);
@@ -1864,96 +1856,36 @@ mod tests {
                     "{placeholder} after {id}"
                 );
             }
-            if view == View::Settings {
-                // Settings swaps the sidebar to its pages; Back brings the main list again.
-                assert!(!present(cx, handle, "sidebar.home"));
-                click(cx, handle, "sidebar.back");
-                assert_eq!(
-                    shell.read_with(cx, |shell, _| shell.active()),
-                    View::Devices,
-                    "Back returns to the view before Settings"
-                );
-            }
         }
     }
 
+    /// Models, Devices and About open from Settings, so the title bar leads back to it, and the
+    /// sidebar stays as it is.
     #[gpui_kit::test]
-    fn the_settings_sidebar_opens_pages_and_goes_back_by_key(cx: &mut TestAppContext) {
-        use crate::settings::SettingsPage;
+    fn the_views_inside_settings_go_back_to_it(cx: &mut TestAppContext) {
         let (handle, shell) = open(cx);
         let active = |cx: &mut TestAppContext| shell.read_with(cx, |shell, _| shell.active());
-        click(cx, handle, "sidebar.history");
+        let row = rect(cx, handle, "sidebar.settings");
         click(cx, handle, "sidebar.settings");
-        for page in SettingsPage::ALL {
-            let id = format!("sidebar.settings.{}", page.key());
-            assert!(
-                present(cx, handle, Box::leak(id.into_boxed_str())),
-                "{page:?}"
-            );
-        }
-        assert!(present(cx, handle, "sidebar.back"));
         assert!(
-            !present(cx, handle, "sidebar.home"),
-            "the main list is gone"
+            !present(cx, handle, "settings.back"),
+            "General is the first"
         );
-
-        // Escape on a page row goes Back to the view before Settings.
-        click(cx, handle, "sidebar.settings.audio");
-        press(cx, handle, "escape");
-        assert_eq!(active(cx), View::History);
-        assert!(present(cx, handle, "sidebar.home"));
-
-        // Down and Up move in the page list; Cmd+[ or Ctrl+[ goes Back from anywhere in it.
-        click(cx, handle, "sidebar.settings");
-        click(cx, handle, "sidebar.settings.audio");
-        press(cx, handle, "down");
-        assert!(focused(cx, handle, "sidebar.settings.readAloud"));
-        press(cx, handle, "up");
-        assert!(focused(cx, handle, "sidebar.settings.audio"));
-
-        let secondary = if cfg!(target_os = "macos") {
+        let back = if cfg!(target_os = "macos") {
             "cmd-["
         } else {
             "ctrl-["
         };
-        press(
-            cx,
-            handle,
-            Box::leak(secondary.to_string().into_boxed_str()),
-        );
-        assert_eq!(active(cx), View::History, "Cmd+[ goes Back");
-    }
-
-    #[gpui_kit::test]
-    fn about_is_a_row_of_the_settings_sidebar(cx: &mut TestAppContext) {
-        let (handle, shell) = open(cx);
-        let active = |cx: &mut TestAppContext| shell.read_with(cx, |shell, _| shell.active());
-        assert!(
-            !present(cx, handle, "sidebar.about"),
-            "not in the main list"
-        );
-        click(cx, handle, "sidebar.history");
-        click(cx, handle, "sidebar.settings");
-        let advanced = rect(cx, handle, "sidebar.settings.advanced");
-        let about = rect(cx, handle, "sidebar.about");
-        assert_eq!(
-            about.1,
-            advanced.1 + advanced.3 + space::XXS,
-            "the last row"
-        );
-
-        click(cx, handle, "sidebar.about");
-        assert_eq!(active(cx), View::About);
-        assert_eq!(rect(cx, handle, "sidebar.about"), about, "nothing moves");
-        click(cx, handle, "sidebar.settings.audio");
-        assert_eq!(active(cx), View::Settings, "a page row leaves About");
-        click(cx, handle, "sidebar.about");
-        click(cx, handle, "sidebar.back");
-        assert_eq!(
-            active(cx),
-            View::History,
-            "Back skips the views inside Settings"
-        );
+        for view in [View::Models, View::Devices, View::About] {
+            shell.update(cx, |shell, cx| shell.select(view, cx));
+            render(cx, handle);
+            assert_eq!(rect(cx, handle, "sidebar.settings"), row, "nothing moves");
+            click(cx, handle, "settings.back");
+            assert_eq!(active(cx), View::Settings, "the button on {view:?}");
+            shell.update(cx, |shell, cx| shell.select(view, cx));
+            press(cx, handle, back);
+            assert_eq!(active(cx), View::Settings, "{back} on {view:?}");
+        }
     }
 
     #[gpui_kit::test]
@@ -1987,16 +1919,6 @@ mod tests {
         );
         press(cx, handle, "enter");
         assert_eq!(active(cx), View::Settings);
-        press(cx, handle, "end");
-        assert!(focused(cx, handle, "sidebar.about"));
-        press(cx, handle, "enter");
-        assert_eq!(active(cx), View::About);
-        press(cx, handle, "escape");
-        assert_eq!(
-            active(cx),
-            View::Dictionary,
-            "Esc returns to before Settings"
-        );
         assert!(focused(cx, handle, "sidebar.settings"));
         press(cx, handle, "home");
         assert!(focused(cx, handle, "sidebar.home"));

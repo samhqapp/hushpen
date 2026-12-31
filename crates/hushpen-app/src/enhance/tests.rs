@@ -6,7 +6,6 @@ use crate::mic::{MicBackend, MicSession};
 use crate::settings::{Parts as SettingsParts, Settings};
 use crate::shell::Shell;
 use crate::theme::space;
-use crate::views::View;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Bounds, Point, SharedString, TestAppContext, WindowBounds,
@@ -188,7 +187,7 @@ fn rig(cx: &mut TestAppContext, ear: Ear) -> Rig {
     });
     shell.update(cx, |shell, cx| {
         shell.attach_settings(settings.clone(), cx);
-        shell.select(View::Settings, cx);
+        shell.open_settings(crate::settings::SettingsPage::Sound, cx);
     });
     let rig = Rig {
         storage,
@@ -198,8 +197,6 @@ fn rig(cx: &mut TestAppContext, ear: Ear) -> Rig {
         _tmp: tmp,
     };
     render(cx, &rig);
-    click(cx, &rig, "sidebar.settings.audio");
-    click(cx, &rig, "settings.advanced.rows.toggle");
     rig
 }
 

@@ -62,12 +62,16 @@ pub fn start_hidden(page: &Page, cx: &mut App) -> AnyElement {
 }
 
 /// The version, and the button that opens About.
-pub fn about(page: &Page) -> AnyElement {
+pub fn about(page: &Page, cx: &App) -> AnyElement {
     let to = Place::View(View::About);
+    let updater = page.settings.read(cx).updater.as_ref();
+    let version = updater.map_or(hushpen_core::BUILD_VERSION, |up| {
+        up.read(cx).current().as_str()
+    });
     ui::labeled_row(
         page.palette,
         super::settings_id("app.about.row"),
-        format!("Version {}", hushpen_core::BUILD_VERSION),
+        format!("Version {version}"),
         Some("Website, licenses and support.".to_owned()),
         super::open_button(page, "app.about", "Open", slots::ABOUT, to),
     )
