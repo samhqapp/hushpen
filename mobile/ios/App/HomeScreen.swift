@@ -152,7 +152,8 @@ struct HomeScreen: View {
             .accessibilityIdentifier("home.words")
             if open {
                 VStack(spacing: 6) {
-                    RingsCard(summary: summary, size: 128).padding(.horizontal, 12).padding(.top, 8)
+                    // The card's spacers center it beside the calendar of Stats. Here they would take the whole page.
+                    RingsCard(summary: summary, size: 128).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.top, 8)
                     Button(action: showStats) { MoreRow(title: "Open Stats") }
                         .buttonStyle(RowPress())
                         .accessibilityIdentifier("home.stats")
@@ -307,12 +308,10 @@ private struct CopyPill: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc").contentTransition(.symbolEffect(.replace)).frame(width: 20)
-                ZStack(alignment: .leading) {
-                    word("Copy", shows: !copied)
-                    word("Copied", shows: copied)
-                }
+            // "Copied" is the wider one. It holds the room, and what shows sits in the middle of it.
+            ZStack {
+                face(copied: true).hidden()
+                face(copied: copied)
             }
             .font(.callout.weight(.medium))
             .foregroundStyle(.tint)
@@ -331,8 +330,20 @@ private struct CopyPill: View {
         .accessibilityIdentifier("home.copy")
     }
 
+    private func face(copied: Bool) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc").contentTransition(.symbolEffect(.replace)).frame(width: 20)
+            ZStack(alignment: .leading) {
+                word("Copy", shows: !copied)
+                word("Copied", shows: copied)
+            }
+        }
+    }
+
+    /// The word that does not show takes no width, so it does not push the other one off center.
     private func word(_ text: String, shows: Bool) -> some View {
-        Text(text).opacity(shows ? 1 : 0).blur(radius: shows || reduceMotion ? 0 : 4)
+        Text(text).fixedSize().opacity(shows ? 1 : 0).blur(radius: shows || reduceMotion ? 0 : 4)
+            .frame(width: shows ? nil : 0, alignment: .leading)
     }
 }
 

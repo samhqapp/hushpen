@@ -93,6 +93,6 @@ internal fun agoLabel(ms: Long): String {
 
 internal fun speechPurpose(model: Model): String = when {
     model.name.startsWith("Parakeet", ignoreCase = true) -> "English and 24 European languages"
-    model.name.startsWith("Whisper", ignoreCase = true) -> "Other languages and slower phones"
+    model.name.startsWith("Whisper", ignoreCase = true) -> "Other languages and slower devices"
     else -> "Speech to text"
 }

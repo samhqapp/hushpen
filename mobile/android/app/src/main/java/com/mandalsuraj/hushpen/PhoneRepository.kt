@@ -1253,7 +1253,7 @@ internal fun packFor(language: String, selected: String, packs: Map<String, List
 
 /** Says that the chosen speech model left the app. [name] is the one in use now, if any is downloaded. */
 internal fun movedNotice(name: String?, fileLeft: Boolean): String =
-    "Your speech model was too slow to load on phones, so Hushpen no longer offers it. " +
+    "Your speech model was too slow to load on phones and tablets, so Hushpen no longer offers it. " +
         (if (name != null) "Hushpen now uses $name." else "Choose another one in Models.") +
         if (fileLeft) " The old file is still in Storage, where you can delete it." else ""
 

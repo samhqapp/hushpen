@@ -37,7 +37,7 @@ struct Call {
 
 fn open(endpoint: &OnlineEndpoint, timeout: Duration) -> Result<Call, MobileError> {
     let target = endpoint::check_url(&endpoint.base_url).map_err(|problem| {
-        MobileError::invalid(problem.reason().replace("this computer", "this phone"))
+        MobileError::invalid(problem.reason().replace("this computer", "this device"))
     })?;
     let key = endpoint.api_key.trim();
     if !key.is_empty() && !endpoint::key_is_valid(key) {
@@ -478,7 +478,7 @@ mod tests {
             (String::new(), "Enter the address of the API service."),
             (
                 format!("http://{OUTSIDE}/v1"),
-                "Use https. Plain http works only for this phone.",
+                "Use https. Plain http works only for this device.",
             ),
             (
                 "ftp://x".into(),

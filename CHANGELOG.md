@@ -13,6 +13,15 @@
   it busy.
 - **Long dictations no longer run out of time on a slow phone.** The cleanup model
   gets them in short pieces, and longer ones once it shows that the phone is fast.
+- **No empty band above the keyboard on iPhone,** as on the Read Aloud screen.
+- **The numbers card on Home opens only as tall as its rings** on iPhone and
+  iPad. It filled the whole screen and pushed your dictations away.
+- **Searching with 1 or 2 letters ignores accents and capitals,** the same as a
+  longer search, on computers and phones. So "e" also finds "é".
+- **Copy under the newest dictation on iPhone and iPad is centered** in its
+  button.
+- **Tablets no longer say "phone"** in the messages about speech models and
+  server addresses.
 
 ## 2.8.0
 

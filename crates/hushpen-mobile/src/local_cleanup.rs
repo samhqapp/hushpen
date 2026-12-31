@@ -235,7 +235,7 @@ impl LocalCleanup {
         catalog::phone_models(self.memory)
             .into_iter()
             .find(|entry| entry.kind == ModelKind::Cleanup && entry.id == id)
-            .ok_or_else(|| MobileError::invalid("cleanup model does not fit this phone"))
+            .ok_or_else(|| MobileError::invalid("cleanup model does not fit this device"))
     }
 
     fn path(&self, entry: &catalog::ModelEntry) -> PathBuf {

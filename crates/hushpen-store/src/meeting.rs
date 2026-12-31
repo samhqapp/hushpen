@@ -150,13 +150,13 @@ pub fn search(db: &Database, query: &str) -> Result<Vec<Meeting>> {
     if query.is_empty() {
         return list(db);
     }
-    let like = format!("%{}%", history::escape_like(query));
+    let like = history::like_pattern(query);
     let mut statement = db.connection().prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM meeting WHERE title LIKE ?1 ESCAPE '\\'
+        "SELECT {COLUMNS} FROM meeting WHERE hushpen_fold(title) LIKE ?1 ESCAPE '\\'
          OR EXISTS (SELECT 1 FROM meeting_turn
-                    WHERE meeting_id = meeting.id AND text LIKE ?1 ESCAPE '\\')
+                    WHERE meeting_id = meeting.id AND hushpen_fold(text) LIKE ?1 ESCAPE '\\')
          OR EXISTS (SELECT 1 FROM meeting_speaker
-                    WHERE meeting_id = meeting.id AND name LIKE ?1 ESCAPE '\\')
+                    WHERE meeting_id = meeting.id AND hushpen_fold(name) LIKE ?1 ESCAPE '\\')
          ORDER BY started_at DESC, id DESC"
     ))?;
     let found = statement

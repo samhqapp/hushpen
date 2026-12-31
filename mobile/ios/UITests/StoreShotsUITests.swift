@@ -17,6 +17,9 @@ final class StoreShotsUITests: XCTestCase {
         try XCTSkipUnless(requested != nil, "HUSHPEN_SHOTS_DIR is not set")
         folder = requested ?? ""
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        // On a new simulator, Settings alone can take three minutes to accept the first step, and Messages
+        // about a minute for each one while the pill listens.
+        executionTimeAllowance = 900
         phone.launchArguments += ["-onboarded", "YES", "-readAloud.voice", "juniper", "-readAloud.model", "phonon-31m-en-q8"]
         phone.launchEnvironment["HUSHPEN_TEST_WAV"] = "documents"
         phone.launchEnvironment["HUSHPEN_TEST_MODEL"] = "ggml-base-q5_1.bin"
@@ -80,14 +83,21 @@ final class StoreShotsUITests: XCTestCase {
         sleep(3)
         shot("dictation-listening")
         messages.activate()
-        element("keyboard.finish", in: messages).tap()
+        // The keyboard is still fading in when Messages comes back, and a tap then goes nowhere.
+        let finish = element("keyboard.finish", in: messages)
+        expectation(for: NSPredicate(format: "hittable == true"), evaluatedWith: finish)
+        waitForExpectations(timeout: 30)
+        finish.tap()
         phone.activate()
         waitForText("done", id: "dictation.state", in: phone, timeout: 180)
         sleep(1)
         shot("dictation-done")
+        // Whatever sentence was staged: the message gets what the app made of it.
+        let said = element("dictation.result", in: phone).label
+        XCTAssertFalse(said.isEmpty)
         XCUIDevice.shared.press(.home)
         messages.activate()
-        let inserted = NSPredicate(format: "value CONTAINS[c] %@", "final draft")
+        let inserted = NSPredicate(format: "value CONTAINS[c] %@", said)
         expectation(for: inserted, evaluatedWith: field)
         waitForExpectations(timeout: 30)
         // The strip then says "Inserted" and offers Undo; some hosts (iPad Messages) clear it at once.

@@ -354,7 +354,7 @@ final class PhoneRepository: @unchecked Sendable {
 
     private func select(id: String) throws {
         guard let model = catalog.models().first(where: { $0.id == id }) else {
-            throw MobileError.InvalidInput(detail: "This model is not available for this phone.")
+            throw MobileError.InvalidInput(detail: "This model is not available for this device.")
         }
         _ = try catalog.modelPath(id: id)
         if model.kind == .cleanup {

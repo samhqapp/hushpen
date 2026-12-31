@@ -9,7 +9,7 @@ extension View {
     }
 }
 
-private struct ScrollEdgeFadeMask: ViewModifier {
+struct ScrollEdgeFadeMask: ViewModifier {
     static let depth: CGFloat = 20
 
     struct Edges: Equatable {
@@ -25,14 +25,20 @@ private struct ScrollEdgeFadeMask: ViewModifier {
             .onScrollGeometryChange(for: Edges.self, of: Self.edges) { _, next in
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { edges = next }
             }
-            .mask {
-                band(lead: edges.top, trail: edges.bottom, leadInset: edges.insets.top, trailInset: edges.insets.bottom, vertical: true)
-                    .mask {
-                        band(lead: edges.leading, trail: edges.trailing, leadInset: edges.insets.leading,
-                             trailInset: edges.insets.trailing, vertical: false)
-                    }
-                    .ignoresSafeArea()
-            }
+            .mask { shape(edges).ignoresSafeArea() }
+    }
+
+    /// What stays in sight. `Color.clear` takes the size it is offered, and the bands lie over it. The bands alone are
+    /// at least as tall as both insets, more than the space between them while the keyboard is open. SwiftUI then
+    /// centers them there, which lifts the hidden part off the keyboard and leaves an empty band above it.
+    func shape(_ edges: Edges) -> some View {
+        Color.clear.overlay {
+            band(lead: edges.top, trail: edges.bottom, leadInset: edges.insets.top, trailInset: edges.insets.bottom, vertical: true)
+                .mask {
+                    band(lead: edges.leading, trail: edges.trailing, leadInset: edges.insets.leading,
+                         trailInset: edges.insets.trailing, vertical: false)
+                }
+        }
     }
 
     static func edges(_ g: ScrollGeometry) -> Edges {

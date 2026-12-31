@@ -149,6 +149,30 @@ fn folded(text: &str) -> String {
     fold(text).collect()
 }
 
+/// Lower case without the accents of Latin letters, for a text search. It matches what the
+/// trigram index of the history does from three characters on, so a shorter search can do the
+/// same. Marks of other scripts stay: they change which letter it is.
+pub fn search_fold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut latin = false;
+    for ch in text.chars() {
+        if is_combining_mark(ch) {
+            if !latin {
+                out.push(ch);
+            }
+            continue;
+        }
+        let base = std::iter::once(ch).nfd().next().unwrap_or(ch);
+        latin = base.is_ascii_alphabetic();
+        let kept = if latin { base } else { ch };
+        out.extend(kept.to_lowercase().map(|c| if c == 'ς' { 'σ' } else { c }));
+    }
+    out
+}
+
 // Normalize each base with all its marks so accent order is canonical.
 // The original byte offset keeps replacements out of the middle of a letter.
 fn match_chars(text: &str) -> Vec<(usize, char)> {

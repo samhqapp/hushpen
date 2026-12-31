@@ -7,6 +7,7 @@
 
 use crate::db::Database;
 use crate::{Error, Result, time};
+use hushpen_core::dictionary::search_fold;
 use rusqlite::types::Value;
 use rusqlite::{OptionalExtension as _, Row as SqlRow, params, params_from_iter};
 use std::collections::hash_map::RandomState;
@@ -526,8 +527,11 @@ pub fn page(db: &Database, query: &str, after: Option<&Cursor>, limit: usize) ->
             );
             args.push(Value::Text(format!("\"{}\"", query.replace('"', "\"\""))));
         } else {
-            sql.push_str(" AND (final_text LIKE ? ESCAPE '\\' OR source_name LIKE ? ESCAPE '\\')");
-            let pattern = Value::Text(format!("%{}%", escape_like(query)));
+            sql.push_str(
+                " AND (hushpen_fold(final_text) LIKE ? ESCAPE '\\'
+                 OR hushpen_fold(source_name) LIKE ? ESCAPE '\\')",
+            );
+            let pattern = Value::Text(like_pattern(query));
             args.push(pattern.clone());
             args.push(pattern);
         }
@@ -561,6 +565,11 @@ pub(crate) fn escape_like(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_")
+}
+
+/// "Contains `query`", for a column read through `hushpen_fold`.
+pub(crate) fn like_pattern(query: &str) -> String {
+    format!("%{}%", escape_like(&search_fold(query)))
 }
 
 /// Replaces the text of a row with a new result. The id, time, target app, and audio stay.

@@ -60,6 +60,8 @@ fn the_list_is_newest_first_and_the_search_finds_words_and_tags() {
     ];
     assert_eq!(titles(&db, " "), all);
     assert_eq!(titles(&db, "malaga"), all[2..]);
+    assert_eq!(titles(&db, "fe"), all[2..]);
+    assert_eq!(titles(&db, "Á"), all);
     assert_eq!(titles(&db, "OAT MILK"), all[1..2]);
     // Two characters go through LIKE, where % and _ are plain characters.
     assert_eq!(titles(&db, "0%"), all[1..2]);

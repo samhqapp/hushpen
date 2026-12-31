@@ -180,6 +180,7 @@ fn the_search_finds_titles_words_and_names() {
     assert_eq!(found("hey"), [second.id.as_str(), first.id.as_str()]);
     assert_eq!(found("0%"), [second.id.as_str()]);
     assert_eq!(found("ana"), [first.id.as_str()]);
+    assert_eq!(found("Án"), [first.id.as_str()]);
     assert!(found("nobody").is_empty());
 }
 

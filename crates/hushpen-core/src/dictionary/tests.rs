@@ -450,3 +450,13 @@ fn only_whisper_models_get_a_prompt() {
         None
     );
 }
+
+#[test]
+fn search_fold_drops_latin_accents_only() {
+    assert_eq!(search_fold("CAFÉ Ñandú"), "cafe nandu");
+    // The same letters written as a letter and a mark.
+    assert_eq!(search_fold("Cafe\u{301}"), "cafe");
+    assert_eq!(search_fold("Việt Å"), "viet a");
+    // Marks of other scripts are part of the letter.
+    assert_eq!(search_fold("が हिन्दी Й"), "が हिन्दी й");
+}

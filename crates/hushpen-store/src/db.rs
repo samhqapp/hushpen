@@ -8,6 +8,7 @@
 //! `history.db.corrupt-<ms>` and a new one takes its place (`HISTORY_CORRUPT`).
 
 use crate::{Error, Result, time};
+use hushpen_core::dictionary::search_fold;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 use std::fs;
@@ -335,10 +336,12 @@ impl Database {
                 path,
                 OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
             )?;
+            add_search_fold(&conn)?;
             return Ok(Self::finish(conn, path, sqlite_version, found, true));
         }
 
         conn.busy_timeout(Duration::from_secs(5))?;
+        add_search_fold(&conn)?;
         // The version 3 fill counts words the way `history::save` does.
         conn.create_scalar_function(
             "hushpen_words",
@@ -433,6 +436,21 @@ impl Database {
     pub fn report(&self) -> &Report {
         &self.report
     }
+}
+
+/// `hushpen_fold(text)` is what the searches compare with `LIKE`, which alone knows no accents
+/// and only the capitals of ASCII. The pattern comes from `history::like_pattern`.
+fn add_search_fold(conn: &Connection) -> Result<()> {
+    conn.create_scalar_function(
+        "hushpen_fold",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |context| {
+            let text: Option<String> = context.get(0)?;
+            Ok(text.map(|text| search_fold(&text)))
+        },
+    )?;
+    Ok(())
 }
 
 fn is_damaged(error: &rusqlite::Error) -> bool {

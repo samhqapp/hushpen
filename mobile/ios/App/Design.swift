@@ -160,7 +160,7 @@ func sizeLabel(_ bytes: UInt64) -> String {
 func speechPurpose(_ model: Model) -> String {
     switch model.name.lowercased() {
     case let name where name.hasPrefix("parakeet"): "English and 24 European languages"
-    case let name where name.hasPrefix("whisper"): "Other languages and slower phones"
+    case let name where name.hasPrefix("whisper"): "Other languages and slower devices"
     default: "Speech to text"
     }
 }
