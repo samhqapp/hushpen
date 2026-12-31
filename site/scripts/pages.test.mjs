@@ -63,17 +63,15 @@ test('images reserve space and only hero images request high priority', () => {
 });
 
 test('every page hides the native scroll bar and draws the floating one', () => {
-  for (const sheet of ['kit.css', 'site.css']) {
-    const css = read(sheet);
-    assert.match(css, /html \{[^}]*scrollbar-width: none/, `${sheet}: hide the native page scroll bar on html`);
-    assert.match(css, /\.sbar i \{/, `${sheet}: style the .sbar knob that kit.js draws`);
-  }
+  const css = read('site.css');
+  assert.match(css, /html \{[^}]*scrollbar-width: none/, 'site.css: hide the native page scroll bar on html');
+  assert.match(css, /\.sbar i \{/, 'site.css: style the .sbar knob that kit.js draws');
   for (const file of files.filter(name => name.endsWith('.css'))) {
     assert.doesNotMatch(read(file), /scrollbar-gutter/, `${file}: the page scroll bar takes no room, remove scrollbar-gutter`);
   }
   for (const file of pages) {
     const html = read(file);
-    assert.match(html, /<link rel="stylesheet" href="\/?(?:kit|site)\.css">/, `${file}: load kit.css or site.css, which hide the native scroll bar`);
+    assert.match(html, /<link rel="stylesheet" href="\/?site\.css">/, `${file}: load site.css, which holds the shared look and hides the native scroll bar`);
     assert.match(html, /<script src="\/?kit\.js" defer><\/script>/, `${file}: load kit.js, which draws the scroll bar`);
   }
 });
@@ -84,12 +82,12 @@ function luminance(hex) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-test('secondary text and link colors meet 4.5:1 on white and the page background', () => {
-  const css = read('kit.css');
-  for (const token of ['ink2', 'ink3', 'acc']) {
-    const color = css.match(new RegExp('--' + token + ': #([0-9a-f]{6})', 'i'))[1];
-    for (const bg of ['FFFFFF', 'F2F2F4']) {
-      const ratio = (luminance(bg) + 0.05) / (luminance(color) + 0.05);
+test('secondary text and link colors meet 4.5:1 on cards, the page and the trays', () => {
+  const css = read('site.css');
+  const last = token => [...css.matchAll(new RegExp('--' + token + ': #([0-9a-f]{6})', 'gi'))].at(-1)[1];
+  for (const token of ['ink-2', 'ink-3', 'co-ink']) {
+    for (const bg of ['ffffff', last('paper'), last('soft')]) {
+      const ratio = (luminance(bg) + 0.05) / (luminance(last(token)) + 0.05);
       assert.ok(ratio >= 4.5, `--${token} on #${bg} has contrast ${ratio.toFixed(2)}:1`);
     }
   }
