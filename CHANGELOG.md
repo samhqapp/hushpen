@@ -6,6 +6,11 @@
 
 - **History shows its search field on iPhone and iPad.** It was hidden until you
   pulled the list down.
+- **Stop works while Read Aloud still gets ready on Android.** A tap on Stop
+  right after Read Aloud was lost, and the text was read anyway.
+- **Cancel no longer blocks the next cleanup with Gemini Nano.** A cancel while
+  Hushpen still asked for the model started it anyway, and the next cleanup found
+  it busy.
 
 ## 2.8.0
 

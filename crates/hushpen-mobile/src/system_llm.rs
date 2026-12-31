@@ -118,7 +118,7 @@ pub struct SystemCleanup {
     system: Arc<dyn SystemLlm>,
     busy: Arc<AtomicBool>,
     local: Mutex<Option<Arc<LocalCleanup>>>,
-    cancels: Cancels,
+    cancels: Arc<Cancels>,
 }
 
 struct Busy(Arc<AtomicBool>);
@@ -137,7 +137,7 @@ impl SystemCleanup {
             system,
             busy: Arc::new(AtomicBool::new(false)),
             local: Mutex::new(None),
-            cancels: Cancels::new(),
+            cancels: Arc::new(Cancels::new()),
         })
     }
 
@@ -204,11 +204,12 @@ impl SystemCleanup {
     pub fn rewrite(&self, text: String, instruction: String) -> Result<CleanupResult, MobileError> {
         check_edit(&text, &instruction)?;
         let user = llm_prompt::command_user(&instruction, &text);
-        let answer = self.invoke(CLEANUP_TIMEOUT, self.cancels.watch(), move |system| {
-            system
-                .available()
-                .then(|| system.cleanup(user, COMMAND_SYSTEM.to_owned()))
-        });
+        let watch = self.cancels.watch();
+        let ask = self.ask(watch, user, COMMAND_SYSTEM.to_owned());
+        let answer = self.invoke(CLEANUP_TIMEOUT, watch, ask);
+        if watch.cancelled() {
+            return Ok(result(text, Outcome::Timeout));
+        }
         Ok(match answer {
             Ok(Some(Ok(output))) => edited(text, &output),
             Ok(None) => match lock(&self.local).clone() {
@@ -261,14 +262,9 @@ impl SystemCleanup {
         {
             return editor.run(rule, tuned, local_watch);
         }
-        let instructions = tuned.prompt.clone();
-        let input = rule.clone();
+        let ask = self.ask(watch, rule.clone(), tuned.prompt.clone());
         Ok(
-            match self.invoke(timeout, watch, move |system| {
-                system
-                    .available()
-                    .then(|| system.cleanup(input, instructions))
-            }) {
+            match self.invoke(timeout, watch, ask) {
                 Ok(Some(Ok(output))) => match guard::check(&rule, &output) {
                     Ok(text) => result(text, Outcome::Used),
                     Err(_) => result(rule, Outcome::GuardRejected),
@@ -281,6 +277,24 @@ impl SystemCleanup {
                 Err(outcome) => result(rule, outcome),
             },
         )
+    }
+
+    /// Asks the system model, unless it is not there or a cancel came since `watch` began: nobody
+    /// waits for the answer then, and the model would keep the next cleanup out until it ends.
+    fn ask(
+        &self,
+        watch: Watch<'_>,
+        text: String,
+        instructions: String,
+    ) -> impl FnOnce(Arc<dyn SystemLlm>) -> Option<Result<String, MobileError>> + Send + 'static
+    {
+        let cancels = Arc::clone(&self.cancels);
+        let start = watch.generation();
+        move |system| {
+            // The check for the model takes a moment, and the cancel often comes in it.
+            (system.available() && cancels.watch().generation() == start)
+                .then(|| system.cleanup(text, instructions))
+        }
     }
 
     fn invoke<T: Send + 'static>(
@@ -613,6 +627,36 @@ mod tests {
         }
         assert!(!cleanup.busy.load(Ordering::Acquire));
         assert_eq!(cleanup.clean("hello there".into()).unwrap().outcome, "used");
+    }
+
+    #[test]
+    fn a_cancel_during_the_check_never_starts_the_system_model() {
+        struct Checking(mpsc::Sender<()>, Arc<AtomicBool>);
+        impl SystemLlm for Checking {
+            fn available(&self) -> bool {
+                self.0.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(300));
+                true
+            }
+            fn cleanup(&self, text: String, _: String) -> Result<String, MobileError> {
+                self.1.store(true, Ordering::Release);
+                Ok(text)
+            }
+        }
+        let (checking, checked) = mpsc::channel();
+        let asked = Arc::new(AtomicBool::new(false));
+        let cleanup = SystemCleanup::new(Arc::new(Checking(checking, Arc::clone(&asked))));
+        let running = Arc::clone(&cleanup);
+        let job = std::thread::spawn(move || running.clean("hello there".into()));
+        checked.recv_timeout(Duration::from_secs(5)).unwrap();
+        cleanup.cancel();
+        assert_eq!(job.join().unwrap().unwrap().outcome, "timeout");
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while cleanup.busy.load(Ordering::Acquire) && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!cleanup.busy.load(Ordering::Acquire));
+        assert!(!asked.load(Ordering::Acquire));
     }
 
     #[test]
