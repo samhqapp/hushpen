@@ -196,3 +196,18 @@ fn segment(idx: i64, text: &str) -> Segment {
         text: text.into(),
     }
 }
+
+#[test]
+fn a_short_search_finds_a_note_written_with_the_other_kind_of_letters() {
+    for (text, query) in [
+        ("ёлка", "е\u{308}л"),
+        ("άβγ", "α\u{301}β"),
+        ("е\u{308}лка", "ёл"),
+        ("か\u{3099}っこう", "がっ"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = open(tmp.path());
+        add(&db, Kind::Note, text, 1);
+        assert_eq!(titles(&db, query).len(), 1, "{query}");
+    }
+}

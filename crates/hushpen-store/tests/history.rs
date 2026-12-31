@@ -178,6 +178,24 @@ fn a_short_search_finds_letters_whose_marks_stay() {
 }
 
 #[test]
+fn a_short_search_finds_a_row_written_with_the_other_kind_of_letters() {
+    for (text, query) in [
+        ("ёлка", "е\u{308}л"),
+        ("Йгорь", "и\u{306}г"),
+        ("άβγ", "α\u{301}β"),
+        ("がっこう", "か\u{3099}っ"),
+        ("е\u{308}лка", "ёл"),
+        ("α\u{301}βγ", "άβ"),
+        ("か\u{3099}っこう", "がっ"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = open(tmp.path());
+        history::save(&db, &dictation("r", 1, text), &[]).unwrap();
+        assert_eq!(found(&db, query), ["r"], "{query}");
+    }
+}
+
+#[test]
 fn a_query_with_quotes_and_wildcards_is_plain_text() {
     let tmp = tempfile::tempdir().unwrap();
     let db = open(tmp.path());
