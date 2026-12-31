@@ -193,6 +193,8 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
   .cp-tbl.apps th:first-child, .cp-tbl.models th:first-child, .cp-tbl.models td { width: auto !important; }
   .cp-tbl.apps td { padding-left: 116px; }
   .cp-tbl.apps td::before { width: 104px; }
+  .cp-tbl.start td { padding-left: 144px; }
+  .cp-tbl.start td::before { width: 136px; }
 }
 @media (max-width: 460px) {
   .cp-plat { grid-template-columns: minmax(0, 1fr); }

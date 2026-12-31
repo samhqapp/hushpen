@@ -68,6 +68,7 @@ Hushpen tested these models on an Apple M4 Pro Mac. Each line gives the download
 - [Wispr Flow alternative](https://hushpen.samhq.app/wispr-flow-alternative)
 - [Superwhisper alternative](https://hushpen.samhq.app/superwhisper-alternative)
 - [MacWhisper alternative](https://hushpen.samhq.app/macwhisper-alternative)
+- [Hushpen vs Echophrase](https://hushpen.samhq.app/echophrase-alternative): the same recordings timed on the same Mac and the same Windows PC
 - [Aqua Voice alternative](https://hushpen.samhq.app/aqua-voice-alternative)
 - [Willow Voice alternative](https://hushpen.samhq.app/willow-voice-alternative)
 - [Benchmarks](https://hushpen.samhq.app/benchmarks) and [method](https://hushpen.samhq.app/benchmarks-method)
