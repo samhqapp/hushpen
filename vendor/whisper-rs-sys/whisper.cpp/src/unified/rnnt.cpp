@@ -59,7 +59,8 @@ std::vector<int32_t> rnnt_decode_frames(const PredictionNet& pred, const Joint& 
     // its own enc_proj row, so one graph scores up to kFrames frames at once. The
     // first non-blank frame among them emits; the columns after it are dropped.
     // Each GPU call is a short round trip. 4 beat 1, 8 and 16 on 1 and 30 min files.
-    constexpr int kFrames = 4;
+    // On the CPU there is no round trip, and 1 frame takes a ninth of the time of 4.
+    const int kFrames = joint.on_cpu() ? 1 : 4;
     std::vector<float> g_rep;
     int t = 0;
     int emitted = 0;   // tokens emitted at frame t so far

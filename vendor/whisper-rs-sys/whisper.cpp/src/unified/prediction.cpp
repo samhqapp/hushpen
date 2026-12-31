@@ -66,6 +66,26 @@ void PredictionNet::step(int32_t token_id, bool is_sos,
     const int H = H_;
     const int L = n_layers_;
 
+#ifdef HUSHPEN_CPU_DECODER
+    if (const hushpen_decoder_model* m = ml_.cpu_decoder()) {
+        hushpen_decoder_state s;
+        s.init(*m);
+        for (int l = 0; l < L; ++l) {
+            std::copy(in.h[l].begin(), in.h[l].end(), s.h.begin() + (size_t)l * H);
+            std::copy(in.c[l].begin(), in.c[l].end(), s.c.begin() + (size_t)l * H);
+        }
+        s.predict(*m, is_sos ? -1 : token_id);
+        out_state.h.resize(L);
+        out_state.c.resize(L);
+        for (int l = 0; l < L; ++l) {
+            out_state.h[l].assign(s.h.begin() + (size_t)l * H, s.h.begin() + (size_t)(l + 1) * H);
+            out_state.c[l].assign(s.c.begin() + (size_t)l * H, s.c.begin() + (size_t)(l + 1) * H);
+        }
+        g = std::move(s.pred);
+        return;
+    }
+#endif
+
     const float* embed_host = embed_table();
 
     // Layer-0 input: zeros for SOS, else the embedding row for token_id.

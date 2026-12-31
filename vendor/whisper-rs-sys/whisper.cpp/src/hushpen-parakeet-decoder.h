@@ -1,6 +1,6 @@
 #pragma once
-// The TDT predictor and joint of Parakeet as plain CPU code, for a model whose encoder runs on
-// Metal. A step is a few small matrix products: as a graph on the GPU most of its time is the
+// The transducer predictor and joint of Parakeet as plain CPU code, for a model whose encoder runs
+// on Metal. A step is a few small matrix products: as a graph on the GPU most of its time is the
 // round trip, and it takes the GPU away from the encoder of the next span.
 //
 // Keep the weights at full precision. With 8-bit rows the decoder skipped a whole clause of a
@@ -36,6 +36,9 @@ struct hushpen_decoder_model {
         hushpen_matrix ih, hh;
         const float * bias = nullptr;
     };
+    // Where a layer keeps its cell gate: [input, forget, output, cell] or, with 2,
+    // [input, forget, cell, output].
+    int cell_gate = 3;
     hushpen_matrix embed;
     std::vector<layer> layers;
     hushpen_matrix pred, net;
@@ -61,32 +64,38 @@ struct hushpen_decoder_state {
         std::fill(c.begin(), c.end(), 0.0f);
     }
 
-    // Advances the predictor on a token.
+    // Advances the predictor on a token. A negative one is the zero input before the first token.
     void predict(const hushpen_decoder_model & m, int token) {
         const int n = pred.size();
-        const float * in = m.embed.data + (size_t) token * m.embed.cols;
+        const float * in = token < 0 ? nullptr : m.embed.data + (size_t) token * m.embed.cols;
         for (size_t il = 0; il < m.layers.size(); ++il) {
             const auto & layer = m.layers[il];
             float * hl = h.data() + il * n;
             float * cl = c.data() + il * n;
             std::copy_n(layer.bias, 4 * n, gates.begin());
-            layer.ih.add_product(in, gates.data());
+            if (in) {
+                layer.ih.add_product(in, gates.data());
+            }
             layer.hh.add_product(hl, gates.data());
 
-            // The gates are packed as [input, forget, output, cell]; the first three take a
-            // sigmoid, which is (tanh(x / 2) + 1) / 2.
-            for (int i = 0; i < 3 * n; ++i) {
-                gates[i] *= 0.5f;
+            // All but the cell gate take a sigmoid, which is (tanh(x / 2) + 1) / 2.
+            float * g = gates.data();
+            float * cell = g + m.cell_gate * n;
+            float * output = g + (5 - m.cell_gate) * n;
+            for (int i = 0; i < 2 * n; ++i) {
+                g[i] *= 0.5f;
+            }
+            for (int i = 0; i < n; ++i) {
+                output[i] *= 0.5f;
             }
             const int n_gates = 4 * n;
-            vvtanhf(gates.data(), gates.data(), &n_gates);
-            const float * g = gates.data();
+            vvtanhf(g, g, &n_gates);
             for (int i = 0; i < n; ++i) {
-                cl[i] = 0.5f * ((g[n + i] + 1.0f) * cl[i] + (g[i] + 1.0f) * g[3 * n + i]);
+                cl[i] = 0.5f * ((g[n + i] + 1.0f) * cl[i] + (g[i] + 1.0f) * cell[i]);
             }
             vvtanhf(hl, cl, &n);
             for (int i = 0; i < n; ++i) {
-                hl[i] *= 0.5f * (g[2 * n + i] + 1.0f);
+                hl[i] *= 0.5f * (output[i] + 1.0f);
             }
             in = hl;
         }
