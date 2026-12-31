@@ -9,6 +9,9 @@
 
 ### Fixed
 
+- **Cleanup keeps a name after a filler,** as in "uh Will will send it", where it
+  dropped one of the two words. A sentence that opens with "Will will" still
+  loses one.
 - **Quiet recordings play at a normal loudness in History.** The file on disk
   stays as it was recorded.
 - **Noise reduction leaves a very quiet voice alone.** It took parts of the words
