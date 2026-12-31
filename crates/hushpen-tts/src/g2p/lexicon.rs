@@ -28,11 +28,14 @@ pub(crate) const CURRENCIES: [(char, &str, &str); 3] = [
 static US: OnceLock<Lexicon> = OnceLock::new();
 static GB: OnceLock<Lexicon> = OnceLock::new();
 
+type Reading = (Box<str>, Option<Box<str>>);
+
 /// One lexicon entry: phonemes, or phonemes by tag (`DEFAULT`, `VERB`, `NOUN`, `VBD`...), where
 /// a missing value means "spell it".
 enum Entry {
     One(Box<str>),
-    Tagged(HashMap<Box<str>, Option<Box<str>>>),
+    // Most words have a single reading. Keep the larger table out of their slots.
+    Tagged(Box<[Reading]>),
 }
 
 // By hand: serde's `untagged` buffers every value first and makes the load about 4 times slower.
@@ -51,11 +54,11 @@ impl<'de> Deserialize<'de> for Entry {
                 self,
                 mut map: M,
             ) -> Result<Entry, M::Error> {
-                let mut tagged = HashMap::new();
+                let mut tagged = Vec::new();
                 while let Some((tag, ps)) = map.next_entry()? {
-                    tagged.insert(tag, ps);
+                    tagged.push((tag, ps));
                 }
-                Ok(Entry::Tagged(tagged))
+                Ok(Entry::Tagged(tagged.into_boxed_slice()))
             }
         }
         de.deserialize_any(Visit)
@@ -215,8 +218,8 @@ impl Lexicon {
             for dict in [&mut golds, &mut silvers] {
                 if let Some(Entry::One(ps)) = dict.0.remove(word) {
                     let senses = [("DEFAULT", ps), (OTHER_SENSE, other.into())];
-                    let map = senses.map(|(tag, ps)| (tag.into(), Some(ps))).into();
-                    dict.0.insert(word.into(), Entry::Tagged(map));
+                    let map = senses.map(|(tag, ps)| (tag.into(), Some(ps)));
+                    dict.0.insert(word.into(), Entry::Tagged(Box::new(map)));
                 }
             }
         }
@@ -281,15 +284,15 @@ impl Lexicon {
             Some(Entry::One(ps)) => Some(ps.to_string()),
             Some(Entry::Tagged(map)) => {
                 let key = if ctx.is_some_and(|ctx| ctx.future_vowel.is_none())
-                    && map.contains_key("None")
+                    && reading(map, "None").is_some()
                 {
                     "None"
-                } else if map.contains_key(tag) {
+                } else if reading(map, tag).is_some() {
                     tag
                 } else {
                     parent_tag(tag)
                 };
-                match map.get(key) {
+                match reading(map, key) {
                     Some(value) => value.as_deref().map(str::to_owned),
                     None => entry_for(map, "DEFAULT"),
                 }
@@ -604,8 +607,16 @@ impl Lexicon {
     }
 }
 
-fn entry_for(map: &HashMap<Box<str>, Option<Box<str>>>, key: &str) -> Option<String> {
-    map.get(key).and_then(|v| v.as_deref().map(str::to_owned))
+// A few tags per word. As with a map insertion, the last value wins.
+fn reading<'a>(entries: &'a [Reading], key: &str) -> Option<&'a Option<Box<str>>> {
+    entries
+        .iter()
+        .rfind(|(tag, _)| tag.as_ref() == key)
+        .map(|(_, v)| v)
+}
+
+fn entry_for(entries: &[Reading], key: &str) -> Option<String> {
+    reading(entries, key).and_then(|v| v.as_deref().map(str::to_owned))
 }
 
 fn in_(tag: Tag, ctx: &Ctx) -> String {
@@ -724,6 +735,18 @@ fn restress(ps: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plain_reading_does_not_reserve_space_for_a_tag_table() {
+        assert!(size_of::<Entry>() <= 3 * size_of::<usize>());
+        let entry: Entry = serde_json::from_str(r#"{"DEFAULT":"one","VERB":null}"#).unwrap();
+        let Entry::Tagged(map) = entry else {
+            panic!("the tagged readings were lost");
+        };
+        assert_eq!(entry_for(&map, "DEFAULT").as_deref(), Some("one"));
+        assert_eq!(reading(&map, "VERB"), Some(&None));
+        assert_eq!(reading(&map, "NOUN"), None);
+    }
 
     #[test]
     fn stress_rules_match_misaki() {
