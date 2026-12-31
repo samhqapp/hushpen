@@ -1,0 +1,12 @@
+Optional Parakeet TDT 0.6B v3 encoder
+
+Original model by NVIDIA. Core ML conversion and six-bit quantization
+by Fluid Inference. Hushpen uses the compiled encoder without changes.
+The model is distributed separately.
+
+https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
+https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml/tree/7dd20fe6b1797d35f5e3307e8b1732d9a178edfe/Encoder.mlmodelc
+
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+See cc-by-4.0.txt for the license text.
