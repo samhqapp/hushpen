@@ -44,7 +44,7 @@ use std::time::Duration;
 pub const PAGE: usize = 50;
 /// The height of one list row. Every row has this height, so the list can leave out the rows
 /// that are far from the screen and stand in for them with space.
-pub const ROW_HEIGHT: f32 = 56.0;
+pub const ROW_HEIGHT: f32 = 44.0;
 /// How long a deleted transcript can come back.
 pub const UNDO_WINDOW: Duration = Duration::from_secs(8);
 /// How long the copy button says Copied.

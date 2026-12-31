@@ -271,7 +271,7 @@ impl MicBackend for OneMicrophone {
             id: "built-in".into(),
             name: "Built-in Microphone".into(),
             is_default: true,
-            ..InputDevice::default()
+            connection: Some(hushpen_audio::Connection::BuiltIn),
         }])
     }
 

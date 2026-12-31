@@ -255,6 +255,8 @@ impl Middle {
                     && over == next_over
                     && (text == next_text || *of == Ask::RECORDING_KEY)
             }
+            // With a word beside it the tick stands in another place.
+            (Middle::Tick(word), Middle::Tick(next_word)) => word.is_some() == next_word.is_some(),
             _ => std::mem::discriminant(self) == std::mem::discriminant(next),
         }
     }

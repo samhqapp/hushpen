@@ -20,6 +20,8 @@
 - **History shows the list and the text side by side**, with every stage we
   measured under the text: how long you waited, speech to text, cleanup, the
   network, the models, the kind of microphone and what ran them.
+- **The microphone of your computer is called "Built-in"** in every list, in place
+  of its long name.
 - **Save a timing report from History.** It has numbers and model names only, no
   text, sound, app names or dates. You read it first, then save it as a file or
   open a GitHub issue with it filled in. Hushpen never sends it by itself.

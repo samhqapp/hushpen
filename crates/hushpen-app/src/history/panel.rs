@@ -4,7 +4,7 @@
 
 use super::day;
 use super::{Answer, HEADING_HEIGHT, History, ROW_HEIGHT, STRIP_HEIGHT, Strip};
-use crate::theme::{self, BODY, Palette, StyledType, TOOLBAR_TITLE, radius, size, space};
+use crate::theme::{self, BODY, Palette, SMALL, StyledType, TOOLBAR_TITLE, radius, size, space};
 use crate::ui::{self, Kind, Notice};
 use crate::{hook, motion};
 use gpui_kit::TestSupportExt as _;
@@ -25,7 +25,7 @@ const TITLE_CHARS: usize = 160;
 const ROW_INSET: f32 = space::SM;
 /// The width of the reader for each point of the list. In the window of the default size, the
 /// buttons under the text then fit on one line.
-const READER_SHARE: f32 = 1.7;
+const READER_SHARE: f32 = 1.4;
 
 /// What the list shows for a row.
 pub fn title(row: &Row) -> String {
@@ -855,7 +855,6 @@ fn entry_row(
         }))
         .child(
             ui::text_column()
-                .gap(px(space::XXS))
                 .child(
                     ui::title(palette)
                         .id(hook::indexed("history", "name", index))
@@ -873,6 +872,7 @@ fn entry_row(
                         .id(hook::indexed("history", "meta", index))
                         .test_support()
                         .aria_label(meta.clone())
+                        .text_token(SMALL)
                         .font_features(tabular())
                         .child(meta),
                 ),
