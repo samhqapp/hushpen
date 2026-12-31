@@ -39,10 +39,6 @@ READ ALOUD
 - Choose Hushpen as the text-to-speech engine in Android's settings, and apps that read with the system voice use its voices.
 - The voices run on your device: Phonon 31M (72 MB, English), Kokoro 82M (191 MB, English) and NeuTTS Mini 1 (79 MB, 9 languages, needs your own Hugging Face account).
 
-NOTES AND MEETINGS
-- Record a thought or a meeting of up to two hours and get the text.
-- Optional speaker labels show who said what.
-
 SPEECH MODELS
 - Cohere Transcribe 2 Nano (504 MB): 14 languages, including Japanese, Chinese, Korean and Arabic.
 - Parakeet v3 Q4 (416 MB): English and 24 other European languages.
@@ -115,7 +111,7 @@ One [form](https://support.google.com/googleplay/android-developer/answer/107874
 | Online Models, after the person types in a server address: recordings or dictated text go to that server | Audio files > Voice or sound recordings, App activity > Other user-generated content | Collected, optional. App functionality. Not shared, because the person starts it and expects it |
 
 - Google does not say how to treat a server that the person chooses. The table takes the careful reading.
-- A paired computer gets audio, text, notes and history over an end-to-end encrypted connection. That is not collection.
+- A paired computer gets audio and text over an end-to-end encrypted connection. That is not collection.
 - Model downloads send no identifier or content.
 - The bundled ML Kit library would send usage statistics. The app's network policy blocks them (`NetworkPolicyTest`).
 - Encrypted in transit: yes. Online Models accepts only https.
@@ -125,8 +121,7 @@ One [form](https://support.google.com/googleplay/android-developer/answer/107874
 
 | Type | What it is for | What the video shows |
 | --- | --- | --- |
-| `microphone` | Records a voice note or a meeting that the person starts, also while another app is in front. A notice shows it, with Pause and Stop. | Home > Voice Note, go to another app, open the notice, Stop |
-| `dataSync` | Downloads a model that the person chose, and turns a finished recording into text. A notice shows the progress, with Cancel. | Models > Download, go to another app, open the notice |
+| `dataSync` | Downloads a model that the person chose. A notice shows the progress, with Cancel. | Models > Download, go to another app, open the notice |
 
 **AI-generated content:** Hushpen reads text aloud in the voices that come with its voice models. It cannot make a voice from a recording on Android. A voice that a person made with an earlier test version stays on that device until they delete it.
 

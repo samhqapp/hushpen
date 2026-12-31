@@ -103,12 +103,11 @@ Sources: [Wispr Flow](https://wisprflow.ai/pricing), [Aqua Voice](https://aquavo
 | Read text you select in another app | ✅ | ✅ | 🟠 X11 only | ✅ | ✅ Speak in the text menu, or the Share sheet |
 | Voice for the whole system | ❌ | ❌ | ❌ | ✅ | ✅ |
 | Make a voice from a recording | ✅ | ✅ | ✅ | ❌ | ❌ |
-| **Notes, meetings, history** | | | | | |
-| Voice notes and meetings | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Meetings and history** | | | | | |
+| Record meetings | ✅ | ✅ | ✅ | ❌ | ❌ |
 | Record the other side of a call | 🟠 macOS 14.6 or later | ✅ | 🟠 PipeWire or PulseAudio | ❌ | ❌ |
-| Labels for each speaker | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Labels for each speaker | ✅ | ✅ | ✅ | ❌ | ❌ |
 | Search and export history | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Encrypted sync of notes and history ⁵ | ✅ | ✅ | ✅ | 🟠 when you tap Sync | 🟠 when you tap Sync |
 | **Devices** | | | | | |
 | Use the models of a paired Linux computer | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Lend its models to other devices | ❌ | ❌ | ✅ separate host program | ❌ | ❌ |
@@ -119,7 +118,6 @@ Sources: [Wispr Flow](https://wisprflow.ai/pricing), [Aqua Voice](https://aquavo
 2. Kirinki Edit and S1-mini clean up dictation. Neither follows voice instructions. An iPhone or iPad needs Apple Intelligence, a paired computer or an online model for that. An Android phone needs a paired computer or an online model to edit in other apps. Its built-in model works only while Hushpen is on the screen.
 3. A phone needs enough memory for a cleanup model. A paired computer can do it instead.
 4. The maker asks you to accept its terms on Hugging Face before you download it.
-5. It needs a paired Linux computer to pass the notes along. That device cannot read them.
 
 Windows is an x64 preview. The iPhone and iPad app is not in the App Store yet. You can [build it](mobile/README.md).
 
