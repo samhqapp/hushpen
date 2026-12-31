@@ -79,7 +79,14 @@ pub fn clean(raw: &str, options: &Options) -> String {
     let tokens = apply_corrections(normalize(tokens));
     let tokens = scratch_that(tokens);
     let tokens = super::mic_test::restore_mic(normalize(tokens));
-    render(collapse_repeats(tokens)).replace(SPOKEN_INSIDE, "")
+    let mut tokens = collapse_repeats(tokens);
+    // The mark goes before `render`, which would not end a marked last word with a period.
+    for token in &mut tokens {
+        if let Tok::Word(word) = token {
+            word.retain(|c| c != SPOKEN_INSIDE);
+        }
+    }
+    render(tokens)
 }
 
 enum Spoken {

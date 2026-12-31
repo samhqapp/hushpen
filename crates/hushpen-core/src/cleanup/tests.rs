@@ -201,6 +201,7 @@ fn a_name_spoken_after_something_stays_and_a_stutter_goes() {
         ("the the report", "The report."),
         ("The the report", "The report."),
         ("uh The the report", "The report."),
+        ("I said Stop stop", "I said Stop."),
     ] {
         assert_eq!(on(heard), want);
     }
