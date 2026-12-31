@@ -1397,7 +1397,7 @@ mod button_tests {
             .read_with(cx, |models, _| models.talk_bar.clone());
         let flows = |cx: &mut TestAppContext| bar.read_with(cx, |bar, _| bar.flows());
         let later = |cx: &mut TestAppContext| {
-            cx.executor().advance_clock(Duration::from_millis(40));
+            cx.executor().advance_clock(Duration::from_millis(60));
             super::search_tests::render(cx, handle);
         };
         assert!(!flows(cx), "no motion");

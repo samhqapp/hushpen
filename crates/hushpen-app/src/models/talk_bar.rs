@@ -42,8 +42,9 @@ const FLOW: Duration = Duration::from_millis(2600);
 const PALE_FLOW: Duration = Duration::from_millis(4200);
 /// How much of the accent the pale wave has.
 const PALE: f32 = 0.42;
-/// The time between two frames of the flow. It is slow, so 30 a second are enough.
-const FRAME: Duration = Duration::from_millis(33);
+/// The time between two frames of the flow. Each one draws the whole window again, and at 20 a
+/// second a wave moves about one point, so more would cost work that nobody sees.
+const FRAME: Duration = Duration::from_millis(50);
 
 /// The nudge starts this long after the bar first shows.
 const NUDGE_WAIT: Duration = Duration::from_millis(500);
