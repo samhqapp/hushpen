@@ -5,6 +5,7 @@
 #include <vector>
 #include <unordered_map>
 #include <cstdint>
+#include "../hushpen-parakeet-decoder.h"
 struct ggml_tensor;
 struct ggml_context;
 struct gguf_context;
@@ -184,7 +185,18 @@ public:
     // Owned here so cached repacked weights die with the loader that owns the
     // tensors they were built from.
     std::shared_ptr<void>& ternary_store() const { return ternary_store_; }
+#ifdef HUSHPEN_CPU_DECODER
+    // Hushpen: the predictor and joint for the CPU, when the other weights are on Metal.
+    const hushpen_decoder_model* cpu_decoder() const { return host_ctx_ ? &cpu_decoder_ : nullptr; }
+#endif
 private:
+#ifdef HUSHPEN_CPU_DECODER
+    // Copies the predictor and joint into host_ctx_ as F32 and adds them to `map`.
+    bool make_cpu_decoder(std::unordered_map<std::string, ggml_tensor*>& map);
+    hushpen_decoder_model cpu_decoder_;
+    std::vector<std::vector<float>> cpu_decoder_bias_;   // one per LSTM layer
+    ggml_context* host_ctx_ = nullptr;
+#endif
     bool parse_config(const KvView& kv);
     mutable std::shared_ptr<void> ternary_store_;
     ParakeetConfig cfg_;

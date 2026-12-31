@@ -210,6 +210,10 @@ impl AsrEngine for Unified {
         progress: &mut dyn FnMut(f32),
     ) -> Result<Transcript, EngineError> {
         let lang = language(options, self.english_only)?;
+        #[allow(non_snake_case)]
+        let WINDOW = std::env::var("TMP_WINDOW").map_or(WINDOW, |s| {
+            s.parse::<usize>().unwrap() * windows::SAMPLE_RATE
+        });
         let mut input = Windows::sized(source, WINDOW, OVERLAP);
         let mut segments = windows::Join::default();
         let mut resume = false;
