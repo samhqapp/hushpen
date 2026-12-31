@@ -1,27 +1,27 @@
-// The charts of the Benchmarks page. Every number is from hushpen/site/public/benchmarks.html (24 December 2026)
-// and assets/models.json (file sizes). D.<name>(el, params, helpers), the same contract as demos.js.
+// The charts of the Benchmarks page. Every number is from hushpen/site/public/benchmarks.html (24 December 2026).
+// D.<name>(el, params, helpers), the same contract as demos.js.
 window.BENCH = {
   x: ['5 s', '15 s', '30 s', '1 min', '2 min', '5 min', '10 min', '30 min'],
-  // name, model, ours, seconds for each length above, words right out of 100, download in MB, label side [Speed, Size], label on a phone
+  // name, model, ours, seconds for each length above, words right out of 100, label side, label on a phone
   apps: [
-    ['Hushpen C Nano', 'Cohere Transcribe 2 Nano', 1, [.1, .22, .41, .69, 1.35, 3.09, 6.21, 18.33], 94.2, 504, 'rb', 1],
-    ['Hushpen C', 'Cohere Transcribe 2', 1, null, 94.6, 1250, 'bt', 0, 1.14],
-    ['Hushpen N', 'Nemotron Unified', 1, [.07, .16, .33, .8, 1.62, 3.84, 7.8, 23.05], 94.5, 939, 'tb', 0],
-    ['Hushpen P', 'Parakeet v3', 1, [.06, .14, .26, .57, 1.17, 2.89, 5.65, 16.99], 93.6, 416, 'bb', 0],
-    ['Hushpen P Mini', 'Parakeet TDT-CTC 110M', 1, null, 93.8, 178, 'tt', 0, .42],
-    ['Hushpen Turbo', 'Whisper Large v3 Turbo', 1, [1.16, 1.35, 1.96, 2.76, 5.59, 11.09, 21.13, 64.78], 95, 574, 'tt', 1],
-    ['Hushpen Small', 'Whisper Small', 1, [.33, .54, .95, 1.51, 2.94, 6.29, 11.59, 34.55], 75.4, 190, 'tt', 1],
-    ['Hushpen Base', 'Whisper Base', 1, null, 71.5, 60, 'tt', 1, .66],
-    ['MacWhisper', 'Whisper Turbo', 0, [1.26, 1.73, 2.96, 4.95, 8.22, 17.37, 32.8, 95.49], 95, 0, 'b', 1],
-    ['VoiceInk', 'Whisper Turbo', 0, [1.62, 1.76, 2.25, 4.34, 8.16, 22.34, 32.22, 94.17], 92.1, 0, 'b', 1],
-    ['Buzz', 'Whisper Turbo', 0, [13.3, 13.1, 14.16, 15.36, 17.37, 22.43, 31.93, 69.03], 95.1, 0, 't', 1],
-    ['FluidVoice', 'Parakeet v3', 0, [.09, .12, .21, .37, .66, 1.53, 2.82, 8.46], 93.5, 0, 'b', 1],
-    ['Handy', 'Parakeet Unified English', 0, [.06, .12, .23, .5, 1.15, 4.28, 13.86, null], 94.7, 0, 't', 1],
-  ].map(([n, m, us, t, acc, mb, side, phone, one]) => ({ n, m, us, t, acc, mb, side, phone, s1: one ?? t[3] })),
+    ['Hushpen C Nano', 'Cohere Transcribe 2 Nano', 1, [.1, .22, .41, .69, 1.35, 3.09, 6.21, 18.33], 94.2, 'r', 1],
+    ['Hushpen C', 'Cohere Transcribe 2', 1, null, 94.6, 'b', 0, 1.14],
+    ['Hushpen N', 'Nemotron Unified', 1, [.07, .16, .33, .8, 1.62, 3.84, 7.8, 23.05], 94.5, 't', 0],
+    ['Hushpen P', 'Parakeet v3', 1, [.06, .14, .26, .57, 1.17, 2.89, 5.65, 16.99], 93.6, 'b', 0],
+    ['Hushpen P Mini', 'Parakeet TDT-CTC 110M', 1, null, 93.8, 't', 0, .42],
+    ['Hushpen Turbo', 'Whisper Large v3 Turbo', 1, [1.16, 1.35, 1.96, 2.76, 5.59, 11.09, 21.13, 64.78], 95, 't', 1],
+    ['Hushpen Small', 'Whisper Small', 1, [.33, .54, .95, 1.51, 2.94, 6.29, 11.59, 34.55], 75.4, 't', 1],
+    ['Hushpen Base', 'Whisper Base', 1, null, 71.5, 't', 1, .66],
+    ['MacWhisper', 'Whisper Turbo', 0, [1.26, 1.73, 2.96, 4.95, 8.22, 17.37, 32.8, 95.49], 95, 'b', 1],
+    ['VoiceInk', 'Whisper Turbo', 0, [1.62, 1.76, 2.25, 4.34, 8.16, 22.34, 32.22, 94.17], 92.1, 'b', 1],
+    ['Buzz', 'Whisper Turbo', 0, [13.3, 13.1, 14.16, 15.36, 17.37, 22.43, 31.93, 69.03], 95.1, 't', 1],
+    ['FluidVoice', 'Parakeet v3', 0, [.09, .12, .21, .37, .66, 1.53, 2.82, 8.46], 93.5, 'b', 1],
+    ['Handy', 'Parakeet Unified English', 0, [.06, .12, .23, .5, 1.15, 4.28, 13.86, null], 94.7, 't', 1],
+  ].map(([n, m, us, t, acc, side, phone, one]) => ({ n, m, us, t, acc, side, phone, s1: one ?? t[3] })),
 };
 (() => {
   const D = window.DEMOS ??= {}, { x: LEN, apps: A } = window.BENCH, by = (n) => A.find((a) => a.n === n);
-  const sec = (v) => (v < 10 ? v.toFixed(2) : v.toFixed(1)) + ' s', size = (mb) => mb >= 1000 ? (mb / 1000).toFixed(2) + ' GB' : mb + ' MB';
+  const sec = (v) => (v < 10 ? v.toFixed(2) : v.toFixed(1)) + ' s';
   const seg = (label, items, on) => `<div class="seg" role="group" aria-label="${label}">${items.map(([v, t]) => `<button type="button" data-v="${v}" aria-pressed="${v === on}">${t}</button>`).join('')}</div>`;
   const onSeg = (s, f) => s.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; s.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b)); f(b.dataset.v); });
   const LOWER = '<span class="coral">Lower is better.</span>';
@@ -35,49 +35,46 @@ window.BENCH = {
     return p.map(([x, y], i) => { if (!i) return `M${x} ${y}`; const h = (x - p[i - 1][0]) / 3; return `C${p[i - 1][0] + h} ${p[i - 1][1] + m[i - 1] * h} ${x - h} ${y - m[i] * h} ${x} ${y}`; }).join('');
   };
 
-  // 1. Accuracy against speed or download size. The line joins the Hushpen models that no other Hushpen model beats on both.
+  // 1. Accuracy against speed. The line joins the Hushpen models that no other Hushpen model beats on both.
   D.pareto = (el) => {
-    let mode = 'speed', all = true, dots = [];
-    el.innerHTML = `<h3 class="vz-t">Accuracy compared with speed and download size</h3><div class="vz-h">${seg('Compare accuracy with', [['speed', 'Speed'], ['size', 'Download size']], mode)}${seg('Apps shown', [['all', 'All apps'], ['us', 'Hushpen only']], 'all')}</div>
-      <p class="vz-y">Words right out of 100. Higher is better.</p><div class="vz-b"><svg></svg><div class="vz-tip" role="status" hidden></div></div><p class="vz-x"></p>
-      <p class="vz-k"><span class="k-front">The best Hushpen models for their speed or size</span><span class="k-us">Other Hushpen models</span><span class="k-them">Other apps</span><span class="k-best"></span></p><p class="note vz-n"></p>`;
-    const [s1, s2] = el.querySelectorAll('.seg'), box = el.querySelector('.vz-b'), svg = el.querySelector('svg'), tip = el.querySelector('.vz-tip');
+    let all = true, dots = [];
+    el.innerHTML = `<div class="vz-h"><h3>Accuracy and speed of each model</h3>${seg('Apps shown', [['all', 'All apps'], ['us', 'Hushpen only']], 'all')}</div>
+      <p class="vz-y">Words right out of 100. Higher is better.</p><div class="vz-b"><svg></svg><div class="vz-tip" role="status" hidden></div></div><p class="vz-x">Seconds to transcribe 1 minute of talk. ${LOWER}</p>
+      <p class="vz-k"><span class="k-front">The best Hushpen models for their speed</span><span class="k-us">Other Hushpen models</span><span class="k-them">Other apps</span><span class="k-best">Best balance: 94 or more words right, in under 1 second</span></p><p class="note vz-n">Hushpen Small and Hushpen Base get 75.4 and 71.5 of 100 words right, below the range of this chart.</p>`;
+    const s = el.querySelector('.seg'), box = el.querySelector('.vz-b'), svg = el.querySelector('svg'), tip = el.querySelector('.vz-tip');
     const draw = () => {
-      const W = box.clientWidth, slim = W < 620, H = slim ? 400 : 480, L = 34, Rr = 12, T = 26, B = 34, speed = mode === 'speed';
-      const [x0, x1, ticks] = speed ? [.3, 20, [.5, 1, 2, 4, 8, 16]] : [48, 1700, [60, 125, 250, 500, 1000]], y0 = 91.5, y1 = 95.4;
-      const X = (v) => L + Math.log(v / x0) / Math.log(x1 / x0) * (W - L - Rr), Y = (v) => H - B - (v - y0) / (y1 - y0) * (H - T - B), val = (a) => speed ? a.s1 : a.mb;
-      const show = A.filter((a) => a.us || (speed && all)), low = (a) => a.acc < y0;
-      let best = 0; const front = A.filter((a) => a.us).sort((a, b) => val(a) - val(b)).filter((a) => a.acc > best && (best = a.acc)), P = front.map((a) => [X(val(a)), Y(a.acc)]), end = P.at(-1);
+      const W = box.clientWidth, slim = W < 620, H = slim ? 400 : 480, L = 34, Rr = 12, T = 26, B = 34;
+      const x0 = .3, x1 = 20, ticks = [.5, 1, 2, 4, 8, 16], y0 = 91.5, y1 = 95.4;
+      const X = (v) => L + Math.log(v / x0) / Math.log(x1 / x0) * (W - L - Rr), Y = (v) => H - B - (v - y0) / (y1 - y0) * (H - T - B);
+      const show = A.filter((a) => a.us || all), low = (a) => a.acc < y0;
+      let best = 0; const front = A.filter((a) => a.us).sort((a, b) => a.s1 - b.s1).filter((a) => a.acc > best && (best = a.acc)), P = front.map((a) => [X(a.s1), Y(a.acc)]), end = P.at(-1);
       const line = P.map((p, i) => (i ? 'L' : 'M') + p.join(' ')).join('');
-      dots = show.map((a) => ({ a, x: X(val(a)), y: low(a) ? H - B - 8 : Y(a.acc) }));
-      // The best corner: 94 or more words right, in under 1 second or under 1 GB.
-      const bx = L + 6, bw = X(speed ? 1 : 1000) - bx, best94 = `<g class="best"><rect x="${bx}" y="${T - 6}" width="${bw}" height="${Y(94) - T + 6}" rx="${slim ? 12 : 18}"/><text x="${bx + (slim ? 10 : 16)}" y="${T + 14}">${slim ? 'Best' : bw < 220 ? 'Best balance' : `Best balance: ${speed ? 'fast' : 'small'} &amp; accurate`}</text></g>`;
+      dots = show.map((a) => ({ a, x: X(a.s1), y: low(a) ? H - B - 8 : Y(a.acc) }));
+      // The best corner: 94 or more words right, in under 1 second.
+      const bx = L + 6, bw = X(1) - bx, best94 = `<g class="best"><rect x="${bx}" y="${T - 6}" width="${bw}" height="${Y(94) - T + 6}" rx="${slim ? 12 : 18}"/><text x="${bx + (slim ? 10 : 16)}" y="${T + 14}">${slim ? 'Best' : bw < 220 ? 'Best balance' : 'Best balance: fast &amp; accurate'}</text></g>`;
       svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
       svg.innerHTML = `<defs><linearGradient id="vz-front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#10b981" stop-opacity=".2"/><stop offset=".55" stop-color="#10b981" stop-opacity=".07"/><stop offset="1" stop-color="#10b981" stop-opacity="0"/></linearGradient><clipPath id="vz-clip"><rect x="${L}" y="0" width="${W - L - Rr}" height="${H - B}"/></clipPath></defs>
-        <g class="grid">${[92, 93, 94, 95].map((v) => `<line x1="${L}" x2="${W - Rr}" y1="${Y(v)}" y2="${Y(v)}"/><text x="0" y="${Y(v) + 5}">${v}</text>`).join('')}${ticks.map((v) => `<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H - B}"/><text x="${X(v)}" y="${H - 10}" text-anchor="middle">${speed ? v + ' s' : size(v).replace('.00', '')}</text>`).join('')}</g>
+        <g class="grid">${[92, 93, 94, 95].map((v) => `<line x1="${L}" x2="${W - Rr}" y1="${Y(v)}" y2="${Y(v)}"/><text x="0" y="${Y(v) + 5}">${v}</text>`).join('')}${ticks.map((v) => `<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H - B}"/><text x="${X(v)}" y="${H - 10}" text-anchor="middle">${v} s</text>`).join('')}</g>
         <g clip-path="url(#vz-clip)"><path d="${line}L${W - Rr} ${end[1]}L${W - Rr} ${H - B}L${P[0][0]} ${H - B}Z" fill="url(#vz-front)"/></g>${best94}
         <g clip-path="url(#vz-clip)"><path class="front" d="${line}"/><path class="front more" d="M${end.join(' ')}H${W - Rr}"/></g>
         ${dots.map(({ a, x, y }, i) => {
-          const side = low(a) ? 't' : a.side[speed ? 0 : 1] || a.side[0], text = low(a) ? `${slim ? '' : a.n + ' '}${a.acc} ↓` : a.n, half = text.length * 3.7;
+          const side = low(a) ? 't' : a.side, text = low(a) ? `${slim ? '' : a.n + ' '}${a.acc} ↓` : a.n, half = text.length * 3.7;
           const lx = side === 'r' ? x + 12 : Math.max(half, Math.min(W - half, x)), ly = side === 'r' ? y + 5 : side === 't' ? y - 13 : y + 24;
-          return `<g class="pt ${a.us ? 'us' : 'them'}${front.includes(a) ? ' lead' : ''}${low(a) ? ' low' : ''}" data-i="${i}" tabindex="0" role="img" aria-label="${a.n}, ${a.m}: ${a.acc} words right out of 100, ${speed ? sec(a.s1) + ' for 1 minute of talk' : size(a.mb) + ' download'}"><circle class="hit" cx="${x}" cy="${y}" r="13"/><circle cx="${x}" cy="${y}" r="${a.us ? 6.5 : 6}"/>${slim && !a.phone ? '' : `<text x="${lx}" y="${ly}" text-anchor="${side === 'r' ? 'start' : 'middle'}">${text}</text>`}</g>`;
+          return `<g class="pt ${a.us ? 'us' : 'them'}${front.includes(a) ? ' lead' : ''}${low(a) ? ' low' : ''}" data-i="${i}" tabindex="0" role="img" aria-label="${a.n}, ${a.m}: ${a.acc} words right out of 100, ${sec(a.s1)} for 1 minute of talk"><circle class="hit" cx="${x}" cy="${y}" r="13"/><circle cx="${x}" cy="${y}" r="${a.us ? 6.5 : 6}"/>${slim && !a.phone ? '' : `<text x="${lx}" y="${ly}" text-anchor="${side === 'r' ? 'start' : 'middle'}">${text}</text>`}</g>`;
         }).join('')}`;
-      el.querySelector('.vz-x').innerHTML = speed ? `Seconds to transcribe 1 minute of talk. ${LOWER}` : `Download size of the model. <span class="coral">Smaller is better.</span>`;
-      el.querySelector('.k-best').textContent = `Best balance: 94 or more words right, ${speed ? 'in under 1 second' : 'in a download under 1 GB'}`;
-      el.querySelector('.vz-n').textContent = speed ? 'Hushpen Small and Hushpen Base get 75.4 and 71.5 of 100 words right, below the range of this chart.' : 'We did not measure the download size of the other apps. Hushpen Small and Hushpen Base are below the range of this chart.';
-      el.querySelectorAll('.k-them').forEach((k) => { k.classList.toggle('off', !speed || !all); });
-      s2.classList.toggle('off', !speed); s2.querySelectorAll('button').forEach((b) => { b.disabled = !speed; }); hide();
+      el.querySelectorAll('.k-them').forEach((k) => { k.classList.toggle('off', !all); });
+      hide();
     };
     const hide = () => { tip.hidden = true; svg.querySelectorAll('.pt.on').forEach((g) => g.classList.remove('on')); };
     const point = (i) => {
       hide(); const { a, x, y } = dots[i]; svg.querySelector(`[data-i="${i}"]`).classList.add('on');
-      tip.innerHTML = `<b>${a.n}</b><small>${a.m}</small><dl><div><dt>Words right</dt><dd>${a.acc.toFixed(1)} of 100</dd></div><div><dt>1 minute of talk</dt><dd>${sec(a.s1)}</dd></div>${a.mb ? `<div><dt>Download</dt><dd>${size(a.mb)}</dd></div>` : ''}</dl>`;
+      tip.innerHTML = `<b>${a.n}</b><small>${a.m}</small><dl><div><dt>Words right</dt><dd>${a.acc.toFixed(1)} of 100</dd></div><div><dt>1 minute of talk</dt><dd>${sec(a.s1)}</dd></div></dl>`;
       tip.hidden = false; placeTip(tip, box, x, y);
     };
     const near = (e) => { const r = svg.getBoundingClientRect(), d = dots.map((p) => Math.hypot(p.x - e.clientX + r.left, p.y - e.clientY + r.top)), i = d.indexOf(Math.min(...d)); if (d[i] < 34) point(i); else hide(); };
     svg.addEventListener('pointermove', near); svg.addEventListener('pointerdown', near); svg.addEventListener('pointerleave', (e) => e.pointerType === 'mouse' && hide());
     svg.addEventListener('focusin', (e) => { const g = e.target.closest('.pt'); if (g?.matches(':focus-visible')) point(+g.dataset.i); }); svg.addEventListener('focusout', hide);
-    onSeg(s1, (v) => { mode = v; draw(); }); onSeg(s2, (v) => { all = v === 'all'; draw(); }); fit(box, draw);
+    onSeg(s, (v) => { all = v === 'all'; draw(); }); fit(box, draw);
   };
 
   // 2. Two areas on top of each other: a Hushpen model and one other app, for every recording length.
