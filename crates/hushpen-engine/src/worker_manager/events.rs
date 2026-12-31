@@ -159,6 +159,9 @@ impl<P: Protocol> Manager<P> {
         let Some(inflight) = self.inflight.remove(&job) else {
             return;
         };
+        if let (Some(running), Outcome::Done(_)) = (self.running.as_mut(), &outcome) {
+            running.worked = true;
+        }
         // The user asked to stop this job, so a result that raced the cancel is dropped.
         let outcome = if inflight.cancel_deadline.is_some() && matches!(outcome, Outcome::Done(_)) {
             Outcome::Cancelled

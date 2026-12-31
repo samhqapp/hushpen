@@ -137,6 +137,7 @@ impl Manager {
             Cmd::Restart if !self.spec.is_remote() => {
                 self.current = None;
                 self.held_back = None;
+                self.cpu_only = false;
                 self.down("device changed", super::Restart::Now);
             }
             Cmd::Park if matches!(self.spec, crate::Link::Child(_)) => self.parked = true,

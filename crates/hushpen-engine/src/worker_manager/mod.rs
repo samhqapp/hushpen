@@ -53,7 +53,7 @@ pub(crate) fn spawn<P: Protocol>(setup: Setup<P>) -> JoinHandle<()> {
 }
 
 /// How the next start is timed after the child went down.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Restart {
     /// After the backoff delay: the child crashed or hung.
     Backoff,
@@ -65,6 +65,9 @@ struct Running {
     child: Option<Child>,
     stdin: Box<dyn Write + Send>,
     spawned: Instant,
+    start: crate::gpu_pick::Start,
+    /// It finished a job, so its device works.
+    worked: bool,
     ready: bool,
     /// This child has been told which model to use.
     configured: bool,
@@ -120,6 +123,8 @@ struct Manager<P: Protocol> {
     gpu: bool,
     unloaded: Option<UnloadReason>,
     restarts: u32,
+    /// The GPU worker crashed before its first job: later ones run on the CPU.
+    cpu_only: bool,
     stopped: bool,
 }
 
@@ -149,6 +154,7 @@ impl<P: Protocol> Manager<P> {
             gpu: false,
             unloaded: None,
             restarts: 0,
+            cpu_only: false,
             stopped: false,
         }
     }

@@ -3,6 +3,7 @@
 use super::{ChildEvent, Manager, Msg, Restart, Running};
 use crate::client::Failure;
 use crate::engine_log::{EngineLog, Level};
+use crate::gpu_pick::Start;
 use crate::worker::{Outcome, Protocol, Reply};
 use hushpen_core::protocol::write_json;
 use serde_json::Value;
@@ -20,7 +21,7 @@ impl<P: Protocol> Manager<P> {
 
     pub(super) fn start_child(&mut self) {
         self.next_start = None;
-        let connection = match self.spec.open() {
+        let connection = match self.spec.open(self.cpu_only) {
             Ok(connection) => connection,
             // A cancelled in-process load can still be unwinding. It owns the only
             // model slot until it exits. Waiting for it is not a crash.
@@ -41,6 +42,7 @@ impl<P: Protocol> Manager<P> {
             mut stdin,
             stdout,
             stderr,
+            start,
         } = connection;
         let now = Instant::now();
         self.log.write(
@@ -54,6 +56,8 @@ impl<P: Protocol> Manager<P> {
             child,
             stdin,
             spawned: now,
+            start,
+            worked: false,
             ready: false,
             configured: false,
             last_pong: now,
@@ -106,6 +110,9 @@ impl<P: Protocol> Manager<P> {
         // A caller released below must not read the dead child's pid as the live worker.
         self.publish();
         self.generation += 1;
+        // A driver that passed the probe but fails a real model costs speed, not cleanup.
+        self.cpu_only |=
+            restart == Restart::Backoff && running.start == Start::Picked && !running.worked;
         let pid = running.child.as_ref().map_or(0, std::process::Child::id);
         let uptime = running.spawned.elapsed();
         if let Some(child) = running.child.as_mut() {

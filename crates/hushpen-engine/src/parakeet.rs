@@ -295,6 +295,15 @@ impl AsrEngine for ParakeetEngine {
         Some(&self.detector)
     }
 
+    /// Past the speech detector, which finds no words in the sound, and on each decoder.
+    fn warm_up(&mut self) -> Result<(), EngineError> {
+        let sound = crate::asr::warm_up_sound();
+        for decoder in &mut self.decoders {
+            decoder.decode(&sound, &CancelFlag::new())?;
+        }
+        Ok(())
+    }
+
     fn page_out(&mut self) -> std::io::Result<u64> {
         crate::pageout::page_out(&self.weights)
     }

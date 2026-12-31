@@ -3,6 +3,7 @@
 use super::{ChildEvent, Manager, Msg, Restart, Running};
 use crate::client::{Failure, JobOutcome};
 use crate::engine_log::{EngineLog, Level};
+use crate::gpu_pick::Start;
 use hushpen_core::error;
 use hushpen_core::protocol::{Event, PROTOCOL_VERSION, Request, read_frame, write_json};
 use std::io::{BufRead, BufReader, Read};
@@ -19,7 +20,7 @@ impl Manager {
 
     pub(super) fn start_child(&mut self) {
         self.next_start = None;
-        let connection = match self.spec.open() {
+        let connection = match self.spec.open(self.cpu_only) {
             Ok(connection) => connection,
             Err(failure) => {
                 let delay = self.backoff.next_delay(Duration::ZERO);
@@ -39,6 +40,7 @@ impl Manager {
             mut stdin,
             stdout,
             stderr,
+            start,
         } = connection;
         let now = Instant::now();
         self.log.write(
@@ -58,6 +60,8 @@ impl Manager {
             child,
             stdin,
             spawned: now,
+            start,
+            worked: false,
             ready: false,
             last_pong: now,
             next_ping: now,
@@ -102,6 +106,9 @@ impl Manager {
         // A caller released below must not read the dead child's pid as the live engine.
         self.publish();
         self.generation += 1;
+        // A driver that passed the probe but fails a real model costs speed, not dictation.
+        self.cpu_only |=
+            restart == Restart::Backoff && running.start == Start::Picked && !running.worked;
         let pid = running.child.as_ref().map_or(0, std::process::Child::id);
         let uptime = running.spawned.elapsed();
         if let Some(child) = running.child.as_mut() {

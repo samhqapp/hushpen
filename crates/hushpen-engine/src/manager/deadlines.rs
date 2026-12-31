@@ -4,6 +4,7 @@
 use super::{Manager, Restart};
 use crate::client::{Failure, JobOutcome};
 use crate::engine_log::Level;
+use crate::gpu_pick::Start;
 use hushpen_core::error;
 use hushpen_core::protocol::Request;
 use std::collections::VecDeque;
@@ -53,6 +54,13 @@ impl Manager {
             return;
         }
         if self.idle_without_ping() {
+            return;
+        }
+        let idle =
+            self.sent_loads.is_empty() && self.inflight.is_empty() && self.pending.is_empty();
+        if running.start == Start::Early && idle && crate::gpu_pick::can_move() {
+            // The new child loads the same model, now on the GPU.
+            self.down("the GPU is measured", Restart::Now);
             return;
         }
         if now.duration_since(running.last_pong) >= self.timing.pong_timeout {

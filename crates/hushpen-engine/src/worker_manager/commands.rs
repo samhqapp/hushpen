@@ -68,6 +68,7 @@ impl<P: Protocol> Manager<P> {
             Cmd::Restart if !self.spec.is_remote() => {
                 self.model = None;
                 self.current = None;
+                self.cpu_only = false;
                 self.down("device changed", super::Restart::Now);
             }
             Cmd::Restart | Cmd::Shutdown => {}

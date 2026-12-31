@@ -51,7 +51,7 @@ pub(crate) fn spawn(setup: Setup) -> JoinHandle<()> {
 }
 
 /// How the next start is timed after the child went down.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Restart {
     /// After the backoff delay: the child crashed or hung.
     Backoff,
@@ -63,6 +63,9 @@ struct Running {
     child: Option<Child>,
     stdin: Box<dyn Write + Send>,
     spawned: Instant,
+    start: crate::gpu_pick::Start,
+    /// It finished a job, so its device works.
+    worked: bool,
     ready: bool,
     last_pong: Instant,
     next_ping: Instant,
@@ -119,6 +122,8 @@ struct Manager {
     model: Option<String>,
     gpu: bool,
     restarts: u32,
+    /// The GPU worker crashed before its first job: later ones run on the CPU.
+    cpu_only: bool,
     /// Why the restart reload of `current` waits, until a load or an unload.
     held_back: Option<String>,
     stopped: bool,
@@ -149,6 +154,7 @@ impl Manager {
             model: None,
             gpu: false,
             restarts: 0,
+            cpu_only: false,
             held_back: None,
             stopped: setup.parked,
             parked: setup.parked,

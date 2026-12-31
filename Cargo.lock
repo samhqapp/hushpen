@@ -3934,6 +3934,7 @@ dependencies = [
  "tinyasr",
  "whisper-rs",
  "whisper-rs-sys",
+ "windows 0.62.2",
 ]
 
 [[package]]

@@ -514,7 +514,15 @@ impl Worker {
             // Before: a just downloaded or hashed model fills the cache the GPU buffer needs.
             crate::pageout::drop_file_cache(&model.path);
         }
-        let engine = match (self.loader)(&model.path, options) {
+        // Metal keeps its compiled shaders, so only the other GPU builds warm up.
+        let load = || {
+            let mut engine = (self.loader)(&model.path, options)?;
+            if cfg!(any(feature = "vulkan", feature = "cuda")) && engine.gpu_in_use() {
+                engine.warm_up()?;
+            }
+            Ok(engine)
+        };
+        let engine = match load() {
             // A GPU that loads but fails a model (driver, memory, a missing shader) costs speed,
             // not the model: load again on the CPU.
             Err(problem) if options.gpu => {

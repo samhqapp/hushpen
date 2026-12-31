@@ -5,7 +5,8 @@
 //! and on the CPU. The fastest wins; the CPU wins when it is faster than every GPU. The pick is
 //! saved under the GPU list (and the app version), so later starts reuse it. Speech and cleanup
 //! workers then see only the winner, or run on the CPU. A GPU whose probe fails or crashes is
-//! skipped, so a broken driver ends up on the CPU.
+//! skipped, so a broken driver ends up on the CPU. A worker that cannot wait for the measurement
+//! starts on the CPU and moves to the GPU when it is idle.
 //!
 //! A host owner can override the pick with one GPU or the CPU ([`set_choice`]); workers started
 //! after that run there.
@@ -31,6 +32,9 @@ const VISIBLE: &str = if cfg!(feature = "cuda") {
 const MAX_GPUS: usize = 8;
 /// One probe compiles its shaders the first time; a hung driver must not hold the app.
 const PROBE_WAIT: Duration = Duration::from_secs(60);
+/// How long a worker start waits for the first measurement. After it, the worker runs on the CPU,
+/// so a slow driver does not hold back a dictation.
+const FIRST_WAIT: Duration = Duration::from_secs(3);
 
 /// Where the workers run.
 #[derive(Debug, Clone, PartialEq)]
@@ -77,21 +81,65 @@ pub fn configure(asr: PathBuf) {
     let _ = ASR.set(asr);
 }
 
-/// The environment a model worker starts with. The first call measures (a few seconds, once
-/// per GPU list) and blocks other callers until the pick is made.
-pub fn worker_env() -> Vec<(&'static str, String)> {
-    if !cfg!(any(feature = "vulkan", feature = "cuda")) || crate::gpu_disabled_by_env() {
-        return Vec::new();
-    }
-    let Some(measured) = measured() else {
-        return Vec::new();
-    };
-    match lock_choice()
-        .clone()
-        .unwrap_or_else(|| measured.pick.clone())
+/// The device a model worker starts on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Start {
+    /// The CPU, or the one GPU of a build that picks none (Metal).
+    #[default]
+    Fixed,
+    /// The CPU, only because the measurement was not done: see [`can_move`].
+    Early,
+    /// The picked GPU. When this worker crashes before its first job, the next one uses the CPU.
+    Picked,
+}
+
+/// The environment and the device of a model worker.
+pub(crate) type WorkerEnv = (Vec<(&'static str, String)>, Start);
+
+/// The environment a model worker starts with. The first call starts the measurement (once per
+/// GPU list) and waits for it up to [`FIRST_WAIT`]. `cpu` keeps this worker off the GPU.
+pub(crate) fn worker_env(cpu: bool) -> WorkerEnv {
+    if !cfg!(any(feature = "vulkan", feature = "cuda"))
+        || crate::gpu_disabled_by_env()
+        || ASR.get().is_none()
     {
-        Pick::Gpu { index, .. } => vec![(VISIBLE, index.to_string())],
-        Pick::Cpu => vec![("HUSHPEN_DISABLE_GPU", "1".to_owned())],
+        return WorkerEnv::default();
+    }
+    if cpu {
+        return env_for(Some(Pick::Cpu));
+    }
+    let choice = lock_choice().clone();
+    let pick = choice.or_else(|| measured_within(FIRST_WAIT).map(|measured| measured.pick.clone()));
+    env_for(pick)
+}
+
+fn env_for(pick: Option<Pick>) -> WorkerEnv {
+    let cpu = || vec![("HUSHPEN_DISABLE_GPU", "1".to_owned())];
+    match pick {
+        Some(Pick::Gpu { index, .. }) => (vec![(VISIBLE, index.to_string())], Start::Picked),
+        Some(Pick::Cpu) => (cpu(), Start::Fixed),
+        None => (cpu(), Start::Early),
+    }
+}
+
+/// True when a worker that started early can start again on a GPU.
+pub(crate) fn can_move() -> bool {
+    matches!(current(), Some(Pick::Gpu { .. }))
+}
+
+/// The measurement, made on a thread of its own, or `None` when it takes longer than `wait`.
+fn measured_within(wait: Duration) -> Option<&'static Measured> {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        std::thread::spawn(measured);
+    });
+    let deadline = Instant::now() + wait;
+    loop {
+        let measured = MEASURED.get();
+        if measured.is_some() || Instant::now() >= deadline {
+            return measured;
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -219,7 +267,52 @@ fn cache_key(cards: &[String], version: &str) -> String {
     format!("{BACKEND} v2 {version} {}", cards.join(","))
 }
 
+/// The display cards Windows lists with their driver versions, such as
+/// "1002:67df:31.0.21927.6001", sorted. A driver update measures again.
+#[cfg(windows)]
+fn gpu_cards() -> Vec<String> {
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIDevice, IDXGIFactory1,
+    };
+    use windows::core::Interface;
+    // SAFETY: plain DXGI queries; the factory and the adapters live through their calls.
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else {
+            return Vec::new();
+        };
+        let mut cards: Vec<String> = (0..)
+            .map_while(|index| factory.EnumAdapters1(index).ok())
+            .filter_map(|adapter| {
+                let desc = adapter.GetDesc1().ok()?;
+                if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+                    return None;
+                }
+                let driver = adapter
+                    .CheckInterfaceSupport(&IDXGIDevice::IID)
+                    .unwrap_or(0);
+                Some(card(desc.VendorId, desc.DeviceId, driver))
+            })
+            .collect();
+        cards.sort();
+        cards
+    }
+}
+
+/// One card of the key. DXGI packs the four parts of a driver version into 64 bits.
+#[cfg(any(windows, test))]
+fn card(vendor: u32, device: u32, driver: i64) -> String {
+    let part = |shift: u32| (driver >> shift) & 0xffff;
+    format!(
+        "{vendor:04x}:{device:04x}:{}.{}.{}.{}",
+        part(48),
+        part(32),
+        part(16),
+        part(0)
+    )
+}
+
 /// The display cards the kernel lists, such as "0x1002:0x67df", sorted.
+#[cfg(not(windows))]
 fn gpu_cards() -> Vec<String> {
     let Ok(entries) = std::fs::read_dir("/sys/class/drm") else {
         return Vec::new();
@@ -244,6 +337,14 @@ fn gpu_cards() -> Vec<String> {
     cards
 }
 
+/// The pick belongs to this computer, so it stays out of the roaming app data.
+#[cfg(windows)]
+fn cache_file() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").filter(|dir| !dir.is_empty())?;
+    Some(PathBuf::from(base).join("Hushpen").join("gpu-pick.json"))
+}
+
+#[cfg(not(windows))]
 fn cache_file() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CACHE_HOME")
         .filter(|dir| !dir.is_empty())
@@ -281,7 +382,14 @@ fn read_cache(file: &Path, key: &str) -> Option<Measured> {
 
 /// Runs one probe with only GPU `index` visible. None when it fails, crashes or hangs.
 fn run_probe(asr: &Path, index: usize) -> Option<Probe> {
-    let mut child = Command::new(asr)
+    let mut command = Command::new(asr);
+    #[cfg(windows)]
+    {
+        // CREATE_NO_WINDOW: the probe of the windowless app opens no console window.
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command
         .arg("--probe-devices")
         .env(VISIBLE, index.to_string())
         .env_remove("HUSHPEN_DISABLE_GPU")
@@ -428,6 +536,27 @@ mod tests {
         assert_ne!(one, two);
         assert_ne!(one, cache_key(&["0x1002:0x67df".into()], "2.6.1"));
         assert_eq!(one, cache_key(&["0x1002:0x67df".into()], "2.6.0"));
+    }
+
+    #[test]
+    fn the_cache_key_of_a_card_holds_its_driver_version() {
+        let driver = (31 << 48) | (21927 << 16) | 6001;
+        assert_eq!(card(0x1002, 0x67df, driver), "1002:67df:31.0.21927.6001");
+    }
+
+    #[test]
+    fn a_worker_without_a_pick_starts_early_on_the_cpu() {
+        let cpu = vec![("HUSHPEN_DISABLE_GPU", "1".to_owned())];
+        assert_eq!(env_for(None), (cpu.clone(), Start::Early));
+        assert_eq!(env_for(Some(Pick::Cpu)), (cpu, Start::Fixed));
+        let gpu = Pick::Gpu {
+            index: 1,
+            name: "RX 570".into(),
+        };
+        assert_eq!(
+            env_for(Some(gpu)),
+            (vec![(VISIBLE, "1".to_owned())], Start::Picked)
+        );
     }
 
     #[test]
