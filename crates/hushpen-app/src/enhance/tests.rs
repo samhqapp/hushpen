@@ -289,7 +289,7 @@ fn picking_custom_opens_the_sheet_and_esc_gives_focus_back(cx: &mut TestAppConte
     assert_eq!(label(cx, &rig, "enhance.treble.value"), "0 dB");
     assert_eq!(
         label(cx, &rig, "enhance.noiseReduction.row.detail"),
-        "Can make the text worse. For noisy rooms only. Skips a quiet voice."
+        "Can make text worse. For noisy rooms only. Skips a quiet voice."
     );
     assert!(
         present(cx, &rig, "enhance.play"),

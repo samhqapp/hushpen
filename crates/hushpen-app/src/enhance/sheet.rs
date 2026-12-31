@@ -243,7 +243,7 @@ fn tune_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
             palette,
             id("noiseReduction"),
             "Noise reduction",
-            "Can make the text worse. For noisy rooms only. Skips a quiet voice.",
+            "Can make text worse. For noisy rooms only. Skips a quiet voice.",
             on,
             &focus.noise,
             move |cx| tuning.update(cx, |me, cx| me.set_noise_reduction(!on, cx)),
