@@ -4,6 +4,20 @@
 
 ### Fixed
 
+- **Kirinki Edit cleans English from Parakeet v3, Cohere and Nemotron Unified**
+  on computers when the language is Auto. It failed unless a larger cleanup
+  model was there.
+- **Kirinki Edit leaves other languages alone on phones,** and cleans English
+  with an accented word such as "café". A selected text in another language no
+  longer blames low memory.
+- **Android frees the speech model before Kirinki Edit runs,** also on a phone
+  with a built-in model, and the Models screen says which model comes first.
+- **Searching with 1 or 2 accented letters works however the letters were
+  typed.**
+- **A skipped microphone check no longer finishes the next one** during setup on
+  a computer.
+- **Cancel during the system model check now reads as a cancel** on phones, not
+  as a model that could not run.
 - **History shows its search field on iPhone and iPad.** It was hidden until you
   pulled the list down.
 - **Stop works while Read Aloud still gets ready on Android.** A tap on Stop
