@@ -1350,7 +1350,7 @@ fn the_panel_and_its_controls_fit_the_content_width(cx: &mut TestAppContext) {
 
     assert!(
         f32::from(list.size.width)
-            <= (space::WINDOW_WIDTH - space::SIDEBAR_WIDTH - 2.0 * space::XXL)
+            <= (space::WINDOW_WIDTH - space::SIDEBAR_WIDTH - 2.0 * space::PAGE_MARGIN)
     );
     assert!(clear.right() <= list.right());
     assert!(row.right() <= list.right());

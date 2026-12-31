@@ -6,7 +6,7 @@ use crate::dictation::Dictation;
 use crate::motion;
 use crate::settings::search::RowId;
 use crate::settings::{Settings, slots};
-use crate::theme::{Palette, radius, size, space};
+use crate::theme::{self, Palette, radius, size, space};
 use crate::ui::{self, Kind};
 use crate::views::View;
 use gpui_kit::assets::IconName;
@@ -148,6 +148,7 @@ impl RenderOnce for Quick {
             .test_support()
             .aria_label(self.summary.clone())
             .child(self.summary.clone());
+        let (over, follow) = motion::hover(&settings_id("quick.toggle"), window, cx);
         let header = ui::row(palette)
             .id(settings_id("quick.toggle"))
             .test_support()
@@ -158,7 +159,9 @@ impl RenderOnce for Quick {
             .py(px(space::SM))
             .rounded_t(corner)
             .cursor_pointer()
-            .hover(move |style| style.bg(palette.hover()))
+            .bg(theme::faded(palette.hover(), over))
+            .on_hover(follow)
+            .active(move |style| style.bg(palette.hover()))
             .focus_visible(move |style| style.bg(palette.hover()))
             .on_click(move |_, _, cx| {
                 fold.update(cx, |fold, cx| {

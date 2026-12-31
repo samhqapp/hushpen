@@ -125,7 +125,7 @@ impl Render for Arrival {
         div().child(motion::arrive(
             div().child(self.0.clone()),
             progress,
-            motion::TRAVEL,
+            motion::NUDGE,
         ))
     }
 }
@@ -214,7 +214,7 @@ mod tests {
         let settled = frame(cx, handle, motion::FAST.as_millis() as u64).unwrap();
         assert_eq!(
             shown - settled,
-            px(motion::TRAVEL),
+            px(motion::NUDGE),
             "it shows lower and rises into place"
         );
         assert_eq!(

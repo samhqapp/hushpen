@@ -130,7 +130,7 @@ fn the_menu_drops_into_place_each_time_it_opens(cx: &mut TestAppContext) {
         window.simulate_next_frame(cx);
     });
     let settled = bounds(cx, &home, "home.mic.list").top();
-    assert_eq!(settled - opening, px(motion::TRAVEL), "it starts higher");
+    assert_eq!(settled - opening, px(motion::NUDGE), "it starts higher");
     press(cx, &home, "escape");
     assert!(find(cx, &home, "home.mic.list").is_none());
     open_mics(cx, &home);

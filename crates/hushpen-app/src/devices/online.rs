@@ -211,8 +211,11 @@ fn model_rows(
             } else {
                 (IconName::Circle, palette.label_tertiary)
             };
+            let row_id = hook::id("devices", &key);
             ui::row(palette)
-                .id(hook::id("devices", &key))
+                .relative()
+                .child(ui::hover_fill(&row_id, palette.hover(), 0.0))
+                .id(row_id)
                 .test_support()
                 .role(Role::RadioButton)
                 .aria_toggled(if picked {
@@ -223,7 +226,7 @@ fn model_rows(
                 .aria_label(model.name.clone())
                 .track_focus(&state.focus.get(&key, cx))
                 .cursor_pointer()
-                .hover(move |style| style.bg(palette.hover()))
+                .active(move |style| style.bg(palette.hover()))
                 .on_click(pick)
                 .child(
                     svg()

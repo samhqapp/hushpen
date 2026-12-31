@@ -192,7 +192,7 @@ pub fn render(
         )
     };
 
-    let mut page = div().flex().flex_col().gap(px(space::XXL)).w_full();
+    let mut page = div().flex().flex_col().gap(px(space::XXXL)).w_full();
     let dimmed = matches!(&server, Some((_, Phase::Loading)));
     if let Some((name, phase)) = &server {
         page = page.children(server_notice(palette, models, name, phase));
@@ -231,7 +231,10 @@ pub fn render(
                 let default = data.remote_default().unwrap_or_else(|| data.effective());
                 packs.extend(extra_packs.iter().map(|&index| {
                     let view = row_view(index, &data.all_rows()[index], &default, data);
-                    model_row(palette, models, view, Place::Models)
+                    crate::motion::joining(
+                        hook::indexed("models", "joining", index),
+                        model_row(palette, models, view, Place::Models),
+                    )
                 }));
             }
             rows.splice(after_pack..after_pack, packs);
@@ -301,16 +304,19 @@ fn pack_toggle(
         f32::from(expanded),
         crate::motion::BASE,
         move |at| {
+            let id = hook::id("models", "packs");
             let mut row = ui::row(palette)
+                .relative()
+                .child(ui::hover_fill(&id, palette.hover(), 0.0))
                 .gap(px(space::MD))
                 .pr(px(size::ROW_PADDING + 5.0))
-                .id(hook::id("models", "packs"))
+                .id(id)
                 .test_support()
                 .role(Role::Button)
                 .aria_label(format!("{title}, {detail}"))
                 .aria_expanded(expanded)
                 .cursor_pointer()
-                .hover(move |style| style.bg(palette.hover()))
+                .active(move |style| style.bg(palette.hover()))
                 .focus_visible(move |style| style.bg(palette.hover()));
             if let Some(focus) = &focus {
                 row = row.track_focus(focus);

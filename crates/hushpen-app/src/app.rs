@@ -26,16 +26,14 @@ use crate::read_aloud::{Parts as ReadParts, ReadAloud, ReadFailed};
 use crate::settings::{AiParts, Parts as SettingsParts, Settings};
 use crate::shell::Shell;
 use crate::shortcuts::Shortcuts;
-use crate::storage::{self, Storage};
+use crate::storage;
 use crate::theme::{self, space};
 use crate::tray::{self, Surfaces};
 use crate::tts_host::{self, TtsHost, VoiceModel};
 use crate::updater::{self, FeedChecker, Parts as UpdaterParts, SystemInstaller, Updater};
 use crate::views::View;
 use crate::voices::{Parts as VoiceParts, VoiceLibrary};
-use crate::window_chrome::{
-    HEIGHT_KEY, clamp_height, main_window_options, remember_height, size_limits,
-};
+use crate::window_chrome::{hold_size, main_window_options};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, Window, WindowOptions};
@@ -43,7 +41,7 @@ use hushpen_core::shortcut::Platform;
 use hushpen_core::update::Version;
 use hushpen_platform::keys::GlobalKeys;
 use hushpen_platform::start_error;
-use hushpen_platform::window::{WindowHandle, lock_chrome};
+use hushpen_platform::window::WindowHandle;
 use hushpen_store::data_dir::DataDir;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -212,7 +210,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             );
             // Read before the window opens: its options follow the compositor.
             theme::chrome::set_compositor(hushpen_platform::window::compositor_running(), cx);
-            let (handle, shell) = match open_main_window(cx, launch, &storage, None) {
+            let (handle, shell) = match open_main_window(cx, launch, None) {
                 Ok(opened) => opened,
                 Err(error) => {
                     log::error!("could not open the window: {error:#}");
@@ -673,12 +671,12 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             let tray = tray::install(cx, &tray_controller, &meetings);
             if wayland {
                 // Holds the shell while no window does, so its views and state survive a close.
-                let (storage, shell, tray) = (Rc::clone(&storage), shell.clone(), tray.clone());
+                let (shell, tray) = (shell.clone(), tray.clone());
                 main_window::set_reopen(
                     cx,
                     Rc::new(move |focus, cx| {
                         let launch = if focus { Launch::Shown } else { Launch::Behind };
-                        let opened = open_main_window(cx, launch, &storage, Some(shell.clone()));
+                        let opened = open_main_window(cx, launch, Some(shell.clone()));
                         let handle = opened
                             .map_err(|error| log::warn!("the window could not open again: {error:#}"))
                             .ok()?
@@ -966,14 +964,8 @@ fn start_insert(controller: &Entity<Controller>, cx: &mut App) {
 fn open_main_window(
     cx: &mut App,
     launch: Launch,
-    storage: &Rc<Storage>,
     shell: Option<Entity<Shell>>,
 ) -> gpui_kit::Result<(AnyWindowHandle, Entity<Shell>)> {
-    let saved = storage
-        .settings
-        .get(HEIGHT_KEY)
-        .and_then(|value| value.as_f64())
-        .map(|height| height as f32);
     // The window options follow the launch: only a normal start may take the focus, and a
     // hidden start does not put the window on the screen. Creating a key window would
     // activate the app even on `open -g`.
@@ -982,7 +974,7 @@ fn open_main_window(
             app_id: Some(APP_ID.into()),
             focus: launch == Launch::Shown,
             show: launch != Launch::Hidden && !launch.shows_late(),
-            ..main_window_options(saved, cx)
+            ..main_window_options(cx)
         },
         cx,
         |window, cx| match shell {
@@ -993,24 +985,8 @@ fn open_main_window(
             None => cx.new(|cx| Shell::new(window, cx)),
         },
     )?;
-    let screen = crate::window_chrome::screen_height(cx);
-    let opened = clamp_height(saved, screen);
-    let settings = Rc::clone(storage);
     let _ = handle.update(cx, |_, window, cx| {
-        lock_native_chrome(window, screen);
-        remember_height(
-            opened,
-            Rc::new(move |height| {
-                if let Err(error) = settings
-                    .settings
-                    .set_internal(HEIGHT_KEY, serde_json::json!(height))
-                {
-                    log::warn!("the window height could not be saved: {error}");
-                }
-            }),
-            window,
-            cx,
-        );
+        hold_size(window, cx);
         #[cfg(target_os = "macos")]
         place_traffic_lights(window);
         add_sidebar_material(window);
@@ -1039,21 +1015,6 @@ fn place_traffic_lights(window: &Window) {
         window.set_traffic_light_position(crate::window_chrome::traffic_light_position(
             height as f32,
         ));
-    }
-}
-
-fn lock_native_chrome(window: &Window, screen: f32) {
-    // Only X11 reads the limits in device pixels (see `size_limits`).
-    let scale = if cfg!(target_os = "linux") {
-        window.scale_factor()
-    } else {
-        1.0
-    };
-    if let Err(error) = lock_chrome(
-        native_handle(window),
-        size_limits(screen, crate::window_chrome::frame(window), scale),
-    ) {
-        log::warn!("could not lock the window chrome: {error}");
     }
 }
 

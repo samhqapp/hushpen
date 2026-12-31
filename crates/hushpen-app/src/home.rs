@@ -16,8 +16,8 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, FontFeatures,
-    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, Rgba, Role,
-    StatefulInteractiveElement, Styled, Window, div, px, svg,
+    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Render, Rgba,
+    Role, StatefulInteractiveElement, Styled, Window, div, px, svg,
 };
 use hushpen_store::history::{self, DayTotal, Row};
 use std::sync::Arc;
@@ -27,9 +27,10 @@ use std::time::Duration;
 const TYPING_WPM: f64 = 40.0;
 /// How many transcripts the Recent group shows.
 const RECENT: usize = 5;
-/// How many weeks the map shows, the current one last: as many as fill the fixed-width window.
-const WEEKS: i64 = 37;
-const CELL: f32 = 14.0;
+/// How many weeks the map shows, the current one last: a year, which fills the page width. A
+/// smaller window shows as many whole weeks as fit (see [`weeks`]).
+const WEEKS: i64 = 52;
+const CELL: f32 = 15.0;
 const CELL_GAP: f32 = 3.0;
 const CELL_RADIUS: f32 = 3.0;
 /// Words in a day at which a cell takes the next stronger fill.
@@ -321,9 +322,9 @@ impl Render for Home {
         let palette = theme::palette(cx);
         let stats = stats(&self.days, self.today);
         let count = motion::enter("home.count", COUNT_UP, window, cx);
-        let map_length = Duration::from_millis((CELL_IN + CELL_STEP * (WEEKS - 1) as f32) as u64);
-        // `enter` eases; the stagger needs the plain time again.
-        let map_time = 1.0 - (1.0 - motion::enter("home.map", map_length, window, cx)).cbrt();
+        let weeks = weeks(crate::window_chrome::page_width(window));
+        let map_length = Duration::from_millis((CELL_IN + CELL_STEP * (weeks - 1) as f32) as u64);
+        let map_time = motion::enter_even("home.map", map_length, window, cx);
         // The list fades when a search starts or ends, not again with each letter.
         let searching = !self.query.is_empty();
         let fade = motion::change("home.search", searching, motion::FAST, window, cx);
@@ -332,12 +333,19 @@ impl Render for Home {
             .test_support()
             .flex()
             .flex_col()
-            .gap(px(space::XXL))
+            .gap(px(space::XXXL))
             .w_full()
             .child(self.tiles(palette, &stats, count))
-            .child(self.map(palette, map_time * map_length.as_millis() as f32))
+            .child(self.map(palette, weeks, map_time * map_length.as_millis() as f32))
             .child(self.recent_list(palette, fade, cx))
     }
+}
+
+/// How many whole weeks fit on a page this wide. The hairlines of the group can take a pixel or
+/// two, which the last column may reach into the padding for.
+fn weeks(page: Pixels) -> i64 {
+    let room = f32::from(page) - 2.0 * space::XL;
+    (((room + CELL_GAP) / (CELL + CELL_GAP)) as i64).clamp(1, WEEKS)
 }
 
 impl Home {
@@ -383,7 +391,7 @@ impl Home {
         ];
         div()
             .flex()
-            .gap(px(space::MD))
+            .gap(px(space::LG))
             .w_full()
             .children(
                 tiles
@@ -398,8 +406,8 @@ impl Home {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(space::SM))
-                            .p(px(space::LG))
+                            .gap(px(space::MD))
+                            .p(px(space::XL))
                             .bg(palette.group)
                             .rounded(px(radius::GROUP))
                             .border(theme::hairline())
@@ -433,23 +441,22 @@ impl Home {
                                             .text_token(TITLE)
                                             .font_features(tabular())
                                             .text_color(palette.label)
-                                            .truncate()
+                                            .flex_none()
                                             .child(number),
                                     )
-                                    .children(
-                                        (!unit.is_empty()).then(|| {
-                                            ui::secondary(palette).flex_none().child(unit)
-                                        }),
-                                    ),
+                                    // In a narrow tile the unit gives way, never the number.
+                                    .children((!unit.is_empty()).then(|| {
+                                        ui::secondary(palette).min_w_0().truncate().child(unit)
+                                    })),
                             )
                             .child(ui::secondary(palette).child(sub))
                     }),
             )
     }
 
-    /// One column a week, Monday on top, this week last. `elapsed` is how far the draw-in has
-    /// come, in milliseconds.
-    fn map(&self, palette: Palette, elapsed: f32) -> impl IntoElement {
+    /// One column a week, Monday on top, this week last of `weeks`. `elapsed` is how far the
+    /// draw-in has come, in milliseconds.
+    fn map(&self, palette: Palette, weeks: i64, elapsed: f32) -> impl IntoElement {
         let empty = palette.control;
         let dark = palette.appearance.is_dark();
         let level = |words: i64| -> Rgba {
@@ -480,13 +487,13 @@ impl Home {
             faded(palette.accent, alpha)
         };
         // 1970-01-01 was a Thursday, so day + 3 counts from a Monday.
-        let start = self.today - (self.today + 3).rem_euclid(7) - (WEEKS - 1) * 7;
+        let start = self.today - (self.today + 3).rem_euclid(7) - (weeks - 1) * 7;
         let words_on = |day: i64| {
             self.days
                 .binary_search_by_key(&day, |total| total.day)
                 .map_or(0, |at| self.days[at].words)
         };
-        let columns = (0..WEEKS).map(|week| {
+        let columns = (0..weeks).map(|week| {
             let shown = ((elapsed - week as f32 * CELL_STEP) / CELL_IN).clamp(0.0, 1.0);
             div()
                 .flex()
@@ -517,9 +524,9 @@ impl Home {
             .aria_label("Words per day")
             .flex()
             .flex_col()
-            .gap(px(space::MD))
+            .gap(px(space::LG))
             .w_full()
-            .p(px(space::LG))
+            .p(px(space::XL))
             .bg(palette.group)
             .rounded(px(radius::GROUP))
             .border(theme::hairline())
@@ -535,17 +542,9 @@ impl Home {
                             .text_color(palette.label)
                             .child("Words per day"),
                     )
-                    .child(ui::secondary(palette).child(format!("Last {WEEKS} weeks"))),
+                    .child(ui::secondary(palette).child(format!("Last {weeks} weeks"))),
             )
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .gap(px(CELL_GAP))
-                    .w_full()
-                    .overflow_hidden()
-                    .children(columns),
-            )
+            .child(div().flex().gap(px(CELL_GAP)).w_full().children(columns))
             .child(
                 div()
                     .flex()
@@ -695,23 +694,13 @@ impl Home {
             .rounded(px(radius::BUTTON))
             .bg(palette.control)
             .cursor_pointer()
-            .child(
-                svg()
-                    .path(
-                        if copied {
-                            IconName::Check
-                        } else {
-                            IconName::Copy
-                        }
-                        .path(),
-                    )
-                    .size(px(size::QUIET_ICON))
-                    .text_color(if copied {
-                        palette.success
-                    } else {
-                        palette.label
-                    }),
-            )
+            .child(ui::swap_icon(
+                &hook::indexed("home", "copy", index),
+                [IconName::Copy, IconName::Check],
+                [palette.label, palette.success],
+                size::QUIET_ICON,
+                copied,
+            ))
             .on_click(cx.listener({
                 let id = id.clone();
                 move |home, _: &ClickEvent, _, cx| {
@@ -736,8 +725,11 @@ impl Home {
                 .group_hover(ROW_GROUP, |style| style.visible())
                 .focus_visible(|style| style.visible())
         };
+        let row_id = hook::indexed("home", "row", index);
         div()
-            .id(hook::indexed("home", "row", index))
+            .relative()
+            .child(ui::hover_fill(&row_id, palette.hover(), 0.0))
+            .id(row_id)
             .test_support()
             .group(ROW_GROUP)
             .flex()
@@ -748,7 +740,7 @@ impl Home {
             .h(px(ROW_HEIGHT))
             .px(px(size::ROW_PADDING))
             .cursor_pointer()
-            .hover(move |style| style.bg(palette.hover()))
+            .active(move |style| style.bg(palette.hover()))
             .on_click(
                 cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(HomeRequest::Open(id.clone()))),
             )
@@ -773,6 +765,17 @@ mod tests {
             dictations: 1,
             speech_ms: 60_000,
         }
+    }
+
+    #[test]
+    fn the_map_shows_a_year_or_the_whole_weeks_that_fit() {
+        let page = |window: f32, margin: f32| px(window - space::SIDEBAR_WIDTH - 2.0 * margin);
+        assert_eq!(weeks(page(space::WINDOW_WIDTH, space::PAGE_MARGIN)), 52);
+        assert_eq!(weeks(px(5000.0)), 52);
+        let least = page(940.0, space::XXL);
+        assert_eq!(weeks(least), 34);
+        let map = 34.0 * (CELL + CELL_GAP) - CELL_GAP;
+        assert!(map <= f32::from(least) - 2.0 * space::XL, "no cut column");
     }
 
     #[test]

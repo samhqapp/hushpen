@@ -791,8 +791,8 @@ mod tests {
         let fixture = open(cx);
         let state = state(cx, &fixture);
         assert_eq!(state["settings"]["dictation.maxMinutes"], 6);
-        assert_eq!(state["window"]["width"], 940.0);
-        assert_eq!(state["window"]["height"], 600.0);
+        assert_eq!(state["window"]["width"], 1330.0);
+        assert_eq!(state["window"]["height"], 850.0);
         let translucent = hushpen_core::os::Os::current()
             .capabilities(false, false)
             .translucent;

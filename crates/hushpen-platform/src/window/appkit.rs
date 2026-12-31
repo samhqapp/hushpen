@@ -3,9 +3,8 @@
 //! zoom button. The window can neither zoom nor enter full screen.
 //!
 //! GPUI already builds the style mask (titled, closable, miniaturizable, full size content),
-//! while the window keeps a fixed width and resizes in height only, so this module leaves the
-//! mask alone: changing it on a live window makes
-//! AppKit rebuild the title bar and a second row of buttons appears.
+//! and the size limits alone hold the window, so this module leaves the mask alone: changing it
+//! on a live window makes AppKit rebuild the title bar and a second row of buttons appears.
 
 // AppKit calls take a raw `NSView` address from the GPUI window handle.
 #![allow(unsafe_code)]

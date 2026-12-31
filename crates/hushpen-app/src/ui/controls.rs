@@ -13,8 +13,8 @@ use gpui_kit::gpui::accesskit::Toggled;
 use gpui_kit::{
     App, Bounds, ClickEvent, Div, Element, Entity, FocusHandle, Focusable as _, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled, Window, div, px, relative,
-    svg,
+    RenderOnce, Rgba, Role, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    relative, svg,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -110,22 +110,21 @@ fn push_button<F: Fn(&mut Window, &mut App) + 'static>(
     press: F,
 ) -> impl IntoElement + use<F> {
     hook::mark_disabled(&id, !enabled);
-    let (fill, text, hover) = match (kind, enabled) {
-        (Kind::Default, true) => (
-            palette.accent,
-            palette.on_accent,
-            theme::faded(palette.accent, 0.85),
-        ),
-        (Kind::Plain, true) => (palette.control, palette.label, palette.selection),
-        (_, false) => (palette.control, palette.label_tertiary, palette.control),
+    let (fill, text) = match (kind, enabled) {
+        (Kind::Default, true) => (palette.accent, palette.on_accent),
+        (Kind::Plain, true) => (palette.control, palette.label),
+        (_, false) => (palette.control, palette.label_tertiary),
     };
-    // Keyboard focus is a fill, never a ring (D-32): a deeper accent, or the focus fill.
+    // Keyboard focus is a fill, never a ring (D-32): a deeper accent, or the focus fill. A press
+    // shows the same fill, in the frame it lands.
     let focused = match kind {
         Kind::Default => theme::faded(palette.accent, 0.7),
         Kind::Plain => palette.focus(),
     };
+    let hover = enabled.then(|| super::hover_fill(&id, palette.hover(), radius::BUTTON));
     let mut element = div()
         .id(id)
+        .relative()
         .test_support()
         .role(Role::Button)
         .aria_label(label)
@@ -139,7 +138,8 @@ fn push_button<F: Fn(&mut Window, &mut App) + 'static>(
         .rounded(px(radius::BUTTON))
         .bg(fill)
         .text_token(BUTTON)
-        .text_color(text);
+        .text_color(text)
+        .children(hover);
     if let Some(focus) = focus {
         element = element
             .track_focus(focus)
@@ -153,7 +153,7 @@ fn push_button<F: Fn(&mut Window, &mut App) + 'static>(
         };
         element = element
             .cursor_pointer()
-            .hover(move |style| style.bg(hover))
+            .active(move |style| style.bg(focused))
             .on_click(on_click);
     }
     if let Some(icon) = icon {
@@ -255,8 +255,22 @@ pub fn swap_icon_button<F: Fn(&mut Window, &mut App) + 'static>(
     focus: &FocusHandle,
     press: F,
 ) -> impl IntoElement + use<F> {
+    let tones = [palette.label_secondary; 2];
+    let swap = swap_icon(&id, icons, tones, size::NAV_ICON, on);
+    icon_frame(palette, id, label.to_owned(), tooltip, focus, true, press).child(swap)
+}
+
+/// `icons[1]` while `on`, else `icons[0]`, each in its tone. A change cross-fades the two, the
+/// new one growing into place. `id` is the control the icon is in.
+pub fn swap_icon(
+    id: &SharedString,
+    icons: [IconName; 2],
+    tones: [Rgba; 2],
+    side: f32,
+    on: bool,
+) -> impl IntoElement + use<> {
     let place = SharedString::from(format!("{id}.icon"));
-    let swap = motion::moving(
+    motion::moving(
         place.clone(),
         if on { 1.0 } else { 0.0 },
         motion::FAST,
@@ -270,7 +284,7 @@ pub fn swap_icon_button<F: Fn(&mut Window, &mut App) + 'static>(
                         svg()
                             .path(icons[index].path())
                             .size_full()
-                            .text_color(palette.label_secondary)
+                            .text_color(tones[index])
                     };
                     let spread = 4.0 * shown * (1.0 - shown);
                     let icon = div()
@@ -278,7 +292,7 @@ pub fn swap_icon_button<F: Fn(&mut Window, &mut App) + 'static>(
                         .test_support()
                         .flex_none()
                         .relative()
-                        .size(px(size::NAV_ICON * scale))
+                        .size(px(side * scale))
                         .child(glyph().opacity(1.0 - spread * 0.5))
                         .children(
                             [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)]
@@ -311,12 +325,11 @@ pub fn swap_icon_button<F: Fn(&mut Window, &mut App) + 'static>(
             div()
                 .relative()
                 .flex_none()
-                .size(px(size::NAV_ICON))
+                .size(px(side))
                 .children(layer(0, 1.0 - at))
                 .children(layer(1, at))
         },
-    );
-    icon_frame(palette, id, label.to_owned(), tooltip, focus, true, press).child(swap)
+    )
 }
 
 /// The scale an icon of a [`swap_icon_button`] grows from as it comes in.
@@ -336,8 +349,11 @@ fn icon_frame<F: Fn(&mut Window, &mut App) + 'static>(
     press: F,
 ) -> impl IntoElement + ParentElement + use<F> {
     hook::mark_disabled(&id, !enabled);
+    let hover = enabled.then(|| super::hover_fill(&id, palette.selection, radius::BUTTON));
     let element = div()
         .id(id)
+        .relative()
+        .children(hover)
         .test_support()
         .role(Role::Button)
         .aria_label(label)
@@ -358,7 +374,7 @@ fn icon_frame<F: Fn(&mut Window, &mut App) + 'static>(
             .track_focus(focus)
             .focus_visible(move |style| style.bg(palette.focus()))
             .cursor_pointer()
-            .hover(move |style| style.bg(palette.selection))
+            .active(move |style| style.bg(palette.control))
             .on_click(on_click)
     } else {
         element
@@ -619,8 +635,15 @@ pub fn segmented<F: Fn(&'static str, &mut Window, &mut App) + 'static>(
             .enumerate()
             .map(|(index, &(key, text))| {
                 let selected = index == at;
+                let segment_id = SharedString::from(format!("{id}.{key}"));
+                let hover = (!selected).then(|| {
+                    let radius = radius::BUTTON - space::XXS;
+                    super::hover_fill(&segment_id, palette.selection, radius)
+                });
                 let segment = div()
-                    .id(SharedString::from(format!("{id}.{key}")))
+                    .id(segment_id)
+                    .relative()
+                    .children(hover)
                     .test_support()
                     .role(Role::Tab)
                     .aria_label(text)
@@ -640,12 +663,11 @@ pub fn segmented<F: Fn(&'static str, &mut Window, &mut App) + 'static>(
                     segment
                 } else {
                     let choose = Rc::clone(&choose);
-                    segment
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(palette.selection))
-                        .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    segment.cursor_pointer().on_click(
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                             choose(key, window, cx)
-                        })
+                        },
+                    )
                 }
             })
             .collect();
@@ -703,8 +725,11 @@ pub(super) fn menu_button<F: Fn(&mut Window, &mut App) + 'static>(
     toggle: F,
 ) -> impl IntoElement + Styled + use<F> {
     hook::mark_disabled(&id, !enabled);
+    let hover = enabled.then(|| super::hover_fill(&id, palette.hover(), radius::BUTTON));
     let mut element = div()
         .id(id)
+        .relative()
+        .children(hover)
         .test_support()
         .role(Role::Button)
         .aria_label(format!("{label}: {current}"))
@@ -733,7 +758,7 @@ pub(super) fn menu_button<F: Fn(&mut Window, &mut App) + 'static>(
         element = element
             .track_focus(focus)
             .cursor_pointer()
-            .hover(move |style| style.bg(palette.selection))
+            .active(move |style| style.bg(palette.focus()))
             .focus_visible(move |style| style.bg(palette.focus()))
             .on_click(on_click);
     }

@@ -273,11 +273,12 @@ fn enter_in_the_search_opens_the_page_of_the_first_hit_and_shows_its_row(cx: &mu
 #[gpui_kit::test]
 fn the_search_field_sits_at_the_right_of_the_toolbar_and_is_300_wide(cx: &mut TestAppContext) {
     let shown = shown(cx);
-    let (field, toolbar) = cx
+    let (field, toolbar, margin) = cx
         .update_window(shown.handle, |_, window, _| {
             (
                 window.find("settings.search").bounds(),
                 window.find("toolbar.drag").bounds(),
+                f32::from(crate::window_chrome::page_margin(window)),
             )
         })
         .unwrap();
@@ -285,8 +286,8 @@ fn the_search_field_sits_at_the_right_of_the_toolbar_and_is_300_wide(cx: &mut Te
     let right_gap =
         f32::from(toolbar.origin.x + toolbar.size.width - field.origin.x - field.size.width);
     assert!(
-        (right_gap - 24.0).abs() < 0.5,
-        "the field ends at the 24 px margin: {right_gap}"
+        (right_gap - margin).abs() < 0.5,
+        "the field ends at the page margin: {right_gap}"
     );
     let center = f32::from(field.origin.y) + f32::from(field.size.height) / 2.0;
     assert!(

@@ -992,8 +992,8 @@ mod search_tests {
         assert_eq!(field.size.height, px(crate::theme::size::BUTTON_HEIGHT));
         assert_eq!(
             benchmarks.right(),
-            px(space::WINDOW_WIDTH - space::XXL),
-            "Benchmarks ends 24px from the edge"
+            px(space::WINDOW_WIDTH - space::PAGE_MARGIN),
+            "Benchmarks ends at the page margin"
         );
         assert_eq!(benchmarks.left() - field.right(), px(space::SM));
         assert_eq!(field.center().y, title.center().y, "on the chrome line");

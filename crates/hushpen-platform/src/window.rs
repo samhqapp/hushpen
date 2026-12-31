@@ -1,7 +1,8 @@
 //! Window chrome that GPUI does not control the same way on every OS.
 //!
 //! GPUI 0.3.7 writes a 16384 px `max_size` on X11 and leaves the zoom button and full screen
-//! on macOS. The window resizes in height only, between two limits. The app calls
+//! on macOS. The window has one width and a height between two limits, which are the same value
+//! for the main window: it does not resize. The app calls
 //! [`lock_chrome`] once, right after the window opens, with the native handle. On X11 the lock
 //! stays on watch and writes the hints back if a later write replaces them.
 
@@ -104,8 +105,8 @@ fn motif_hints_locked(value: Option<&[u32]>) -> bool {
     value == Some(MOTIF_FRAMELESS.as_slice())
 }
 
-/// Make the window frameless, `width` wide, and resizable in height only, between the two
-/// limits: no maximize, no full screen. Safe to call on any backend; backends it does not
+/// Make the window frameless, `width` wide, and as tall as the two limits allow (equal limits
+/// hold one size): no maximize, no full screen. Safe to call on any backend; backends it does not
 /// know are left alone.
 pub fn lock_chrome(handle: WindowHandle, limits: SizeLimits) -> Result<(), ChromeError> {
     match handle {
@@ -396,6 +397,33 @@ pub fn pointer_screen() -> Option<PointerScreen> {
     })
 }
 
+/// The room that every X11 monitor has, with the width of the whole desktop in the same units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LeastScreen {
+    pub width: f32,
+    pub height: f32,
+    pub desktop_width: f32,
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn least_of(screens: &[ScreenRect], desktop_width: f32) -> Option<LeastScreen> {
+    let least = |side: fn(&ScreenRect) -> f32| screens.iter().map(side).reduce(f32::min);
+    Some(LeastScreen {
+        width: least(|screen| screen.width)?,
+        height: least(|screen| screen.height)?,
+        desktop_width,
+    })
+}
+
+/// What fits on every X11 monitor, or `None` with no X server.
+#[cfg(target_os = "linux")]
+pub fn least_screen() -> Option<LeastScreen> {
+    let layout = overlay_x11::screens()
+        .map_err(|error| log::debug!("the screens could not be read: {error}"))
+        .ok()?;
+    least_of(&layout.screens, layout.desktop_width)
+}
+
 /// Every screen, where the pointer is, and how wide the whole desktop is, all in one unit.
 struct Layout {
     screens: Vec<ScreenRect>,
@@ -515,6 +543,18 @@ mod tests {
         assert_eq!(screen_at(&screens, 700.0, 450.0), Some(left));
         assert_eq!(screen_at(&screens, 1440.0, 0.0), Some(right));
         assert_eq!(screen_at(&screens, 3000.0, -150.0), Some(right));
+    }
+
+    #[test]
+    fn the_least_screen_is_what_fits_on_every_monitor() {
+        let wide = rect(0.0, 0.0, 2560.0, 1080.0);
+        let tall = rect(2560.0, 0.0, 1200.0, 1920.0);
+        let least = least_of(&[wide, tall], 3760.0).unwrap();
+        assert_eq!(
+            (least.width, least.height, least.desktop_width),
+            (1200.0, 1080.0, 3760.0)
+        );
+        assert_eq!(least_of(&[], 3760.0), None);
     }
 
     #[test]

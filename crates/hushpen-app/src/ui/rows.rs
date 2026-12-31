@@ -358,8 +358,11 @@ pub fn press_row<F: Fn(&mut Window, &mut App) + 'static>(
     press: F,
 ) -> impl IntoElement + ParentElement + Styled {
     hook::mark_disabled(&id, !enabled);
+    let hover = enabled.then(|| super::hover_fill(&id, palette.hover(), 0.0));
     let element = row(palette)
         .id(id)
+        .relative()
+        .children(hover)
         .test_support()
         .role(Role::Button)
         .aria_label(label)
@@ -370,7 +373,7 @@ pub fn press_row<F: Fn(&mut Window, &mut App) + 'static>(
         element
             .track_focus(focus)
             .cursor_pointer()
-            .hover(move |style| style.bg(palette.hover()))
+            .active(move |style| style.bg(palette.hover()))
             .focus_visible(move |style| style.bg(palette.hover()))
             .on_click(on_click)
     } else {

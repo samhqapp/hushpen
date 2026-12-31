@@ -431,7 +431,7 @@ pub(super) fn render(
         if !blocked {
             let typed = !state.share_name.read(cx).value().trim().is_empty();
             rows.push(note(
-                "share.name.help",
+                "share.name.note",
                 "Name the person or device. You can revoke each key separately.".into(),
                 None,
             ));

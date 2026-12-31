@@ -9,7 +9,10 @@
 //! tests turn on Reduce Motion, so every baseline is a settled frame.
 
 use gpui_kit::base::motion::{MotionStatus, Transition, transition_with_status};
-use gpui_kit::{AnyElement, App, ElementId, IntoElement, RenderOnce, Styled, Window, px};
+use gpui_kit::{
+    AnyElement, App, ElementId, IntoElement, ParentElement as _, RenderOnce, Rgba, SharedString,
+    Styled, Window, div, px,
+};
 use std::time::{Duration, Instant};
 
 /// A small visual pull at the end of a trackpad gesture. Never modify the scroll handle.
@@ -62,21 +65,26 @@ fn edge_pull_resists_only_outward_motion_and_settles() {
     assert!(pull.offset(now + BASE) < 0.0);
 }
 
-/// Something small that appears: a tooltip, an open menu.
-pub const FAST: Duration = Duration::from_millis(90);
+/// Something small that appears or answers the pointer: a tooltip, an open menu, a hover fill.
+pub const FAST: Duration = Duration::from_millis(150);
 /// A control that moves from one state to the other: the knob of a switch, the fill of a
 /// segmented control.
-pub const SLIDE: Duration = Duration::from_millis(110);
+pub const SLIDE: Duration = Duration::from_millis(180);
 /// A surface that appears or changes: the view in the content pane, a sheet, an onboarding step.
-pub const BASE: Duration = Duration::from_millis(130);
+pub const BASE: Duration = Duration::from_millis(280);
+/// The sidebar while its two lists trade places, the largest move in the window.
+pub const SWAP: Duration = Duration::from_millis(320);
 /// How far a surface travels into its place while it fades in, in pixels.
-pub const TRAVEL: f32 = 4.0;
+pub const TRAVEL: f32 = 8.0;
+/// How far something small travels, such as a tooltip.
+pub const NUDGE: f32 = 4.0;
 
-/// Cubic ease-out: quick at first, then slowing into place. It never passes 1, so nothing
-/// bounces.
+/// A soft ease-out: it moves from the first frame at an even pace, then slows into place. At half
+/// time it is 69% there, where a cubic ease-out is already at 88% and reads as a jump. It never
+/// passes 1, so nothing bounces.
 pub fn ease_out(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
+    1.5 * t - 0.5 * t.powi(3)
 }
 
 /// Whether motion runs now. It never does under Reduce Motion.
@@ -155,6 +163,19 @@ pub fn enter(
     let now = cx.background_executor().now();
     let started = *window.use_keyed_state(id, cx, |_, _| now).read(cx);
     progress(Some(started), now, duration, window, cx)
+}
+
+/// [`enter`] on plain time, with no easing: a row of parts that start one after another eases
+/// each part on its own.
+pub fn enter_even(
+    id: impl Into<ElementId>,
+    duration: Duration,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let now = cx.background_executor().now();
+    let started = *window.use_keyed_state(id, cx, |_, _| now).read(cx);
+    time(Some(started), now, duration, window, cx)
 }
 
 /// The milliseconds since the place `id` first rendered, for a wave that moves while something
@@ -256,17 +277,99 @@ impl RenderOnce for Moving {
     }
 }
 
-/// `element` faded to `progress` and still `travel` pixels short of its place, below it when
+/// A row or a banner that joins a list: it takes its place at once, so nothing under it moves
+/// twice, and fades in there. It takes clicks from its first frame.
+pub fn joining(id: impl Into<ElementId>, child: impl IntoElement) -> AnyElement {
+    Joining {
+        id: id.into(),
+        child: child.into_any_element(),
+    }
+    .into_any_element()
+}
+
+#[derive(IntoElement)]
+struct Joining {
+    id: ElementId,
+    child: AnyElement,
+}
+
+impl RenderOnce for Joining {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let shown = enter(self.id, BASE, window, cx);
+        div()
+            .w_full()
+            .flex_none()
+            .opacity(fade(shown))
+            .child(self.child)
+    }
+}
+
+/// How far the pointer is over the place `id`, from 0 to 1, so a hover fill fades in and out. The
+/// element that has the fill takes the second value as its `on_hover`.
+pub fn hover(
+    id: &SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) -> (f32, impl Fn(&bool, &mut Window, &mut App) + 'static) {
+    let over = window.use_keyed_state(format!("{id}.hover"), cx, |_, _| false);
+    let target = if *over.read(cx) { 1.0 } else { 0.0 };
+    let at = toward(format!("{id}.hover.at"), target, FAST, window, cx);
+    let follow = move |inside: &bool, _: &mut Window, cx: &mut App| {
+        over.update(cx, |over, cx| {
+            *over = *inside;
+            cx.notify();
+        })
+    };
+    (at, follow)
+}
+
+/// The color `at` of the way from `from` to `to`. The ends come back untouched.
+pub fn blend(from: Rgba, to: Rgba, at: f32) -> Rgba {
+    if at <= 0.0 {
+        return from;
+    }
+    if at >= 1.0 {
+        return to;
+    }
+    let mix = |from: f32, to: f32| from + (to - from) * at;
+    Rgba {
+        r: mix(from.r, to.r),
+        g: mix(from.g, to.g),
+        b: mix(from.b, to.b),
+        a: mix(from.a, to.a),
+    }
+}
+
+/// How visible a surface is on its way in. It is solid at two thirds of the way, so the pane does
+/// not look empty while the last pixels of the move settle.
+pub fn fade(progress: f32) -> f32 {
+    (progress * 1.5).min(1.0)
+}
+
+/// `element` faded in by `progress` and still `travel` pixels short of its place, below it when
 /// `travel` is positive and above it when negative. At 1 it comes back untouched, so a settled
 /// frame is the frame the app drew before it had motion.
 pub fn arrive<E: Styled>(element: E, progress: f32, travel: f32) -> E {
     if progress >= 1.0 {
         return element;
     }
-    element.opacity(progress).top(px(travel * (1.0 - progress)))
+    element
+        .opacity(fade(progress))
+        .top(px(travel * (1.0 - progress)))
 }
 
 fn progress(
+    started: Option<Instant>,
+    now: Instant,
+    duration: Duration,
+    window: &mut Window,
+    cx: &App,
+) -> f32 {
+    ease_out(time(started, now, duration, window, cx))
+}
+
+/// The share of `duration` that has gone by, asking for the next frame until it is all of it.
+fn time(
     started: Option<Instant>,
     now: Instant,
     duration: Duration,
@@ -284,7 +387,7 @@ fn progress(
         return 1.0;
     }
     window.request_animation_frame();
-    ease_out(t)
+    t
 }
 
 #[cfg(test)]

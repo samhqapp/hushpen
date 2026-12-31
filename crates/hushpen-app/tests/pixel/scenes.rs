@@ -1372,13 +1372,14 @@ fn click_scrolled(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle
 /// About reads the same in every baseline.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
-/// The main window at its least height showing `scene` in `appearance`.
+/// The main window at its design size showing `scene` in `appearance`.
 pub fn capture(scene: Scene, appearance: Appearance) -> Shot {
-    capture_at(scene, appearance, space::WINDOW_HEIGHT)
+    let window = (space::WINDOW_WIDTH, space::WINDOW_HEIGHT);
+    capture_at(scene, appearance, window)
 }
 
-/// The main window `height` points tall showing `scene` in `appearance`.
-pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
+/// The main window at `width` by `height` points showing `scene` in `appearance`.
+pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f32)) -> Shot {
     let _guard = ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1540,7 +1541,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
     let voices_entity: Rc<RefCell<Option<Entity<VoiceLibrary>>>> = Rc::default();
     let voices_slot = Rc::clone(&voices_entity);
     let handle = cx
-        .open_window(size(px(space::WINDOW_WIDTH), px(height)), |window, cx| {
+        .open_window(size(px(width), px(height)), |window, cx| {
             let shell = cx.new(|cx| Shell::new(window, cx));
             let mic = cx.new(|cx| Mic::new(Rc::clone(&storage), Arc::new(OneMicrophone), cx));
             mic.update(cx, |mic, cx| mic.refresh(cx));

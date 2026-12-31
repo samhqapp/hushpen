@@ -338,7 +338,13 @@ fn popover(
                 .aria_label(label)
                 .track_focus(copy_focus)
                 .focus_visible(move |style| style.bg(palette.selection))
-                .hover(move |style| style.bg(palette.selection))
+                .relative()
+                .child(ui::hover_fill(
+                    &hook::id("history", "transcript-copy"),
+                    palette.selection,
+                    radius::BUTTON,
+                ))
+                .active(move |style| style.bg(palette.control))
                 .cursor_pointer()
                 .flex_none()
                 .flex()
@@ -358,13 +364,12 @@ fn popover(
                 press(cx);
             }
         })
-        .child(ui::icon(
-            palette,
-            if open.copied {
-                IconName::Check
-            } else {
-                IconName::Copy
-            },
+        .child(ui::swap_icon(
+            &hook::id("history", "transcript-copy"),
+            [IconName::Copy, IconName::Check],
+            [palette.label_secondary; 2],
+            size::NAV_ICON,
+            open.copied,
         ))
     };
     let close_outside = {

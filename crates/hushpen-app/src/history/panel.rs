@@ -781,13 +781,15 @@ pub(super) fn banner(
     text: String,
     controls: impl IntoElement,
 ) -> AnyElement {
-    ui::row(palette)
-        .id(hook::id("history", name))
-        .test_support()
-        .aria_label(text.clone())
-        .child(ui::title(palette).flex_1().min_w_0().child(text))
-        .child(controls)
-        .into_any_element()
+    motion::joining(
+        hook::id("history.joining", name),
+        ui::row(palette)
+            .id(hook::id("history", name))
+            .test_support()
+            .aria_label(text.clone())
+            .child(ui::title(palette).flex_1().min_w_0().child(text))
+            .child(controls),
+    )
 }
 
 fn entry_row(

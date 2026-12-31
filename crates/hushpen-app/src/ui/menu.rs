@@ -505,7 +505,7 @@ impl RenderOnce for Host {
             .pb(px(SHADOW_BLUR + SHADOW_DOWN - POPUP_WINDOW_MARGIN))
             .child(panel(palette, menu, &focus, &scroll, search, fixed_width));
         host.on_key_down(keys)
-            .content(motion::arrive(surface, arrival, -motion::TRAVEL))
+            .content(motion::arrive(surface, arrival, -motion::NUDGE))
     }
 }
 

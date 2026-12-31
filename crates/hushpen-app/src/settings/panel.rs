@@ -526,7 +526,7 @@ pub fn render(
         .id(settings_id("list"))
         .flex()
         .flex_col()
-        .gap(px(space::XXL))
+        .gap(px(space::XXXL))
         .w_full();
     if let Some(message) = notice {
         list = list.child(ui::group(

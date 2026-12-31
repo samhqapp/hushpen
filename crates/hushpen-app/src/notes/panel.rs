@@ -160,14 +160,17 @@ fn list_rows(palette: Palette, notes: &Entity<Notes>, cx: &App) -> Vec<AnyElemen
         };
         let id = entry.id().to_owned();
         let open = act(notes, move |notes, window, cx| notes.show(&id, window, cx));
+        let row_id = hook::indexed("notes", "row", index);
         ui::row(palette)
-            .id(hook::indexed("notes", "row", index))
+            .relative()
+            .child(ui::hover_fill(&row_id, palette.hover(), 0.0))
+            .id(row_id)
             .test_support()
             .role(Role::Button)
             .aria_label(format!("{title}, {detail}"))
             .track_focus(focus)
             .cursor_pointer()
-            .hover(move |style| style.bg(palette.hover()))
+            .active(move |style| style.bg(palette.hover()))
             .focus_visible(move |style| style.bg(palette.hover()))
             .on_click(move |_, window, cx| open(window, cx))
             .child(ui::icon(palette, icon))

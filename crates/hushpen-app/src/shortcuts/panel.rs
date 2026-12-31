@@ -199,8 +199,13 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
             });
         }
     };
+    let usable = row.enabled && row.on;
+    let field_id = hook::id("settings", &format!("shortcut.{key}"));
+    let hover = usable.then(|| ui::hover_fill(&field_id, palette.hover(), radius::BUTTON));
     let mut field = div()
-        .id(hook::id("settings", &format!("shortcut.{key}")))
+        .id(field_id)
+        .relative()
+        .children(hover)
         .test_support()
         .role(Role::Button)
         .aria_label(row.shown.clone())
@@ -226,7 +231,6 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
         } else {
             palette.label
         });
-    let usable = row.enabled && row.on;
     hook::mark_disabled(&format!("settings.shortcut.{key}"), !usable);
     let mut shown = div()
         .id(hook::id("settings", &format!("shortcut.{key}.text")))
@@ -241,7 +245,7 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
         field = field
             .track_focus(&row.focus)
             .cursor_pointer()
-            .hover(move |style| style.bg(palette.selection))
+            .active(move |style| style.bg(palette.focus()))
             .focus_visible(move |style| style.bg(palette.focus()))
             .on_click(on_click);
     }
