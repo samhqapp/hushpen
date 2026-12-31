@@ -9,6 +9,7 @@ pub mod error;
 pub mod feed;
 mod host;
 pub mod levels;
+pub mod loudness;
 mod mic_stream;
 pub mod output_mute;
 mod packet;
