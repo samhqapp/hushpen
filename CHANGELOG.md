@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- **History shows its search field on iPhone and iPad.** It was hidden until you
+  pulled the list down.
+
 ## 2.8.0
 
 ### New

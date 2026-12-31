@@ -32,6 +32,7 @@ struct HistoryScreen: View {
         }
         .scrollEdgeFade()
         .background(Color(.systemGroupedBackground))
+        .background { LargeTitleFirst() }
         .overlay {
             if history.loaded && history.entries.isEmpty {
                 if history.query.isEmpty {
@@ -49,7 +50,7 @@ struct HistoryScreen: View {
         }
         .navigationTitle("History")
         .toolbarTitleDisplayMode(.large)
-        .searchable(text: $history.query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
+        .searchable(text: $history.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
         .toolbar {
             if !history.entries.isEmpty {
                 Menu("Export", systemImage: "square.and.arrow.up.on.square") {

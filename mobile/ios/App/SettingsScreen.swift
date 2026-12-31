@@ -285,7 +285,7 @@ struct SettingsScreen: View {
 }
 
 /// iOS 27 opens a page whose search field always shows with its large title folded away. This unfolds it before the first frame.
-private struct LargeTitleFirst: UIViewControllerRepresentable {
+struct LargeTitleFirst: UIViewControllerRepresentable {
     final class Controller: UIViewController {
         private var opened = false
 
