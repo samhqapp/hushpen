@@ -116,10 +116,23 @@ pub(crate) fn worker_env(cpu: bool) -> WorkerEnv {
 fn env_for(pick: Option<Pick>) -> WorkerEnv {
     let cpu = || vec![("HUSHPEN_DISABLE_GPU", "1".to_owned())];
     match pick {
-        Some(Pick::Gpu { index, .. }) => (vec![(VISIBLE, index.to_string())], Start::Picked),
+        Some(Pick::Gpu { index, name }) => {
+            let mut env = vec![(VISIBLE, index.to_string())];
+            if cfg!(all(windows, feature = "vulkan")) && is_radeon(&name) {
+                env.push(("GGML_VK_ALLOW_GRAPHICS_QUEUE", "1".to_owned()));
+            }
+            (env, Start::Picked)
+        }
         Some(Pick::Cpu) => (cpu(), Start::Fixed),
         None => (cpu(), Start::Early),
     }
+}
+
+/// AMD's Windows driver runs the encoder in 272 ms on the main queue and 355 ms on the compute
+/// queue that ggml takes by itself (RX 570, 15 s of sound). Other makers are not measured.
+fn is_radeon(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.contains("radeon") || name.contains("amd")
 }
 
 /// True when a worker that started early can start again on a GPU.
@@ -557,6 +570,14 @@ mod tests {
             env_for(Some(gpu)),
             (vec![(VISIBLE, "1".to_owned())], Start::Picked)
         );
+    }
+
+    #[test]
+    fn only_a_radeon_gets_the_main_queue() {
+        assert!(is_radeon("Radeon RX 570 Series"));
+        assert!(is_radeon("AMD Custom GPU"));
+        assert!(!is_radeon("NVIDIA GeForce RTX 3060"));
+        assert!(!is_radeon("Intel(R) Arc(TM) A770 Graphics"));
     }
 
     #[test]

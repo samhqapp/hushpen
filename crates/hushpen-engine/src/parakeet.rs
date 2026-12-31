@@ -107,6 +107,10 @@ impl ParakeetEngine {
         // SAFETY: the library returns a fully initialized value.
         let mut params = unsafe { ffi::parakeet_context_default_params() };
         params.use_gpu = options.gpu;
+        let gpu = options.gpu && crate::whisper::gpu_backend_present();
+        // Each decoder step is a round trip to the GPU, 6 to 13 ms on Windows (RX 570) and about
+        // 1.5 ms on the CPU. Not measured with Vulkan on Linux.
+        params.decode_on_cpu = gpu && cfg!(all(windows, feature = "vulkan"));
         // The state holds compute buffers sized for the whole audio context, more than the
         // weights. It is made outside `track`, or the page-out finds too much and advises nothing.
         let (context, weights) = crate::pageout::track(model, || {
@@ -115,7 +119,6 @@ impl ParakeetEngine {
         });
         let context = NonNull::new(context)
             .ok_or_else(|| EngineError::LoadFailed("could not load the Parakeet model".into()))?;
-        let gpu = options.gpu && crate::whisper::gpu_backend_present();
         // On the CPU, a second state would only compete for the same cores.
         let count = if gpu { GPU_DECODERS } else { 1 };
         let mut engine = Self {
