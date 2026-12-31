@@ -13,7 +13,7 @@
 ## Features
 
 - Global hotkeys on desktop. Hold Right Option on Mac or Right Alt on Windows and Linux X11 to talk. Release the key to type. Android records from the keyboard. On iOS, the app records and the keyboard inserts the transcript.
-- Optional AI cleanup with a local model (Kirinki Edit 14M by default for English, S1-mini by Superwhisper, or Qwen3.5 2B) or your own OpenAI-compatible endpoint. Off until you turn it on.
+- Optional AI cleanup with a local model (S1-mini by Superwhisper for English, Kirinki Edit 14M, or Qwen3.5 2B) or your own OpenAI-compatible endpoint. Off until you turn it on.
 - Read Aloud uses local Phonon (30 English voices), Kokoro 82M (English), and NeuTTS Mini 1 (22 voices in nine languages, plus custom local voices on desktop) in 2.8.0. Chatterbox is no longer available.
 - Call recording on macOS 14.6 or later and Linux with PipeWire or PulseAudio separates your microphone from other participants.
 - Audio file transcription (WAV, MP3, FLAC, M4A, AIFF, Ogg Vorbis) with TXT, SRT, VTT and JSON export. For video subtitles, extract the audio first and use Whisper Turbo, Small or Base to time whole phrases.
