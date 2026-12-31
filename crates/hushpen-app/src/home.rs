@@ -721,7 +721,7 @@ impl Home {
         let row_id = hook::indexed("home", "row", index);
         div()
             .relative()
-            .child(ui::hover_fill(&row_id, palette.hover(), 0.0))
+            .child(ui::row_fill(&row_id, palette, None))
             .id(row_id)
             .test_support()
             .group(ROW_GROUP)
@@ -733,7 +733,6 @@ impl Home {
             .h(px(size::CARD_ROW_HEIGHT))
             .px(px(size::ROW_PADDING))
             .cursor_pointer()
-            .active(move |style| style.bg(palette.hover()))
             .on_click(
                 cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(HomeRequest::Open(id.clone()))),
             )
