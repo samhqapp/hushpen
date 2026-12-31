@@ -207,6 +207,18 @@ fn a_name_spoken_after_something_stays_and_a_stutter_goes() {
 }
 
 #[test]
+fn a_name_kept_in_one_place_does_not_keep_a_stutter_in_another() {
+    assert_eq!(
+        on("Will will you stay? I think Will will come."),
+        "Will you stay? I think Will will come."
+    );
+    assert_eq!(
+        on("I think Will will come new line Will will you stay?"),
+        "I think Will will come\nWill you stay?"
+    );
+}
+
+#[test]
 fn a_name_or_number_taken_back_without_a_pause_is_replaced() {
     assert_eq!(
         on("we leave on Monday no wait Tuesday"),
