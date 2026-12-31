@@ -897,6 +897,32 @@ fn offered(cx: &TestAppContext, ai: &AiRig) -> Vec<String> {
     })
 }
 
+/// On a new installation nothing is stored. A retired and an unknown choice fall back too.
+#[gpui_kit::test]
+fn models_and_settings_name_the_same_cleanup_model(cx: &mut TestAppContext) {
+    let ai = ai_rig(cx);
+    let names = |cx: &TestAppContext| {
+        cx.read(|app| {
+            let settings = ai.rig.settings.read(app);
+            let models = settings.ai.as_ref().unwrap().models.read(app);
+            let on_models = models.chosen_cleanup().unwrap().entry.name.clone();
+            (settings.ai_model().unwrap().name, on_models)
+        })
+    };
+    let (on_settings, on_models) = names(cx);
+    assert_eq!(on_settings, "S1-mini by Superwhisper");
+    assert_eq!(on_models, on_settings);
+    for stored in ["kirinki-edit-14m", "qwen3.5-2b", "gemma-4-e2b", "nope"] {
+        ai.rig
+            .storage
+            .settings
+            .set("cleanup.llm.modelId", json!(stored))
+            .unwrap();
+        let (on_settings, on_models) = names(cx);
+        assert_eq!(on_models, on_settings, "{stored}");
+    }
+}
+
 #[gpui_kit::test]
 fn every_computer_is_offered_s1_mini_first_then_kirinki_and_qwen(cx: &mut TestAppContext) {
     let ai = ai_rig(cx);
@@ -904,10 +930,7 @@ fn every_computer_is_offered_s1_mini_first_then_kirinki_and_qwen(cx: &mut TestAp
         offered(cx, &ai),
         ["s1-mini", "kirinki-edit-14m", "qwen3.5-2b"]
     );
-    assert_eq!(
-        read(cx, &ai.rig, |me| me.ai_model().unwrap().id),
-        "s1-mini"
-    );
+    assert_eq!(read(cx, &ai.rig, |me| me.ai_model().unwrap().id), "s1-mini");
 }
 
 #[gpui_kit::test]
@@ -950,10 +973,7 @@ fn ai_cleanup_is_off_by_default_and_turning_it_on_picks_and_downloads_the_model(
     run_work(cx, &ai);
 
     assert_eq!(value(&ai.rig, "cleanup.llm.enabled"), json!(true));
-    assert_eq!(
-        value(&ai.rig, "cleanup.llm.modelId"),
-        json!("s1-mini")
-    );
+    assert_eq!(value(&ai.rig, "cleanup.llm.modelId"), json!("s1-mini"));
     let urls = ai.started.lock().unwrap().clone();
     assert_eq!(urls.len(), 1);
     assert!(urls[0].contains("s1-mini"), "{urls:?}");
@@ -972,10 +992,7 @@ fn turning_it_off_keeps_the_model_and_starts_no_download(cx: &mut TestAppContext
     run_work(cx, &ai);
 
     assert_eq!(value(&ai.rig, "cleanup.llm.enabled"), json!(false));
-    assert_eq!(
-        value(&ai.rig, "cleanup.llm.modelId"),
-        json!("s1-mini")
-    );
+    assert_eq!(value(&ai.rig, "cleanup.llm.modelId"), json!("s1-mini"));
     assert_eq!(ai.started.lock().unwrap().len(), 1);
 }
 
@@ -1014,12 +1031,7 @@ fn a_missing_file_offers_the_download_again(cx: &mut TestAppContext) {
     run_work(cx, &ai);
     assert_eq!(read_status(cx, &ai), Some(AiStatus::Ready));
 
-    let path = ai
-        .rig
-        .storage
-        .data
-        .llm_models_dir()
-        .join("s1-mini.gguf");
+    let path = ai.rig.storage.data.llm_models_dir().join("s1-mini.gguf");
     hushpen_store::model_files::remove(&path).unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(1_100));

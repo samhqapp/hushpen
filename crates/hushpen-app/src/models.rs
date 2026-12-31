@@ -407,7 +407,7 @@ impl Models {
     }
 
     /// The cleanup model of this computer that AI cleanup uses when it is on.
-    fn chosen_cleanup(&self) -> Option<&Row> {
+    pub(crate) fn chosen_cleanup(&self) -> Option<&Row> {
         let settings = &self.storage.settings;
         let chosen = settings
             .get("cleanup.llm.modelId")
