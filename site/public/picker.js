@@ -1,4 +1,4 @@
-// "Which model should you use?" on the Benchmarks page. Three answers pick one Hushpen model, and a click on the chart picks one by hand.
+// "Which model should you use?" on the home page and the Benchmarks page. Three answers pick one Hushpen model, and a click on the chart picks one by hand.
 // D.picker(el, params, helpers), the same contract as demos.js. The numbers come from benchmarks.html and charts.js.
 (() => {
   const D = window.DEMOS ??= {}, LEN = [5, 15, 30, 60, 120, 300, 600, 1800], full = (n) => Object.fromEntries(window.BENCH.apps.find((a) => a.n === 'Hushpen ' + n).t.map((t, i) => [LEN[i], t]));
