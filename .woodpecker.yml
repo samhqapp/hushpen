@@ -1,0 +1,24 @@
+when:
+  - event: push
+    branch: [main, master, pr/*]
+
+steps:
+  - name: site
+    image: node:24-bookworm-slim
+    commands:
+      - node site/scripts/verify_seo.mjs
+      - node --test site/scripts/*.test.mjs site/worker/test/*.test.mjs
+  - name: core
+    image: rust:1.99-slim-bookworm
+    commands:
+      # Resolve only core. The full workspace needs private telemetry access.
+      - mkdir -p /tmp/core/crates
+      - cp -r crates/hushpen-core /tmp/core/crates/
+      - cp -r tests assets Cargo.lock /tmp/core/
+      - |
+        awk '/^members = / { print "members = [\"crates/hushpen-core\"]"; skip=1; next }
+             skip && /^]/ { skip=0; next }
+             /^\[patch.crates-io\]/ { skip=1 }
+             /^\[workspace.lints.rust\]/ { skip=0 }
+             !skip { print }' Cargo.toml > /tmp/core/Cargo.toml
+      - cargo test -j 2 --manifest-path /tmp/core/Cargo.toml
