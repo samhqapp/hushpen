@@ -64,7 +64,7 @@ window.BENCH = {
         ${dots.map(({ a, x, y }, i) => {
           const side = a.side, text = a.n, half = text.length * 3.7;
           const lx = side === 'r' ? x + 12 : Math.max(half, Math.min(W - half, x)), ly = side === 'r' ? y + 5 : side === 't' ? y - 13 : y + 24;
-          return `<g class="pt ${kind(a)}" data-i="${i}" style="--d:${(x / W).toFixed(2)}" tabindex="0" role="img" aria-label="${a.n}, ${a.m}: ${a.acc}% of words right,${sec(a.s1)} for 1 minute of talk"><circle class="hit" cx="${x}" cy="${y}" r="13"/><circle cx="${x}" cy="${y}" r="${a.us ? 6.5 : 6}"/>${slim && !a.phone ? '' : `<text x="${lx}" y="${ly}" text-anchor="${side === 'r' ? 'start' : 'middle'}">${text}</text>`}</g>`;
+          return `<g class="pt ${kind(a)}" data-i="${i}" style="--d:${(x / W).toFixed(2)}" tabindex="0" role="img" aria-label="${a.n}, ${a.m}: ${a.acc}% of words right, ${sec(a.s1)} for 1 minute of talk"><circle class="hit" cx="${x}" cy="${y}" r="13"/><circle cx="${x}" cy="${y}" r="${a.us ? 6.5 : 6}"/>${slim && !a.phone ? '' : `<text x="${lx}" y="${ly}" text-anchor="${side === 'r' ? 'start' : 'middle'}">${text}</text>`}</g>`;
         }).join('')}`;
       hide();
     };
