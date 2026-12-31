@@ -219,6 +219,8 @@ const OTHER: &str = "ich du er sie wir ihr und oder aber nicht das der den dem e
 
 /// Whether `text` reads as English, for an English-only model when no engine said which language it
 /// heard. It takes an English word, more English than other words, and one known word in five.
+// shortcut: word lists, so a few words with no listed one ("milk, eggs") do not read as English.
+// Use a language detector when a person reports a short English text that was left alone.
 pub fn reads_as_english(text: &str) -> bool {
     let listed = |list: &str, word: &str| list.split_ascii_whitespace().any(|known| known == word);
     let (mut english, mut shared, mut other, mut words) = (0, 0, 0, 0);
