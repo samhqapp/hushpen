@@ -141,6 +141,23 @@ fn search_matches_substrings_ignores_case_and_diacritics_and_handles_short_queri
 }
 
 #[test]
+fn a_search_of_one_or_two_letters_ignores_accents_and_capitals() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = open(tmp.path());
+    history::save(&db, &dictation("e", 1, "Éva"), &[]).unwrap();
+    // The same letter written as a letter and a mark.
+    history::save(&db, &dictation("n", 2, "man\u{303}ana"), &[]).unwrap();
+    history::save(&db, &dictation("x", 3, "Юг"), &[]).unwrap();
+
+    assert_eq!(found(&db, "e"), ["e"]);
+    assert_eq!(found(&db, "é"), ["e"]);
+    assert_eq!(found(&db, "EV"), ["e"]);
+    assert_eq!(found(&db, "ñ"), ["n"]);
+    assert_eq!(found(&db, "an"), ["n"]);
+    assert_eq!(found(&db, "юг"), ["x"]);
+}
+
+#[test]
 fn a_query_with_quotes_and_wildcards_is_plain_text() {
     let tmp = tempfile::tempdir().unwrap();
     let db = open(tmp.path());

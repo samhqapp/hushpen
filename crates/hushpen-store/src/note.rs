@@ -188,7 +188,7 @@ fn select(db: &Database, filter: &str, mut args: Vec<Value>, limit: usize) -> Re
 }
 
 /// Up to `limit` notes, newest first. A blank `query` lists every note; `#work` lists the
-/// notes with that tag. Accents do not matter from three characters on.
+/// notes with that tag. Accents and capitals do not matter.
 pub fn list(db: &Database, query: &str, limit: usize) -> Result<Vec<Note>> {
     let query = query.trim();
     if query.is_empty() {
@@ -206,8 +206,9 @@ pub fn list(db: &Database, query: &str, limit: usize) -> Result<Vec<Note>> {
         let filter = "num IN (SELECT rowid FROM note_fts WHERE note_fts MATCH ?)";
         return select(db, filter, vec![phrase], limit);
     }
-    let pattern = Value::Text(format!("%{}%", escape_like(query)));
-    let filter = "(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')";
+    let pattern = Value::Text(history::like_pattern(query));
+    let filter =
+        "(hushpen_fold(title) LIKE ? ESCAPE '\\' OR hushpen_fold(body) LIKE ? ESCAPE '\\')";
     select(db, filter, vec![pattern.clone(), pattern], limit)
 }
 
