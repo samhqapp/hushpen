@@ -170,6 +170,8 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             gpui_kit::init(cx);
             register_fonts(cx);
             theme::install(cx);
+            let size = storage.settings.get(crate::window_size::SETTING);
+            cx.set_global(crate::window_size::WindowSize::stored(size.as_ref()));
             crate::motion::follow_system(cx);
             // The logger is a process-wide static, so `Drop` never runs for it.
             let endpoint_transport: Arc<dyn crate::net::endpoint::Transport> =
@@ -832,7 +834,7 @@ fn follow_worker_settings(
 fn open_history(shell: Entity<Shell>, history: Option<Entity<History>>) -> OpenHistory {
     Rc::new(move |id, cx| {
         shell.update(cx, |shell, cx| shell.select(View::History, cx));
-        if let Some(history) = &history {
+        if let (Some(history), Some(id)) = (&history, id) {
             history.update(cx, |history, cx| {
                 if let Err(reason) = history.open(id, cx) {
                     log::warn!("the flow bar could not open that row: {reason}");

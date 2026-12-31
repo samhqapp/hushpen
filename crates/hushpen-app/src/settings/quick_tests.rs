@@ -4,7 +4,6 @@ use super::{AiParts, Parts, Settings};
 use crate::controller::testkit::{PARAKEET_ID, Rig, SMALL_ID, rig, settle};
 use crate::devices::tests::host;
 use crate::history::History;
-use crate::motion;
 use crate::shell::Shell;
 use crate::theme::{self, space};
 use crate::views::View;
@@ -18,7 +17,6 @@ use hushpen_core::remote::THIS_COMPUTER;
 use hushpen_store::settings::RemoteSettings;
 use serde_json::json;
 use std::rc::Rc;
-use std::time::Duration;
 
 struct Home {
     rig: Rig,
@@ -106,20 +104,8 @@ fn present(cx: &mut TestAppContext, home: &Home, id: &'static str) -> bool {
         .unwrap()
 }
 
-fn open(cx: &mut TestAppContext, home: &Home) {
-    click(cx, home, "settings.quick.toggle");
-}
-
-fn summary(cx: &mut TestAppContext, home: &Home) -> String {
-    cx.update_window(home.handle, |_, window, _| {
-        let summary = window.find("settings.quick.summary");
-        summary.label().unwrap().to_owned()
-    })
-    .unwrap()
-}
-
 #[gpui_kit::test]
-fn the_card_sums_up_the_settings_and_opens_on_all_of_them(cx: &mut TestAppContext) {
+fn the_card_shows_all_its_settings_at_once(cx: &mut TestAppContext) {
     let home = home(cx, &[PARAKEET_ID]);
     let controls = [
         "home.language",
@@ -130,17 +116,39 @@ fn the_card_sums_up_the_settings_and_opens_on_all_of_them(cx: &mut TestAppContex
         "settings.audio.muteWhileDictating",
     ];
     assert!(present(cx, &home, "settings.quick.heading"));
-    assert!(summary(cx, &home).starts_with("Auto \u{b7} "));
-    for expanded in [false, true, false] {
-        for id in controls {
-            assert_eq!(present(cx, &home, id), expanded, "{id}");
-        }
-        open(cx, &home);
+    for id in controls {
+        assert!(present(cx, &home, id), "{id}");
+    }
+    let bounds = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(home.handle, |_, window, _| window.find(id).bounds())
+            .unwrap()
+    };
+    let (quick, recent) = (bounds(cx, "settings.quick"), bounds(cx, "home.recent"));
+    assert_eq!(quick.top(), recent.top(), "the two cards are in one row");
+    assert_eq!(quick.bottom(), recent.bottom(), "and as high as each other");
+    for id in controls.into_iter().filter(|id| !id.ends_with("row")) {
+        let control = bounds(cx, id);
+        assert!(control.right() <= quick.right(), "{id} stays in the card");
     }
 }
 
 #[gpui_kit::test]
-fn a_notice_shows_while_the_card_is_folded(cx: &mut TestAppContext) {
+fn record_is_in_the_title_bar_and_nothing_else_asks_for_an_answer(cx: &mut TestAppContext) {
+    let home = home(cx, &[PARAKEET_ID]);
+    let record = cx
+        .update_window(home.handle, |_, window, _| {
+            window.find("home.record").bounds()
+        })
+        .unwrap();
+    assert!(record.bottom() <= px(space::TOOLBAR_HEIGHT));
+    home.shell
+        .update(cx, |shell, cx| shell.select(View::Models, cx));
+    frame(cx, &home);
+    assert!(!present(cx, &home, "home.record"), "only on Home");
+}
+
+#[gpui_kit::test]
+fn a_notice_shows_above_the_numbers(cx: &mut TestAppContext) {
     let home = home(cx, &[PARAKEET_ID]);
     home.settings.update(cx, |me, cx| {
         me.notice = Some("The speech model could not be changed.".into());
@@ -148,51 +156,21 @@ fn a_notice_shows_while_the_card_is_folded(cx: &mut TestAppContext) {
     });
     home.shell.update(cx, |_, cx| cx.notify());
     frame(cx, &home);
-    assert!(present(cx, &home, "settings.quick.notice"));
-    assert!(!present(cx, &home, "home.language"));
-}
-
-#[gpui_kit::test]
-fn the_card_grows_in_place_and_reduce_motion_opens_it_at_once(cx: &mut TestAppContext) {
-    let home = home(cx, &[PARAKEET_ID]);
-    let height = |cx: &mut TestAppContext| {
-        cx.update_window(home.handle, |_, window, _| {
-            window.find("settings.quick").bounds().size.height
-        })
-        .unwrap()
-    };
-    let later = |cx: &mut TestAppContext, time: Duration| {
-        cx.executor().advance_clock(time);
-        cx.update_window(home.handle, |_, window, cx| {
-            window.simulate_next_frame(cx);
+    let (notice, numbers) = cx
+        .update_window(home.handle, |_, window, _| {
+            (
+                window.find("settings.quick.notice").bounds(),
+                window.find("home.words").bounds(),
+            )
         })
         .unwrap();
-        frame(cx, &home);
-    };
-    let folded = height(cx);
-    cx.update(|cx| cx.set_global(motion::tests::Play));
-    open(cx, &home);
-    later(cx, motion::BASE / 4);
-    let halfway = height(cx);
-    later(cx, motion::BASE);
-    let full = height(cx);
-    assert!(
-        folded < halfway && halfway < full,
-        "{folded} {halfway} {full}"
-    );
-
-    cx.update(|cx| cx.set_reduce_motion(true));
-    open(cx, &home);
-    assert_eq!(height(cx), folded);
-    open(cx, &home);
-    assert_eq!(height(cx), full);
+    assert!(notice.bottom() <= numbers.top());
 }
 
 #[gpui_kit::test]
 fn home_changes_the_same_settings_as_the_pages(cx: &mut TestAppContext) {
     let home = home(cx, &[PARAKEET_ID, SMALL_ID]);
     let stored = |key: &str| home.rig.storage.settings.get(key);
-    open(cx, &home);
     for id in [
         "home.language",
         "settings.quick.model",
@@ -224,24 +202,22 @@ fn with_this_computer_as_the_backup_home_names_devices(cx: &mut TestAppContext) 
     remote.enabled = true;
     remote.devices = vec![host("server", Os::Linux)];
     remote.routes.speech = vec!["server".into(), THIS_COMPUTER.into()];
-    open(cx, &home);
-    let detail = |cx: &mut TestAppContext, remote: &RemoteSettings| {
+    let leads_to_devices = |cx: &mut TestAppContext, remote: &RemoteSettings| {
         home.rig.storage.settings.set_remote(remote).unwrap();
         home.shell.update(cx, |_, cx| cx.notify());
         frame(cx, &home);
         assert!(present(cx, &home, "settings.quick.devices"));
         assert!(!present(cx, &home, "settings.quick.model"));
-        cx.update_window(home.handle, |_, window, _| {
-            let detail = window.find("settings.quick.model.row.detail");
-            detail.label().unwrap().to_owned()
-        })
-        .unwrap()
     };
-    assert!(detail(cx, &remote).contains("set in Devices"));
+    leads_to_devices(cx, &remote);
 
     remote.routes.speech = vec![THIS_COMPUTER.into()];
     remote.no_local_models = true;
-    assert_eq!(detail(cx, &remote), "No device is set for speech");
+    leads_to_devices(cx, &remote);
+    assert!(
+        present(cx, &home, "settings.quick.no-device"),
+        "and says what is missing"
+    );
 }
 
 #[gpui_kit::test]
@@ -266,8 +242,7 @@ fn a_notice_waits_until_a_view_shows_it_and_then_stays_there(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn without_a_speech_model_home_opens_models(cx: &mut TestAppContext) {
     let home = home(cx, &[]);
-    assert!(summary(cx, &home).contains("No speech model"));
-    open(cx, &home);
+    assert!(present(cx, &home, "home.notice"), "and says why");
     assert!(!present(cx, &home, "settings.quick.model"));
     click(cx, &home, "settings.quick.models");
     let shown = home.shell.read_with(cx, |shell, _| shell.active());

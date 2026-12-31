@@ -16,7 +16,7 @@ use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::{App, Context, FocusHandle, WindowVisibility};
 use hushpen_audio::{
-    CaptureError, CaptureEvent, DEFAULT_ID, Enhance, EventSink, Finished, InputDevice,
+    CaptureError, CaptureEvent, Connection, DEFAULT_ID, Enhance, EventSink, Finished, InputDevice,
     RecoveredSession, Selection, Sweep, new_session_path, recover_orphans, resolve_selection,
 };
 use hushpen_core::error::{CAPTURE_FAILED, CAPTURE_RECOVERED, MIC_PERMISSION, MIC_UNAVAILABLE};
@@ -235,6 +235,15 @@ impl Mic {
 
     pub fn is_default_active(&self) -> bool {
         !matches!(self.selection, Selection::Device(_))
+    }
+
+    /// How the microphone in use is connected, as the last list said.
+    pub fn connection(&self) -> Option<Connection> {
+        let wanted = |device: &&InputDevice| match &self.selection {
+            Selection::Device(id) => device.id == *id,
+            Selection::Default | Selection::Missing(_) => device.is_default,
+        };
+        self.devices.iter().find(wanted)?.connection
     }
 
     /// The name of the system default microphone, when the list has one.

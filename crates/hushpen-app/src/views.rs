@@ -63,6 +63,21 @@ impl View {
         }
     }
 
+    /// The few words beside the title that say what the view is for.
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            View::Home => "Your dictation at a glance",
+            View::Manual => "Files to text, and text to speech",
+            View::History => "Everything you said, newest first",
+            View::Notes => "Your notes and recorded calls",
+            View::Dictionary => "Names and words Hushpen should know",
+            View::Models => "What turns your speech into text",
+            View::Devices => "Where your speech and cleanup run",
+            View::Settings => "Every setting that matches",
+            View::About => "The app and its version",
+        }
+    }
+
     /// Lower-case name used in test hook ids and in the saved last view. Manual keeps `files`,
     /// its name before the rename, so hook scripts, pixel baselines, and saved settings still
     /// find it.

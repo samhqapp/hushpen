@@ -560,6 +560,19 @@ impl Updater {
         cx.notify();
     }
 
+    /// The few words under the app name in the sidebar: what a check found, else the version.
+    pub fn short_status(&self) -> String {
+        match self.state() {
+            State::UpToDate => "Up to date".to_owned(),
+            State::Available(manifest) => format!("{} is available", manifest.version.as_str()),
+            State::Downloading(..) => "Downloading an update".to_owned(),
+            State::Ready(_) => "Restart to update".to_owned(),
+            State::Idle | State::Checking | State::Error(_) => {
+                format!("Version {}", self.current.as_str())
+            }
+        }
+    }
+
     /// The words under the status row of Settings > Updates.
     pub fn status_text(&self) -> String {
         match self.state() {

@@ -94,6 +94,7 @@ fn device(id: &str, name: &str, is_default: bool) -> InputDevice {
         id: id.into(),
         name: name.into(),
         is_default,
+        ..InputDevice::default()
     }
 }
 

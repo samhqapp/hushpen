@@ -63,4 +63,5 @@ pub mod voices;
 pub mod window_chrome;
 #[cfg(not(target_os = "macos"))]
 pub mod window_controls;
+pub mod window_size;
 mod worker_bin;

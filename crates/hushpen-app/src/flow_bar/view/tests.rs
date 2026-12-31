@@ -55,21 +55,20 @@ fn every_pill_fits_its_content_with_fixed_insets() {
     };
     assert_eq!(
         size_of(&preparing).0,
-        (12.0 + working::width() + 8.0 + 128.4_f32 + 12.0).ceil()
+        (ROUND_END + working::width() + 8.0 + 128.4_f32 + 12.0).ceil(),
+        "the cross, the wave, and the line"
     );
-    for (state, ends) in [
-        (BarState::Result, 2.0 * 12.0),
-        (BarState::Error, 2.0 * 12.0),
-        (BarState::Blocked, 2.0 * 12.0),
-        (BarState::Undo, 2.0 * ROUND_END),
-        (BarState::Cancelled, 2.0 * ROUND_END),
-    ] {
-        let props = line(state, "Pasted", 38.6);
+    // Both ends have their circle, so no pill is narrower than the listening one.
+    for state in [BarState::Error, BarState::Blocked, BarState::Cancelled] {
         assert_eq!(
-            size_of(&props),
-            ((ends + 38.6_f32).ceil(), HEIGHT),
+            size_of(&line(state, "Cancelled", 57.6)).0,
+            122.0,
             "{state:?}"
         );
+        assert_eq!(size_of(&line(state, "Short", 20.0)), LISTENING_SIZE);
+    }
+    for state in [BarState::Result, BarState::Undo] {
+        assert_eq!(size_of(&line(state, "Pasted", 0.0)), LISTENING_SIZE);
     }
     let history = Props {
         open_history: true,
@@ -85,22 +84,17 @@ fn a_long_line_stops_at_the_widest_pill() {
     assert_eq!(MAX_WIDTH, 366.0);
     assert_eq!(
         line_room(&props),
-        MAX_WIDTH - 24.0,
+        MAX_WIDTH - 2.0 * ROUND_END,
         "the line truncates there"
     );
 }
 
 #[test]
 fn the_room_fits_every_line_the_pill_can_show_so_a_hover_never_resizes_it() {
-    let undo = line(BarState::Undo, "Pasted", 0.0);
-    assert_eq!(undo.lines(), ["Pasted", UNDO_HOVER]);
-    assert!(UNDO_HOVER.len() < "Pasted".len().min("Copied".len()));
+    assert!(line(BarState::Undo, "Pasted", 0.0).lines().is_empty());
     let cancelled = line(BarState::Cancelled, CANCELLED_TEXT, 0.0);
     assert_eq!(cancelled.lines(), [CANCELLED_TEXT, RECOVER_LABEL]);
-    let history = Props {
-        open_history: true,
-        ..line(BarState::Error, "No speech heard", 0.0)
-    };
+    let history = line(BarState::Error, "No speech heard", 0.0);
     assert_eq!(history.lines(), ["No speech heard", HISTORY_LABEL]);
     assert!(Props::new(BarState::Listening).lines().is_empty());
 }
@@ -145,7 +139,7 @@ fn the_newest_level_is_in_the_middle_and_older_ones_spread_out() {
 
 #[test]
 fn the_processing_wave_fits_the_listening_pill_and_only_the_model_wait_has_text() {
-    assert!(working::width() + 2.0 * size::INSET <= TRANSCRIBING_SIZE.0);
+    assert!(working::width() + 2.0 * size::INSET <= LISTENING_SIZE.0);
     let mut props = Props::new(BarState::Transcribing);
     assert_eq!(size_of(&props), LISTENING_SIZE);
     assert_eq!(props.working_text(), "Transcribing");
@@ -176,7 +170,6 @@ fn drawn_states() -> Vec<(&'static str, Props)> {
         ("pasted", with(BarState::Result, "Pasted", false, false)),
         ("copied", with(BarState::Result, "Copied", false, false)),
         ("undo", with(BarState::Undo, "Pasted", false, false)),
-        ("undo hover", with(BarState::Undo, "Pasted", false, true)),
         (
             "cancelled",
             with(BarState::Cancelled, CANCELLED_TEXT, false, false),
@@ -259,24 +252,25 @@ impl Drawn {
 }
 
 #[gpui_kit::test]
-fn the_line_sits_in_the_middle_between_the_circles_or_of_the_whole_pill(cx: &mut TestAppContext) {
+fn the_middle_sits_between_the_circles_or_in_the_whole_pill(cx: &mut TestAppContext) {
     for (name, props) in drawn_states() {
         let drawn = Drawn::open(cx, props);
         let bar = drawn.edges(cx, "bar").expect("the pill");
-        // The ends of the room: the inner edges of the two circles, or the pill itself.
-        let ends = ["mark", "undo", "recover", "open-history"]
+        let left = ["cancel", "close"]
             .iter()
-            .filter_map(|id| drawn.edges(cx, id).map(|edges| (*id, edges)))
-            .collect::<Vec<_>>();
-        let (left_end, right_end) = match ends.as_slice() {
-            [] => (bar.0, bar.1),
-            [(first, left), (_, right)] => {
-                assert_eq!(*first, "mark", "{name}: the mark is on the left");
-                (left.1, right.0)
-            }
-            other => panic!("{name}: a circle on one side only: {other:?}"),
-        };
-        // The content: the line, and the wave when the pill has one.
+            .find_map(|id| drawn.edges(cx, id));
+        let right = ["finish", "undo", "recover", "open-history"]
+            .iter()
+            .find_map(|id| drawn.edges(cx, id));
+        for (l, r, t, b) in [left, right].into_iter().flatten() {
+            assert_eq!(
+                (l - bar.0).min(bar.1 - r),
+                size::BUTTON_INSET,
+                "{name}: side inset"
+            );
+            assert_eq!(t - bar.2, size::BUTTON_INSET, "{name}: top inset");
+            assert_eq!(bar.3 - b, size::BUTTON_INSET, "{name}: bottom inset");
+        }
         let line = drawn.edges(cx, "status");
         let wave = drawn.edges(cx, "wave");
         let (start, stop) = match (wave, line) {
@@ -284,60 +278,156 @@ fn the_line_sits_in_the_middle_between_the_circles_or_of_the_whole_pill(cx: &mut
             (Some(only), None) | (None, Some(only)) => (only.0, only.1),
             (None, None) => panic!("{name}: nothing drawn"),
         };
-        let (left, right) = (start - left_end, right_end - stop);
+        if name == "preparing" {
+            // The line of a wait fills the right end, so it has the inset of a text there.
+            assert_eq!(start - left.expect("the cross").1, space::SM);
+            assert!((0.0..1.0).contains(&(bar.1 - stop - size::INSET)), "{name}");
+            continue;
+        }
+        assert_eq!(left.is_some(), right.is_some(), "{name}: one circle only");
+        let (from, to) = (left.map_or(bar.0, |l| l.1), right.map_or(bar.1, |r| r.0));
+        let (before, after) = (start - from, to - stop);
         assert!(
-            (left - right).abs() <= 0.5,
-            "{name}: {left} pt on the left, {right} pt on the right"
+            (before - after).abs() <= 0.5,
+            "{name}: {before} pt on the left, {after} pt on the right"
         );
-        assert!(left >= 0.0 && right >= 0.0, "{name}: the line overflows");
-        // The pill is as wide as its content: the line has its fixed gap and no more.
-        if wave.is_none() && name != "blocked long" && !name.contains("hover") {
-            let gap = if ends.is_empty() {
-                size::INSET
-            } else {
-                space::SM
-            };
-            assert!(
-                left >= gap - 0.01 && left < gap + 1.0,
-                "{name}: {left} pt beside the line, want {gap}"
-            );
-        }
-        for (id, (l, r, t, b)) in ends {
-            let inset = if id == "mark" { l - bar.0 } else { bar.1 - r };
-            assert_eq!(inset, size::BUTTON_INSET, "{name}: {id} side inset");
-            assert_eq!(t - bar.2, size::BUTTON_INSET, "{name}: {id} top inset");
-            assert_eq!(bar.3 - b, size::BUTTON_INSET, "{name}: {id} bottom inset");
-        }
+        assert!(before >= space::SM - 0.01, "{name}: {before} pt beside it");
     }
 }
 
-#[gpui_kit::test]
-fn the_status_marks_are_images_and_not_buttons(cx: &mut TestAppContext) {
-    for (name, props, said) in [
-        ("undo", Props::new(BarState::Undo), "Pasted"),
-        ("cancelled", Props::new(BarState::Cancelled), CANCELLED_TEXT),
+/// The names of the circles of a state: left, then right.
+fn circles(props: &Props) -> (Option<&'static str>, Option<&'static str>) {
+    let look = look(props);
+    (
+        look.left.map(|round| round.name().0),
+        look.right.map(|round| round.name().0),
+    )
+}
+
+#[test]
+fn every_state_has_a_way_to_close_it_and_one_thing_to_do() {
+    use hushpen_core::meeting::App;
+    let of = |state| circles(&Props::new(state));
+    let close = Some("close");
+    assert_eq!(of(BarState::Idle), (None, None));
+    assert_eq!(of(BarState::Transcribing), (None, None));
+    assert_eq!(of(BarState::Listening), (Some("cancel"), Some("finish")));
+    assert_eq!(of(BarState::Result), (close, Some("open-history")));
+    assert_eq!(of(BarState::Undo), (close, Some("undo")));
+    assert_eq!(of(BarState::Cancelled), (close, Some("recover")));
+    assert_eq!(of(BarState::Error), (close, Some("open-history")));
+    assert_eq!(of(BarState::Blocked), (close, Some("open-history")));
+    assert_eq!(of(BarState::Learn), (close, Some("learn-add")));
+    assert_eq!(of(BarState::Learned), (close, Some("learn-undo")));
+    let answer = Some("ask-answer");
+    for ask in [Ask::NoteSaved, Ask::KeepNote, Ask::NoteKept] {
+        assert_eq!(of(BarState::Ask(ask)), (close, answer), "{ask:?}");
+    }
+    for ask in [Ask::Record(App::Zoom), Ask::StillRecording] {
+        assert_eq!(
+            of(BarState::Ask(ask)),
+            (Some("ask-dismiss"), answer),
+            "{ask:?}"
+        );
+    }
+    // Nothing beside a running recording may look like a way to throw it away.
+    let recording = Ask::Recording {
+        seconds: 247,
+        tell: false,
+    };
+    assert_eq!(of(BarState::Ask(recording)), (Some("mark"), answer));
+}
+
+#[test]
+fn a_dictation_that_went_in_shows_a_tick_and_everything_else_says_what_happened() {
+    for said in ["Pasted", "Copied"] {
+        for state in [BarState::Result, BarState::Undo] {
+            assert_eq!(look(&line(state, said, 0.0)).middle, Middle::Tick);
+        }
+    }
+    for (state, tone) in [
+        (BarState::Error, color::STATUS_ERROR),
+        (BarState::Blocked, color::STATUS_WARNING),
+        (BarState::Cancelled, color::TEXT_PRIMARY),
+        (BarState::Learned, color::STATUS_SUCCESS),
     ] {
-        let props = Props {
-            message: said.into(),
+        let props = line(state, "What happened", 0.0);
+        let Middle::Words {
+            text, tone: drawn, ..
+        } = look(&props).middle
+        else {
+            panic!("{state:?} has no words");
+        };
+        assert_eq!((text.as_str(), drawn), ("What happened", tone));
+        let hovered = Props {
+            hover: true,
             ..props
         };
-        let drawn = Drawn::open(cx, props);
-        let found = cx
-            .update_window(drawn.window, |_, window, _| window.try_find("flowbar.mark"))
-            .unwrap()
-            .expect(name);
-        assert_eq!(found.role(), Some(Role::Image), "{name}");
-        assert_eq!(found.label(), Some(said), "{name}");
+        let Middle::Words {
+            text, tone: drawn, ..
+        } = look(&hovered).middle
+        else {
+            panic!("{state:?} has no words");
+        };
+        assert_eq!(Some(text.as_str()), hovered.hover_text());
+        assert_eq!(drawn, color::TEXT_PRIMARY);
     }
-    let drawn = Drawn::open(cx, Props::new(BarState::Cancelled));
-    let recover = cx
-        .update_window(drawn.window, |_, window, _| {
-            window.try_find("flowbar.recover")
-        })
-        .unwrap()
-        .expect("the Recover button");
-    assert_eq!(recover.role(), Some(Role::Button));
-    assert_eq!(recover.label(), Some(RECOVER_LABEL));
+}
+
+/// A clock that counts stays where it is; a new line comes in for the old one.
+#[test]
+fn only_the_clock_of_a_recording_changes_its_words_in_place() {
+    let middle = |state, message: &str| look(&line(state, message, 0.0)).middle;
+    let recording = |seconds| {
+        let ask = Ask::Recording {
+            seconds,
+            tell: false,
+        };
+        middle(BarState::Ask(ask), &ask.text())
+    };
+    assert!(recording(7).stays(&recording(8)));
+    let failed = |text| middle(BarState::Error, text);
+    assert!(!failed("No speech heard").stays(&failed("Transcription failed")));
+}
+
+#[test]
+fn the_bars_run_together_before_the_tick_grows_out_of_them() {
+    assert_eq!(fold(0.0, true), (0.0, 0.0));
+    let (folded, drawn) = fold(0.5, true);
+    assert!(folded == 1.0 && drawn > 0.0 && drawn < 1.0);
+    assert_eq!(fold(1.0, true), (1.0, 1.0));
+    assert_eq!(
+        fold(0.0, false),
+        (1.0, 0.0),
+        "with no wave it draws at once"
+    );
+    let at = gpui_kit::Point::default();
+    assert!(tick_path(at, 0.0).is_none());
+    assert!(tick_path(at, 0.3).is_some() && tick_path(at, 1.0).is_some());
+}
+
+#[gpui_kit::test]
+fn the_circles_say_what_they_do_and_the_tick_says_what_happened(cx: &mut TestAppContext) {
+    let found = |cx: &mut TestAppContext, drawn: &Drawn, id: &'static str| {
+        let found = cx
+            .update_window(drawn.window, |_, window, _| window.try_find(id))
+            .unwrap()
+            .expect(id);
+        (found.role(), found.label().map(str::to_owned))
+    };
+    let undo = Drawn::open(cx, line(BarState::Undo, "Pasted", 0.0));
+    let button = |label: &str| (Some(Role::Button), Some(label.to_owned()));
+    assert_eq!(found(cx, &undo, "flowbar.close"), button("Close"));
+    assert_eq!(found(cx, &undo, "flowbar.undo"), button(UNDO_LABEL));
+    assert_eq!(
+        found(cx, &undo, "flowbar.status"),
+        (Some(Role::Status), Some("Pasted".to_owned()))
+    );
+    let cancelled = Drawn::open(cx, line(BarState::Cancelled, CANCELLED_TEXT, 57.0));
+    assert_eq!(
+        found(cx, &cancelled, "flowbar.recover"),
+        button(RECOVER_LABEL)
+    );
 }
 
 #[gpui_kit::test]
@@ -403,9 +493,12 @@ fn the_wait_for_the_voice_offers_stop_and_keeps_its_size_and_wave(cx: &mut TestA
     };
     assert_eq!(size_of(&starting), size_of(&hover));
     let rest = Drawn::open(cx, starting);
-    assert_eq!(rest.edges(cx, "stop-reading"), None);
     let hovered = Drawn::open(cx, hover);
-    assert!(hovered.edges(cx, "stop-reading").is_some());
+    assert!(rest.edges(cx, "stop-reading").is_some(), "a wait can end");
+    assert_eq!(
+        hovered.edges(cx, "stop-reading"),
+        rest.edges(cx, "stop-reading")
+    );
     assert_eq!(hovered.edges(cx, "wave"), rest.edges(cx, "wave"));
 
     // Before the line shows, the wait looks and stops like the reading itself.
@@ -430,12 +523,6 @@ fn a_turning_wave_starts_from_the_old_bars_and_ends_on_the_new_ones() {
     assert_eq!(drawn_wave(&turning).unwrap(), from);
     turning.morph = Some((from, 1.0));
     assert_eq!(drawn_wave(&turning).unwrap(), to);
-    assert!(morphs(&listening) && morphs(&turning));
-    turning.stage = Stage::Preparing;
-    assert!(
-        !morphs(&turning),
-        "the model wait has its line beside the wave"
-    );
 }
 
 /// Every wave bar stays centred on the pill's middle line on every frame: the bars only grow

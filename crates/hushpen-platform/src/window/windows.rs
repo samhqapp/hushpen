@@ -8,7 +8,7 @@ use windows::Win32::Foundation::{
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromPoint,
+    MonitorFromPoint, MonitorFromWindow,
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::HiDpi::{
@@ -101,6 +101,48 @@ pub(super) fn lock(window: usize, limits: SizeLimits) -> Result<(), ChromeError>
     }
     dark_title_bar(handle);
     Ok(())
+}
+
+pub(super) fn resize(window: usize, limits: SizeLimits) -> Result<(), ChromeError> {
+    lock(window, limits)?;
+    let handle = hwnd(window)?;
+    let mut now = RECT::default();
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: The handle is live, and both output buffers are sized and writable.
+    let next = unsafe {
+        GetWindowRect(handle, &mut now).map_err(|error| fail("read the window frame", error))?;
+        let monitor = MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST);
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return Err(fail("read the monitor", std::io::Error::last_os_error()));
+        }
+        track_sizes(limits, scale(handle), border(GetDpiForWindow(handle))).1
+    };
+    let at = |start: i32, end: i32, new: i32, first: i32, last: i32| {
+        super::recentered(
+            f64::from(start),
+            f64::from(end - start),
+            f64::from(new),
+            f64::from(first),
+            f64::from(last - first),
+        ) as i32
+    };
+    let work = info.rcWork;
+    // SAFETY: The handle is live; the call moves and sizes it without activation.
+    unsafe {
+        SetWindowPos(
+            handle,
+            None,
+            at(now.left, now.right, next.x, work.left, work.right),
+            at(now.top, now.bottom, next.y, work.top, work.bottom),
+            next.x,
+            next.y,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    }
+    .map_err(|error| fail("resize the window", error))
 }
 
 unsafe extern "system" fn subclass(

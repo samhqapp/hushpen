@@ -38,7 +38,28 @@ pub fn button<F: Fn(&mut Window, &mut App) + 'static>(
     enabled: bool,
     press: F,
 ) -> impl IntoElement + use<F> {
-    push_button(palette, id, label, None, kind, focus, enabled, press)
+    push_button(palette, id, label, None, 0.0, kind, focus, enabled, press)
+}
+
+/// A [`button`] with an icon before its label. It is at least `width` wide, so a label that
+/// changes, such as Play and Pause, moves nothing beside it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the arguments of button, its icon and its width"
+)]
+pub fn wide_button<F: Fn(&mut Window, &mut App) + 'static>(
+    palette: Palette,
+    id: SharedString,
+    label: &'static str,
+    icon: IconName,
+    width: f32,
+    kind: Kind,
+    focus: Option<&FocusHandle>,
+    enabled: bool,
+    press: F,
+) -> impl IntoElement + use<F> {
+    let icon = Some((icon, space::XS + space::XXS));
+    push_button(palette, id, label, icon, width, kind, focus, enabled, press)
 }
 
 /// A quiet text button with no fill, for an action that must not compete with the page. Hover
@@ -87,7 +108,8 @@ pub fn back_button<F: Fn(&mut Window, &mut App) + 'static>(
         palette,
         id,
         "Back",
-        Some(IconName::ChevronLeft),
+        Some((IconName::ChevronLeft, space::XXS)),
+        0.0,
         Kind::Plain,
         focus,
         true,
@@ -103,7 +125,9 @@ fn push_button<F: Fn(&mut Window, &mut App) + 'static>(
     palette: Palette,
     id: SharedString,
     label: &'static str,
-    icon: Option<IconName>,
+    // The icon before the label, and the space between the two.
+    icon: Option<(IconName, f32)>,
+    width: f32,
     kind: Kind,
     focus: Option<&FocusHandle>,
     enabled: bool,
@@ -134,6 +158,7 @@ fn push_button<F: Fn(&mut Window, &mut App) + 'static>(
         .justify_center()
         .whitespace_nowrap()
         .h(px(size::BUTTON_HEIGHT))
+        .min_w(px(width))
         .px(px(size::BUTTON_PADDING))
         .rounded(px(radius::BUTTON))
         .bg(fill)
@@ -156,10 +181,10 @@ fn push_button<F: Fn(&mut Window, &mut App) + 'static>(
             .active(move |style| style.bg(focused))
             .on_click(on_click);
     }
-    if let Some(icon) = icon {
-        // The chevron sits optically inside the padding, so the label keeps its place.
+    if let Some((icon, gap)) = icon {
+        // The icon sits optically inside the padding, so the label keeps its place.
         element = element
-            .gap(px(2.0))
+            .gap(px(gap))
             .pl(px(size::BUTTON_PADDING - 4.0))
             .child(
                 svg()

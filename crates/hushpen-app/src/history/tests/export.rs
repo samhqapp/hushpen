@@ -122,16 +122,17 @@ fn three_selected_rows_export_to_one_file_in_each_format(cx: &mut TestAppContext
     three_rows(cx, &view);
     let out = tempfile::tempdir().unwrap();
 
+    let open_row = |cx: &mut TestAppContext| {
+        cx.update(|cx| view.history.read(cx).detail().map(|row| row.id.clone()))
+    };
+    let before = open_row(cx);
     click(cx, &view, "history.select");
     for index in 0..3 {
         click(cx, &view, &format!("history.row.{index}"));
     }
     let chosen = state(cx, &view)["selection"].clone();
     assert_eq!(chosen.as_array().unwrap().len(), 3);
-    assert!(
-        !present(cx, &view, "history.detail"),
-        "a click chooses, it does not open"
-    );
+    assert_eq!(open_row(cx), before, "a click chooses, it does not open");
 
     for (done, format) in ["txt", "srt", "vtt", "json"].into_iter().enumerate() {
         click(cx, &view, &format!("history.export-{format}"));

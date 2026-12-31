@@ -153,6 +153,13 @@ fn a_pasted_dictation_makes_one_complete_row_with_its_audio(cx: &mut TestAppCont
         "{stages}"
     );
     assert_eq!(row.model_id.as_deref(), Some("base"));
+    let facts = row.facts.clone().expect("what ran is in the row");
+    assert_eq!(
+        facts.app_version.as_deref(),
+        Some(hushpen_core::BUILD_VERSION)
+    );
+    assert_eq!(facts.speech_on, Some(history::Place::Here));
+    assert_eq!((facts.cleanup_on, facts.cleanup_model), (None, None));
     assert_eq!(row.language_requested.as_deref(), Some("auto"));
     assert_eq!(row.language_detected.as_deref(), Some("en"));
     assert_eq!(row.raw_text.as_deref(), Some("the quick brown fox"));

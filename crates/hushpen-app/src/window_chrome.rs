@@ -12,6 +12,8 @@
 
 use crate::native::native_handle;
 use crate::theme::{self, chrome, size as sizes, space};
+pub(crate) use crate::window_size::LEAST;
+use crate::window_size::WindowSize;
 use gpui_kit::base::Root;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
@@ -29,36 +31,6 @@ const COMPOSITOR_POLL: Duration = Duration::from_secs(1);
 /// How often, and how many times, a Wayland window looks for the screen it opened on.
 const SCREEN_POLL: Duration = Duration::from_millis(50);
 const SCREEN_POLLS: usize = 40;
-
-/// What a screen smaller than the window keeps free on each axis, both sides together, so the
-/// window does not touch the menu bar and the Dock. Linux does not say what its panels take, so
-/// there it is the height of a panel more.
-const SCREEN_MARGIN: f32 = if cfg!(target_os = "linux") {
-    64.0
-} else {
-    24.0
-};
-
-/// The least the window is on any screen: the size every page still fits in.
-pub(crate) const LEAST: Size<Pixels> = Size {
-    width: px(940.0),
-    height: px(600.0),
-};
-
-/// The one size the window has on a screen with `screen` usable points: the design size, or what
-/// a smaller screen has room for.
-pub fn window_size(screen: Size<Pixels>) -> Size<Pixels> {
-    let fit = |design: f32, screen: Pixels, least: Pixels| {
-        px(design)
-            .min(screen - px(SCREEN_MARGIN))
-            .max(least)
-            .floor()
-    };
-    size(
-        fit(space::WINDOW_WIDTH, screen.width, LEAST.width),
-        fit(space::WINDOW_HEIGHT, screen.height, LEAST.height),
-    )
-}
 
 /// The limits that hold the native window at `window`.
 /// `frame` is what a client-decorated window adds on both sides (see `frame`). `scale` turns
@@ -87,15 +59,15 @@ pub fn frame(window: &Window) -> f32 {
     }
 }
 
-/// The margin on both sides of a page. At the least size the window ever has it is the margin
-/// that size was drawn for, so a small screen gives its room to the content.
+/// The margin on both sides of a page. It grows with the window, from the margin of the least
+/// size over the design one to the largest size, so a small window gives its room to the content.
 pub fn page_margin(window: &Window) -> Pixels {
     margin_at(window.viewport_size().width - px(frame(window)))
 }
 
 fn margin_at(window: Pixels) -> Pixels {
     let (least, design) = (f32::from(LEAST.width), space::WINDOW_WIDTH);
-    let room = ((f32::from(window) - least) / (design - least)).clamp(0.0, 1.0);
+    let room = ((f32::from(window) - least) / (design - least)).clamp(0.0, 2.0);
     px((space::XXL + (space::PAGE_MARGIN - space::XXL) * room).floor())
 }
 
@@ -106,27 +78,22 @@ pub fn page_width(window: &Window) -> Pixels {
         - page_margin(window) * 2.0
 }
 
-/// The window size for `display`. With no screen known, the window has its design size.
-fn size_on(display: Option<Rc<dyn PlatformDisplay>>) -> Size<Pixels> {
-    display.map_or(
-        size(px(space::WINDOW_WIDTH), px(space::WINDOW_HEIGHT)),
-        |display| window_size(display.visible_bounds().size),
-    )
-}
-
-/// The size the window opens with. X11 calls the whole desktop one screen, and the window keeps
-/// this size there, so it has to fit the smallest monitor.
-fn opened_size(cx: &App) -> Size<Pixels> {
-    let display = cx.primary_display();
+/// The size the window has on `display`. With no screen known, that is the whole size of the
+/// choice. X11 calls the whole desktop one screen, and the window keeps its size there when it
+/// moves, so it has to fit the smallest monitor.
+fn size_on(display: Option<Rc<dyn PlatformDisplay>>, cx: &App) -> Size<Pixels> {
+    let choice = WindowSize::now(cx);
+    let Some(display) = display else {
+        return choice.full();
+    };
     #[cfg(target_os = "linux")]
     if !on_wayland()
-        && let Some(display) = &display
         && let Some(least) = hushpen_platform::window::least_screen()
     {
         let points = f32::from(display.bounds().size.width) / least.desktop_width;
-        return window_size(size(px(least.width * points), px(least.height * points)));
+        return choice.on(size(px(least.width * points), px(least.height * points)));
     }
-    size_on(display)
+    choice.on(display.visible_bounds().size)
 }
 
 /// Whether this is a Wayland session. It names the screen only once the window is on it, holds
@@ -141,7 +108,7 @@ fn on_wayland() -> bool {
 
 /// The options for the main window. The caller adds the app id.
 pub fn main_window_options(cx: &App) -> WindowOptions {
-    let window = opened_size(cx);
+    let window = size_on(cx.primary_display(), cx);
     let see_through = chrome::sidebar(cx).see_through();
     // Wayland takes the opened size as the whole surface, so the Kit root's margin must be added
     // to it. X11 takes it as the visible window and adds the margin itself.
@@ -162,76 +129,40 @@ pub fn main_window_options(cx: &App) -> WindowOptions {
     }
 }
 
-/// The size the window was last given, so it changes only when it has to.
-struct Fitted {
-    size: Size<Pixels>,
-    /// A size that was already corrected once. A tiling compositor can insist on its own size,
-    /// and asking again and again would never end.
-    corrected: Option<Size<Pixels>>,
-}
-
-impl Fitted {
-    fn new(size: Size<Pixels>) -> Self {
-        Self {
-            size,
-            corrected: None,
-        }
-    }
-
-    /// Whether the window must be resized to `next`, the size its screen has room for. `now` is
-    /// the size it has, on a system that lets a person drag it to another one.
-    fn needs(&mut self, next: Size<Pixels>, now: Option<Size<Pixels>>) -> bool {
-        let moved = next != self.size;
-        if moved {
-            *self = Self::new(next);
-        }
-        let Some(now) = now else {
-            return moved;
-        };
-        let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() < 1.0;
-        if (near(now.width, next.width) && near(now.height, next.height))
-            || self.corrected == Some(now)
-        {
-            return false;
-        }
-        self.corrected = Some(now);
-        true
-    }
-}
+/// The size the window was last given. It gets another one only when its screen or the Window
+/// size choice asks for one, so a Wayland window that a person dragged to a size of their own
+/// keeps that size.
+struct Held(Size<Pixels>);
 
 /// Keeps the size alive: the window bounds observer ends when its entity is dropped.
-struct Kept(#[expect(dead_code, reason = "held only to keep the entity alive")] Entity<Fitted>);
+struct Kept(Entity<Held>);
 
 impl Global for Kept {}
 
 /// Holds the main window at the size it opened with, and gives it a new one when it moves to a
 /// screen with less or more room.
 pub fn hold_size(window: &mut Window, cx: &mut App) {
-    let opened = opened_size(cx);
+    let opened = size_on(cx.primary_display(), cx);
     lock(window, opened);
     let wayland = on_wayland();
-    let fitted = cx.new(|_| Fitted::new(opened));
-    fitted.update(cx, |_, cx| {
-        cx.observe_window_bounds(window, move |fitted: &mut Fitted, window, cx| {
+    let held = cx.new(|_| Held(opened));
+    held.update(cx, |_, cx| {
+        cx.observe_window_bounds(window, move |held: &mut Held, window, cx| {
             // The blur follows the sidebar, which is as tall as the window.
             #[cfg(target_os = "linux")]
             apply_look(window, cx);
-            // X11 keeps the size the window opened with: the thread that guards its size hints
-            // holds the first limits.
-            if wayland || !cfg!(target_os = "linux") {
-                fit(fitted, wayland, window, cx);
-            }
+            fit(held, wayland, window, cx);
         })
         .detach();
         if wayland {
             // The screen is known a moment after the window shows, and nothing announces it.
-            cx.spawn_in(window, async move |fitted, cx| {
+            cx.spawn_in(window, async move |held, cx| {
                 for _ in 0..SCREEN_POLLS {
                     cx.background_executor().timer(SCREEN_POLL).await;
-                    let known = fitted.update_in(cx, |fitted, window, cx| {
+                    let known = held.update_in(cx, |held, window, cx| {
                         let known = window.display(cx).is_some();
                         if known {
-                            fit(fitted, wayland, window, cx);
+                            fit(held, wayland, window, cx);
                         }
                         known
                     });
@@ -243,17 +174,19 @@ pub fn hold_size(window: &mut Window, cx: &mut App) {
             .detach();
         }
     });
-    cx.set_global(Kept(fitted));
+    cx.set_global(Kept(held));
 }
 
-/// Gives the window the size its screen has room for, when it has another one.
-fn fit(fitted: &mut Fitted, wayland: bool, window: &mut Window, cx: &mut App) {
-    let next = size_on(window.display(cx));
+/// Gives the window the size its screen has room for, when the last one it got is another one.
+fn fit(held: &mut Held, wayland: bool, window: &mut Window, cx: &mut App) {
+    let next = size_on(window.display(cx), cx);
+    if held.0 == next {
+        return;
+    }
     if !wayland {
-        if fitted.needs(next, None) {
-            lock(window, next);
-            window.resize(next);
-        }
+        held.0 = next;
+        lock(window, next);
+        window.resize(next);
         return;
     }
     // A window tiled to an edge has the size the person asked the compositor for.
@@ -262,25 +195,58 @@ fn fit(fitted: &mut Fitted, wayland: bool, window: &mut Window, cx: &mut App) {
     {
         return;
     }
-    let margin = px(frame(window));
-    let whole = window.viewport_size();
-    let now = size(whole.width - margin, whole.height - margin);
-    if fitted.needs(next, Some(now)) {
-        // Not inside the resize that is being reported now: GPUI would miss the second one.
-        window.on_next_frame(move |window, _| {
-            window.resize(size(next.width + margin, next.height + margin));
-        });
-    }
+    held.0 = next;
+    // Not inside the resize that is being reported now: GPUI would miss the second one.
+    window.on_next_frame(move |window, _| window.resize(with_frame(window, next)));
 }
 
-fn lock(window: &Window, content: Size<Pixels>) {
+/// Runs the app with the Window size `choice` and gives the open main window that size.
+pub fn choose_size(choice: WindowSize, cx: &mut App) {
+    cx.set_global(choice);
+    let Some(main) = crate::main_window::handle(cx) else {
+        return;
+    };
+    // The system reports the new size while it is being set, and those reports update the App,
+    // so the native call runs once the App is free again.
+    cx.spawn(async move |cx| {
+        let asked = main.update(cx, |_, window, cx| {
+            let next = size_on(window.display(cx), cx);
+            if let Some(held) = cx.try_global::<Kept>().map(|kept| kept.0.clone()) {
+                held.update(cx, |held, _| held.0 = next);
+            }
+            (native_handle(window), limits_of(window, next), next)
+        });
+        let Ok((native, limits, next)) = asked else {
+            return;
+        };
+        match hushpen_platform::window::resize_chrome(native, limits) {
+            Ok(true) => {}
+            Ok(false) => {
+                let _ = main.update(cx, |_, window, _| window.resize(with_frame(window, next)));
+            }
+            Err(error) => log::warn!("could not resize the window: {error}"),
+        }
+    })
+    .detach();
+}
+
+/// `content` with the margin that a client-decorated window adds on every side.
+fn with_frame(window: &Window, content: Size<Pixels>) -> Size<Pixels> {
+    content.map(|side| side + px(frame(window)))
+}
+
+fn limits_of(window: &Window, content: Size<Pixels>) -> SizeLimits {
     // Only X11 reads the limits in device pixels (see `size_limits`).
     let scale = if cfg!(target_os = "linux") {
         window.scale_factor()
     } else {
         1.0
     };
-    let limits = size_limits(content, frame(window), scale);
+    size_limits(content, frame(window), scale)
+}
+
+fn lock(window: &Window, content: Size<Pixels>) {
+    let limits = limits_of(window, content);
     if let Err(error) = hushpen_platform::window::lock_chrome(native_handle(window), limits) {
         log::warn!("could not lock the window chrome: {error}");
     }
@@ -472,7 +438,7 @@ mod tests {
     #[test]
     fn the_window_opens_at_its_design_size_and_does_not_resize() {
         let options = options(bounds(), true, true);
-        assert_eq!((space::WINDOW_WIDTH, space::WINDOW_HEIGHT), (1410.0, 900.0));
+        assert_eq!((space::WINDOW_WIDTH, space::WINDOW_HEIGHT), (1175.0, 750.0));
         assert!(!options.is_resizable);
         assert!(options.is_minimizable);
         assert_eq!(
@@ -482,57 +448,57 @@ mod tests {
     }
 
     #[test]
-    fn a_small_screen_makes_the_window_smaller_and_never_less_than_the_least() {
-        let on = |width: f32, height: f32| {
-            let fit = window_size(size(px(width), px(height)));
-            (f32::from(fit.width), f32::from(fit.height))
-        };
-        let free = SCREEN_MARGIN;
-        assert_eq!(on(1920.0, 1080.0), (1410.0, 900.0));
-        // What the menu bar and the Dock leave of two MacBook screens.
-        assert_eq!(
-            on(1512.0, 875.0),
-            (1410.0, 875.0 - free),
-            "1512 x 982 points"
-        );
-        assert_eq!(
-            on(1440.0, 806.0),
-            (f32::min(1410.0, 1440.0 - free), 806.0 - free),
-            "1440 x 900 points"
-        );
-        assert_eq!(on(1280.0, 720.0), (1280.0 - free, 720.0 - free));
-        assert_eq!(on(800.0, 500.0), (940.0, 600.0), "every page still fits");
-    }
-
-    #[test]
     fn a_smaller_window_gives_its_margin_to_the_page() {
         assert_eq!(margin_at(px(space::WINDOW_WIDTH)), px(space::PAGE_MARGIN));
         assert_eq!(margin_at(LEAST.width), px(space::XXL));
-        assert_eq!(margin_at(px(1175.0)), px(37.0), "half way");
+        assert_eq!(margin_at(px(1034.0)), px(29.0));
+        assert_eq!(margin_at(px(1410.0)), px(50.0));
         assert_eq!(margin_at(px(500.0)), px(space::XXL));
-        assert_eq!(margin_at(px(2000.0)), px(space::PAGE_MARGIN));
+        assert_eq!(margin_at(px(2000.0)), px(50.0));
     }
 
-    #[test]
-    fn the_window_is_resized_only_when_its_screen_or_a_drag_asks_for_it() {
-        let of = |width: f32, height: f32| size(px(width), px(height));
-        let (design, small) = (of(1410.0, 900.0), of(1256.0, 696.0));
-        // macOS and Windows hold the size themselves, so only another screen counts.
-        let mut held = Fitted::new(design);
-        assert!(!held.needs(design, None));
-        assert!(held.needs(small, None), "a smaller screen");
-        assert!(!held.needs(small, None), "once");
-        assert!(held.needs(design, None), "and back");
-        // Wayland lets a person drag the edge.
-        let mut dragged = Fitted::new(design);
-        assert!(!dragged.needs(design, Some(design)));
-        assert!(dragged.needs(design, Some(of(1480.0, 900.0))));
-        assert!(!dragged.needs(design, Some(design)), "it is back");
-        assert!(dragged.needs(small, Some(design)), "a smaller screen");
-        // A compositor that insists on its own size is asked once.
-        let tile = of(960.0, 1040.0);
-        assert!(dragged.needs(small, Some(tile)));
-        assert!(!dragged.needs(small, Some(tile)));
+    /// A pick resizes the open window at once. After that a person may drag it (Wayland lets
+    /// them): it keeps their size until the next pick.
+    #[gpui_kit::test]
+    fn a_picked_size_holds_until_a_drag_and_a_drag_until_the_next_pick(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let handle = open_shell(cx);
+        cx.update(|cx| {
+            let native = hushpen_platform::window::WindowHandle::Other;
+            crate::main_window::install(cx, handle, native, Rc::new(|| true));
+            let _ = handle.update(cx, |_, window, cx| hold_size(window, cx));
+        });
+        let size_now = |cx: &mut gpui_kit::TestAppContext| {
+            cx.run_until_parked();
+            // The fake window keeps an asked size without reporting it, so this reads the window.
+            let content = cx
+                .update_window(handle, |_, window, _| {
+                    let margin = px(frame(window));
+                    let asked = window.window_bounds().get_bounds().size;
+                    asked.map(|side| side - margin)
+                })
+                .unwrap();
+            (f32::from(content.width), f32::from(content.height))
+        };
+        // The screen of the test platform is 1920 x 1080.
+        for (choice, expected) in [
+            (WindowSize::Large, (1410.0, 900.0)),
+            (WindowSize::Small, (1034.0, 660.0)),
+            (WindowSize::Auto, (1175.0, 750.0)),
+        ] {
+            cx.update(|cx| choose_size(choice, cx));
+            assert_eq!(size_now(cx), expected, "{choice:?}");
+        }
+        let dragged = cx
+            .update_window(handle, |_, window, _| {
+                with_frame(window, size(px(1300.0), px(820.0)))
+            })
+            .unwrap();
+        cx.simulate_window_resize(handle, dragged);
+        assert_eq!(size_now(cx), (1300.0, 820.0), "a drag stays");
+        cx.update(|cx| choose_size(WindowSize::Auto, cx));
+        assert_eq!(size_now(cx), (1175.0, 750.0), "until the next pick");
     }
 
     #[test]
@@ -543,10 +509,10 @@ mod tests {
             assert_eq!(limits.min_height, limits.max_height);
             (limits.width, limits.max_height)
         };
-        assert_eq!(held(0.0, 1.0), (1410, 900));
-        assert_eq!(held(40.0, 1.0), (1450, 940));
-        // An X11 screen at scale 2 reads the hints in device pixels: the window stays 1410 points.
-        assert_eq!(held(40.0, 2.0), (2900, 1880));
+        assert_eq!(held(0.0, 1.0), (1175, 750));
+        assert_eq!(held(40.0, 1.0), (1215, 790));
+        // An X11 screen at scale 2 reads the hints in device pixels: the window stays 1175 points.
+        assert_eq!(held(40.0, 2.0), (2430, 1580));
     }
 
     #[test]
@@ -622,15 +588,15 @@ mod tests {
         assert_eq!(background_name(false), "opaque");
         assert_eq!(sidebar_fill_name(chrome::Sidebar::Native, true), "none");
         assert_eq!(sidebar_fill_name(chrome::Sidebar::Native, false), "none");
-        assert_eq!(sidebar_fill_name(chrome::Sidebar::Solid, true), "#2B2B2D");
-        assert_eq!(sidebar_fill_name(chrome::Sidebar::Solid, false), "#E8E8EA");
+        assert_eq!(sidebar_fill_name(chrome::Sidebar::Solid, true), "#242426");
+        assert_eq!(sidebar_fill_name(chrome::Sidebar::Solid, false), "#EDEDEF");
         assert_eq!(
             sidebar_fill_name(chrome::Sidebar::Blurred, true),
-            "#2B2B2DCC"
+            "#242426CC"
         );
         assert_eq!(
             sidebar_fill_name(chrome::Sidebar::Blurred, false),
-            "#E8E8EACC"
+            "#EDEDEFCC"
         );
     }
 

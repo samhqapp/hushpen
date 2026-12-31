@@ -60,7 +60,7 @@ pub fn attach(cx: &mut App, history: Entity<History>, window: AnyWindowHandle) {
     action(
         cx,
         "history-close",
-        "Leave the detail view, like Back.",
+        "Let go of the picked transcript, so the reader follows the newest one again.",
         |history, _, cx| {
             history.close(cx);
             Ok(())

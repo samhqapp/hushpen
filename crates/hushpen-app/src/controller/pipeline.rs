@@ -722,10 +722,12 @@ impl Controller {
         };
         let model = model.as_str();
         let prompt = dictionary::prompt_for_model(model, &self.dictionary());
+        let in_memory = self.holds_speech_model();
         let run = self.run_of(session);
         let Some(wav) = run.wav.clone() else {
             return;
         };
+        run.pending.in_memory = in_memory;
         run.pending.model_id = Some(model.to_owned());
         run.pending.language_requested = Some(language.clone());
         run.prompt = prompt.clone();

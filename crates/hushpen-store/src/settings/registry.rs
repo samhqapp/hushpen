@@ -387,6 +387,12 @@ pub(super) static REGISTRY: &[Spec] = &[
     spec!(internal "meetings.told", Kind::Bool, |_| json!(false)),
     spec!("startup.launchAtLogin", Kind::Bool, |_| json!(false)),
     spec!("startup.startHidden", Kind::Bool, |_| json!(false)),
+    // The size of the main window, in percent of its least size. "auto" is the design size.
+    spec!(
+        "window.size",
+        Kind::Choice(&["auto", "110", "125", "150"]),
+        |_| json!("auto")
+    ),
     spec!("updates.check", Kind::Bool, |_| json!(false)),
     spec!("updates.autoInstall", Kind::Bool, |_| json!(false)),
     spec!("updates.shareUsage", Kind::Bool, |_| json!(true)),
@@ -405,6 +411,7 @@ pub(super) static REGISTRY: &[Spec] = &[
     spec!(internal "ui.lastView", Kind::Choice(VIEWS), |_| json!("home")),
     spec!(internal "ui.lastSettingsPage", Kind::Choice(SETTINGS_PAGES), |_| json!("general")),
     spec!(internal "ui.modelsInUseExpanded", Kind::Bool, |_| json!(false)),
+    spec!(internal "ui.modelsSort", Kind::Choice(MODEL_SORTS), |_| json!("size-up")),
     spec!(internal "ui.cleanupProfileCards", Kind::BoolMap, |_| json!({})),
     // The pages whose Advanced rows are open, by page key.
     spec!(internal "ui.advancedOpen", Kind::BoolMap, |_| json!({})),
@@ -437,6 +444,18 @@ const SETTINGS_PAGES: &[&str] = &[
     "cleanup",
     "permissions",
     "advanced",
+];
+
+/// The column that sorts the tables of Models, and whether its values go up or down.
+const MODEL_SORTS: &[&str] = &[
+    "model-up",
+    "model-down",
+    "accuracy-up",
+    "accuracy-down",
+    "speed-up",
+    "speed-down",
+    "size-up",
+    "size-down",
 ];
 
 pub(super) fn find(key: &str) -> Option<&'static Spec> {

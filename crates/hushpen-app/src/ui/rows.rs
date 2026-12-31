@@ -95,6 +95,41 @@ pub fn labeled_row(
         .into_any_element()
 }
 
+/// A row of a card: the muted name of a fact or a setting at the left, and its value or control
+/// at the right, with no help line. The title takes `<id>.title`.
+pub fn card_row(
+    palette: Palette,
+    id: SharedString,
+    label: impl Into<SharedString>,
+    trailing: impl IntoElement,
+) -> AnyElement {
+    let label = label.into();
+    div()
+        .id(id.clone())
+        .test_support()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(space::MD))
+        .w_full()
+        .flex_none()
+        .min_h(px(size::CARD_ROW_HEIGHT))
+        .px(px(size::ROW_PADDING))
+        .text_token(BODY)
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}.title")))
+                .test_support()
+                .aria_label(label.clone())
+                .min_w_0()
+                .truncate()
+                .text_color(palette.label_secondary)
+                .child(label),
+        )
+        .child(div().flex_none().flex().items_center().child(trailing))
+        .into_any_element()
+}
+
 /// A row with a switch on the right. The switch takes `id`, the row `<id>.row`.
 pub fn toggle_row(
     palette: Palette,

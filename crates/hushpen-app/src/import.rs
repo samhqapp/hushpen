@@ -875,6 +875,7 @@ fn import_row(
         kind: "import".to_owned(),
         status: "completed".to_owned(),
         duration_ms: i64::try_from(done.audio_ms).unwrap_or(0),
+        transcribe_ms: i64::try_from(done.decode_ms).ok(),
         model_id: Some(started.model.clone()),
         language_requested: started.language.clone(),
         language_detected: Some(done.language.clone()).filter(|code| code != "und"),

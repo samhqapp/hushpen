@@ -2,8 +2,9 @@
 //! bottom, the content fades into the surface behind it over the last 20 px. Paint only: it moves
 //! no layout and takes no clicks.
 
+use crate::theme::radius;
 use gpui_kit::{
-    App, Bounds, ElementId, Hsla, IntoElement, ScrollHandle, Styled, Window, canvas, fill,
+    App, Bounds, Corners, ElementId, Hsla, IntoElement, ScrollHandle, Styled, Window, canvas, fill,
     linear_color_stop, linear_gradient, point, px, size,
 };
 
@@ -22,6 +23,16 @@ pub fn scroll_handle(id: impl Into<ElementId>, window: &mut Window, cx: &mut App
 /// The fade for the scroll area that tracks `handle`, drawn over `surface`. Add it as the last
 /// child of that scroll area: it paints at the area's own edges, wherever the content has scrolled.
 pub fn edge_fade(handle: &ScrollHandle, surface: impl Into<Hsla>) -> impl IntoElement {
+    fade(handle, surface, 0.0)
+}
+
+/// An [`edge_fade`] for a scroll area that ends at the bottom of a card, so the fade stays inside
+/// the round corners of the card.
+pub fn card_fade(handle: &ScrollHandle, surface: impl Into<Hsla>) -> impl IntoElement {
+    fade(handle, surface, radius::GROUP)
+}
+
+fn fade(handle: &ScrollHandle, surface: impl Into<Hsla>, round: f32) -> impl IntoElement {
     let handle = handle.clone();
     let solid: Hsla = surface.into();
     let clear = Hsla { a: 0.0, ..solid };
@@ -32,8 +43,13 @@ pub fn edge_fade(handle: &ScrollHandle, surface: impl Into<Hsla>) -> impl IntoEl
             let (offset, max) = (handle.offset().y, handle.max_offset().y);
             let depth = px(FADE_DEPTH).min(area.size.height / 2.0);
             let slack = px(0.5);
+            // A head that stays at the top is whole, and the rows fade out under it.
+            let cover = super::pinned::cover_at(area.top());
             if offset < -slack {
-                let band = Bounds::new(area.origin, size(area.size.width, depth));
+                let band = Bounds::new(
+                    point(area.origin.x, area.top() + cover),
+                    size(area.size.width, depth),
+                );
                 window.paint_quad(fill(
                     band,
                     linear_gradient(
@@ -48,14 +64,16 @@ pub fn edge_fade(handle: &ScrollHandle, surface: impl Into<Hsla>) -> impl IntoEl
                     point(area.origin.x, area.bottom() - depth),
                     size(area.size.width, depth),
                 );
-                window.paint_quad(fill(
-                    band,
-                    linear_gradient(
-                        0.0,
-                        linear_color_stop(solid, 0.0),
-                        linear_color_stop(clear, 1.0),
-                    ),
-                ));
+                let shade = linear_gradient(
+                    0.0,
+                    linear_color_stop(solid, 0.0),
+                    linear_color_stop(clear, 1.0),
+                );
+                window.paint_quad(fill(band, shade).corner_radii(Corners {
+                    bottom_left: px(round),
+                    bottom_right: px(round),
+                    ..Corners::default()
+                }));
             }
         },
     )

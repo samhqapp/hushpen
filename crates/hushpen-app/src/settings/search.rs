@@ -32,6 +32,7 @@ impl RowId {
 pub enum RowId {
     LaunchAtLogin,
     StartHidden,
+    WindowSize,
     HoldKey,
     HandsFree,
     PasteLast,
@@ -173,6 +174,13 @@ pub static ROWS: &[RowMeta] = &[
         "general.startHidden",
         "Start hidden",
         &["startup", "tray", "menu bar", "background", "minimized"],
+    ),
+    RowMeta::new(
+        WindowSize,
+        General,
+        "general.windowSize",
+        "Window size",
+        &["scale", "zoom", "bigger", "larger", "smaller", "percent"],
     ),
     RowMeta::new(
         ShowFlowBar,

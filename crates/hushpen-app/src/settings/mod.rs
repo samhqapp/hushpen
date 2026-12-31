@@ -29,7 +29,7 @@ pub(crate) use ai::AiStatus;
 pub use data_folder::{MoveState, move_sheet};
 use login::LoginCache;
 pub use login::LoginToggle;
-pub(crate) use panel::{model_controls, quick, render, search_field};
+pub(crate) use panel::{attention, model_controls, quick, render, search_field};
 
 impl gpui_kit::EventEmitter<crate::views::View> for Settings {}
 pub(crate) use prompt::render as prompt_sheet;
@@ -82,7 +82,8 @@ pub(crate) mod slots {
     /// The button of the notice about the last change.
     pub const NOTICE: usize = 43;
     pub const QUICK_MODEL: usize = 44;
-    pub const COUNT: usize = 45;
+    pub const WINDOW_SIZE: usize = 45;
+    pub const COUNT: usize = 46;
     /// The options of the open picker. One picker is open at a time, so they share a pool.
     pub const OPTIONS: usize = 12;
 }
@@ -125,6 +126,20 @@ impl SettingsPage {
             SettingsPage::Cleanup => "Cleanup",
             SettingsPage::Permissions => "Permissions",
             SettingsPage::Advanced => "Advanced",
+        }
+    }
+
+    /// The few words beside the title that say what the page is for.
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            SettingsPage::General => "How Hushpen starts, shows and updates",
+            SettingsPage::Dictation => "What happens when you talk",
+            SettingsPage::Shortcuts => "The keys that work in any app",
+            SettingsPage::Audio => "Your microphone and the sounds",
+            SettingsPage::ReadAloud => "The voice that reads your text",
+            SettingsPage::Cleanup => "How your text is fixed",
+            SettingsPage::Permissions => "What your system lets Hushpen do",
+            SettingsPage::Advanced => "The engine and your files",
         }
     }
 

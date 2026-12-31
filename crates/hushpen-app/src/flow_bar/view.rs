@@ -1,32 +1,32 @@
 //! What the flow bar draws. [`Props`] holds everything a frame needs, so the pixel tests draw
 //! each state from plain data and the live bar builds the same props from the pipeline.
 //!
-//! Every pill is balanced: it has a round circle at both ends or at neither, and its line sits
-//! in the middle of the room between them, or of the whole pill. A pill is as wide as its
-//! content with fixed insets: 4 pt edge, 20 pt circle, and 8 pt gap at each end, or 12 pt at
-//! each end of a pill without circles.
+//! The wave is the answer. While all is well the pill shows no words: the wave folds into a
+//! green tick. Words come only when something needs the person. Then a cross closes the pill at
+//! the left, one round button acts at the right, and the words take the color of what happened.
+//! [`look`] says which parts a state has, and [`super::motion`] moves one look into the next.
 
 use super::FlowBar;
 use super::working::{self, BEAD_GAP, BEAD_WIDTH, Bead, Mix, Stage};
+use crate::assets::pill as icon;
 use crate::hook;
 use crate::theme::hud::{BODY_SM, color, radius, size};
 use crate::theme::{FONT_FAMILY, StyledType, space};
 use gpui_kit::TestSupportExt as _;
-use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, Entity, FontWeight, Hsla, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, PathBuilder, Role, SharedString, StatefulInteractiveElement,
-    Styled, TextRun, Window, WindowTextSystem, canvas, div, font, point, px, rgb, svg,
+    AnyElement, App, ClickEvent, Div, Entity, FillOptions, FontWeight, Hsla, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, PathBuilder, PathStyle, Rgba, Role, SharedString,
+    StatefulInteractiveElement, Styled, TextRun, Window, WindowTextSystem, canvas, div, font,
+    point, px, rgb, svg,
 };
 pub use hushpen_core::flow_bar::CANCELLED_TEXT;
 use hushpen_core::flow_bar::{Ask, BarState, bar_heights};
 
 const HEIGHT: f32 = 28.0;
 pub const IDLE_SIZE: (f32, f32) = (67.0, 22.0);
-/// Cancel, the waveform, and finish. The processing wave keeps this width, so the pill does
-/// not move when the words stop.
+/// Cancel, the waveform, and finish. Every pill but the idle one is at least this wide, so most
+/// changes keep the size.
 pub const LISTENING_SIZE: (f32, f32) = (118.0, HEIGHT);
-pub const TRANSCRIBING_SIZE: (f32, f32) = LISTENING_SIZE;
 /// The widest pill. A longer line truncates.
 pub const MAX_WIDTH: f32 = 366.0;
 /// One end of a pill with circles: the edge, the circle, and the gap to the line.
@@ -42,24 +42,26 @@ const BAR_WIDTH: f32 = 2.0;
 const _: () = assert!(working::BEADS == WAVE_BARS && BEAD_WIDTH == BAR_WIDTH);
 const _: () = assert!(BEAD_GAP == BAR_WIDTH);
 const ROUND_BUTTON: f32 = 20.0;
-const RECORDING_DOT: f32 = 8.0;
 /// A quiet listening bar: the muted text color is the primary one at this opacity on the pill.
 const QUIET: f32 = (0xA8 - 0x1F) as f32 / (0xEE - 0x1F) as f32;
 /// How much lower the first, second, and third bar from each end of a wave stand, so the wave
 /// tapers into the round ends.
 const PINCH: [f32; 3] = [0.70, 0.85, 0.95];
+/// The big tick in the middle: its box, its line in the units of a 24 px icon, and its corners.
+const TICK_SIZE: f32 = 18.0;
+const TICK_LINE: f32 = 2.6;
+const TICK: [(f32, f32); 3] = [(4.0, 12.5), (9.0, 17.5), (20.0, 6.5)];
+/// The height of the bars once they have run together into one dot.
+const FOLDED: f32 = 2.6;
 pub const UNDO_LABEL: &str = "Undo paste";
-/// What the undo pill says while the pointer is on its button. It is no longer than "Pasted",
-/// so the pill keeps its size under the pointer.
+/// What the pill of a word that was just added says while the pointer is on its button.
 pub const UNDO_HOVER: &str = "Undo";
 pub const HISTORY_LABEL: &str = "Open history";
 pub const RECOVER_LABEL: &str = "Recover";
 /// What the pill asking to learn a word says while the pointer is on its Add button.
 pub const LEARN_LABEL: &str = "Add to Dictionary";
-/// What the pill says while a shortcut reading waits for its first sound, and while the pointer
-/// is on that pill.
+/// What the pill says while a shortcut reading waits for its first sound.
 pub const STARTING_TEXT: &str = "Preparing the voice";
-pub const STOP_HOVER: &str = "Stop";
 
 /// One bar of a waveform on one frame: its height and its opacity. Every bar is centred on the
 /// pill's middle line, so the wave never moves up or down.
@@ -86,9 +88,10 @@ pub struct Props {
     pub still: bool,
     /// The text of the result, undo, cancelled, error, and blocked states.
     pub message: String,
+    /// The failure has a row in History, which the clock opens.
     pub open_history: bool,
-    /// The pointer is on the round button of the undo, cancelled, or notice pill: the text
-    /// names what it does, because the pop-up is too small for a tooltip.
+    /// The pointer is on the round button at the right: the words name what it does, because
+    /// the pop-up is too small for a tooltip.
     pub hover: bool,
     /// The width of the widest line the pill can show, from [`measure`].
     pub text_width: f32,
@@ -101,15 +104,8 @@ pub struct Props {
     pub presence: f32,
     /// The scale of the pill in its window while it comes and goes.
     pub scale: f32,
-    /// The opacity of the content of the state.
-    pub fade: f32,
-    /// The content of the state before, while it fades out, and its opacity.
-    pub prev: Option<Box<Props>>,
-    pub prev_fade: f32,
-    /// How far the marks and round buttons of the state are in (their opacity), and their
-    /// scale.
-    pub marks: f32,
-    pub mark_scale: f32,
+    /// The parts of the pill on this frame while they move; `None` is the look at rest.
+    pub layers: Option<Layers>,
     /// The waveform the wave turns from, and how far it is (0 to 1).
     pub morph: Option<(Vec<WaveBar>, f32)>,
 }
@@ -133,11 +129,7 @@ impl Props {
             frame: None,
             presence: 1.0,
             scale: 1.0,
-            fade: 1.0,
-            prev: None,
-            prev_fade: 0.0,
-            marks: 1.0,
-            mark_scale: 1.0,
+            layers: None,
             morph: None,
         }
     }
@@ -147,7 +139,6 @@ impl Props {
     pub fn gone() -> Self {
         Self {
             presence: 0.0,
-            fade: 0.0,
             ..Self::new(BarState::Idle)
         }
     }
@@ -178,23 +169,32 @@ impl Props {
         }
     }
 
+    /// What the button at the right does, for the states whose words name it.
+    fn hover_text(&self) -> Option<&'static str> {
+        match self.state {
+            BarState::Learned => Some(UNDO_HOVER),
+            BarState::Learn => Some(LEARN_LABEL),
+            BarState::Ask(ask) => Some(ask.button()),
+            BarState::Cancelled => Some(RECOVER_LABEL),
+            BarState::Error | BarState::Blocked => Some(HISTORY_LABEL),
+            _ => None,
+        }
+    }
+
     /// The lines the pill can show: the room for the line is as wide as the widest, so the
     /// pill keeps its size when the pointer changes the line.
     pub fn lines(&self) -> Vec<&str> {
         match self.state {
             BarState::Listening if !self.message.is_empty() => vec![&self.message],
-            BarState::Idle | BarState::Listening => Vec::new(),
             BarState::Transcribing if self.preparing() => vec![self.working_text()],
-            BarState::Transcribing => Vec::new(),
-            BarState::Result => vec![&self.message],
-            BarState::Undo | BarState::Learned => vec![&self.message, UNDO_HOVER],
-            BarState::Learn => vec![&self.message, LEARN_LABEL],
-            BarState::Ask(ask) => vec![&self.message, ask.button()],
-            BarState::Cancelled => vec![&self.message, RECOVER_LABEL],
-            BarState::Error | BarState::Blocked if self.open_history => {
-                vec![&self.message, HISTORY_LABEL]
-            }
-            BarState::Error | BarState::Blocked => vec![&self.message],
+            BarState::Idle
+            | BarState::Listening
+            | BarState::Transcribing
+            | BarState::Result
+            | BarState::Undo => Vec::new(),
+            _ => std::iter::once(self.message.as_str())
+                .chain(self.hover_text())
+                .collect(),
         }
     }
 
@@ -203,6 +203,242 @@ impl Props {
         let mut levels = self.levels.clone();
         levels.resize(WAVE_BARS, 0.0);
         levels
+    }
+}
+
+/// What stands in the middle of the pill.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Middle {
+    Idle,
+    /// The listening or the processing wave, which are one wave.
+    Wave,
+    /// The wave of a wait with its line beside it.
+    Busy(String),
+    /// The newest words of a dictation that shows them.
+    Live(String),
+    /// All is well.
+    Tick,
+    Words {
+        text: String,
+        tone: u32,
+        /// The state the words belong to, and whether they name the button under the pointer.
+        of: &'static str,
+        over: bool,
+    },
+}
+
+impl Middle {
+    /// Both are one thing that stays where it is, though its words may change: a clock that
+    /// counts must not fade every second.
+    pub fn stays(&self, next: &Middle) -> bool {
+        match (self, next) {
+            (
+                Middle::Words { text, of, over, .. },
+                Middle::Words {
+                    text: next_text,
+                    of: next_of,
+                    over: next_over,
+                    ..
+                },
+            ) => {
+                of == next_of
+                    && over == next_over
+                    && (text == next_text || *of == Ask::RECORDING_KEY)
+            }
+            _ => std::mem::discriminant(self) == std::mem::discriminant(next),
+        }
+    }
+}
+
+/// How a circle looks: its fill, its mark, and the color of the mark.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Face {
+    pub fill: u32,
+    pub icon: &'static str,
+    pub tone: u32,
+}
+
+/// The parts of a pill at rest. A round button stands at both ends or at neither, except beside
+/// a wait, whose line fills the right end, and beside a reading, whose wave stays in the middle.
+pub struct Look {
+    left: Option<Round>,
+    pub middle: Middle,
+    right: Option<Round>,
+}
+
+impl Look {
+    pub fn left_face(&self) -> Option<Face> {
+        self.left.map(Round::face)
+    }
+
+    pub fn right_face(&self) -> Option<Face> {
+        self.right.map(Round::face)
+    }
+}
+
+pub fn look(props: &Props) -> Look {
+    let words = |tone: u32| match props.hover_text().filter(|_| props.hover) {
+        Some(text) => Middle::Words {
+            text: text.to_owned(),
+            tone: color::TEXT_PRIMARY,
+            of: props.state.key(),
+            over: true,
+        },
+        None => Middle::Words {
+            text: props.message.clone(),
+            tone,
+            of: match props.state {
+                BarState::Ask(Ask::Recording { tell: true, .. }) => "meeting-tell",
+                state => state.key(),
+            },
+            over: false,
+        },
+    };
+    let (left, middle, right) = match props.state {
+        BarState::Idle => (None, Middle::Idle, None),
+        BarState::Listening => (
+            Some(Round::Cancel),
+            if props.message.is_empty() {
+                Middle::Wave
+            } else {
+                Middle::Live(props.message.clone())
+            },
+            Some(Round::Finish),
+        ),
+        BarState::Transcribing if props.preparing() => (
+            Some(if props.reading() {
+                Round::EndWait
+            } else {
+                Round::Cancel
+            }),
+            Middle::Busy(props.working_text().to_owned()),
+            None,
+        ),
+        BarState::Transcribing => (
+            None,
+            Middle::Wave,
+            (props.reading() && props.hover).then_some(Round::Stop),
+        ),
+        BarState::Result => (Some(Round::Close), Middle::Tick, Some(Round::History)),
+        BarState::Undo => (Some(Round::Close), Middle::Tick, Some(Round::Undo)),
+        BarState::Cancelled => (
+            Some(Round::Close),
+            words(color::TEXT_PRIMARY),
+            Some(Round::Recover),
+        ),
+        BarState::Learn => (
+            Some(Round::Close),
+            words(color::TEXT_PRIMARY),
+            Some(Round::Add),
+        ),
+        BarState::Learned => (
+            Some(Round::Close),
+            words(color::STATUS_SUCCESS),
+            Some(Round::UndoAdd),
+        ),
+        BarState::Ask(ask) => (
+            Some(match ask {
+                // A cross beside a running recording would read as "throw it away".
+                Ask::Recording { .. } => Round::Recording,
+                ask if ask.dismiss().is_some() => Round::Dismiss(ask),
+                _ => Round::Close,
+            }),
+            words(match ask {
+                Ask::NoteSaved | Ask::NoteKept => color::STATUS_SUCCESS,
+                Ask::Recording { .. } => color::STATUS_ERROR,
+                _ => color::TEXT_PRIMARY,
+            }),
+            Some(Round::Answer(ask)),
+        ),
+        BarState::Error => (
+            Some(Round::Close),
+            words(color::STATUS_ERROR),
+            Some(Round::History),
+        ),
+        BarState::Blocked => (
+            Some(Round::Close),
+            words(color::STATUS_WARNING),
+            Some(Round::History),
+        ),
+    };
+    Look {
+        left,
+        middle,
+        right,
+    }
+}
+
+/// One mark in a circle on one frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Glyph {
+    pub icon: &'static str,
+    pub tone: u32,
+    pub alpha: f32,
+    pub scale: f32,
+}
+
+/// One circle on one frame. Marks that trade places are both in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Circle {
+    pub alpha: f32,
+    pub scale: f32,
+    pub fill: Rgba,
+    pub glyphs: Vec<Glyph>,
+}
+
+impl Circle {
+    fn at_rest(face: Option<Face>) -> Self {
+        Self {
+            alpha: if face.is_some() { 1.0 } else { 0.0 },
+            scale: 1.0,
+            fill: rgb(face.map_or(color::ROUND_CANCEL, |face| face.fill)),
+            glyphs: face
+                .map(|face| Glyph {
+                    icon: face.icon,
+                    tone: face.tone,
+                    alpha: 1.0,
+                    scale: 1.0,
+                })
+                .into_iter()
+                .collect(),
+        }
+    }
+}
+
+/// The middle of one look on one frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layer {
+    pub middle: Middle,
+    pub alpha: f32,
+    /// How wide its line may be: a wider one truncates.
+    pub room: f32,
+    /// The bars of a wave that is on its way out, or the ones the tick folds from.
+    pub bars: Option<Vec<WaveBar>>,
+    /// How far the tick is.
+    pub done: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layers {
+    pub left: Circle,
+    pub right: Circle,
+    /// The middle that comes is the last one; the ones before it go.
+    pub middles: Vec<Layer>,
+}
+
+/// The parts of the look at rest.
+pub fn at_rest(props: &Props) -> Layers {
+    let look = look(props);
+    Layers {
+        left: Circle::at_rest(look.left_face()),
+        right: Circle::at_rest(look.right_face()),
+        middles: vec![Layer {
+            room: line_room(props),
+            middle: look.middle,
+            alpha: 1.0,
+            bars: None,
+            done: 1.0,
+        }],
     }
 }
 
@@ -235,42 +471,31 @@ pub fn measure_in(props: &mut Props, cx: &App) {
     measure(props, &WindowTextSystem::new(cx.text_system().clone()));
 }
 
+/// The cross, the wave, and the gap of a wait, before its line.
+fn busy_lead() -> f32 {
+    ROUND_END + working::width() + space::SM
+}
+
 /// The size the bar settles at for these props.
 pub fn size_of(props: &Props) -> (f32, f32) {
     let line = props.text_width;
-    let width = match props.state {
-        BarState::Idle => return IDLE_SIZE,
+    let width = match look(props).middle {
+        Middle::Idle => return IDLE_SIZE,
         // Never from the words: they change on every partial, and the pill must not.
-        BarState::Listening if props.live => MAX_WIDTH,
-        BarState::Listening => LISTENING_SIZE.0,
-        BarState::Transcribing if props.preparing() => {
-            2.0 * size::INSET + working::width() + space::SM + line
-        }
-        BarState::Transcribing => TRANSCRIBING_SIZE.0,
-        BarState::Undo
-        | BarState::Cancelled
-        | BarState::Learn
-        | BarState::Learned
-        | BarState::Ask(_) => 2.0 * ROUND_END + line,
-        BarState::Error | BarState::Blocked if props.open_history => 2.0 * ROUND_END + line,
-        BarState::Result | BarState::Error | BarState::Blocked => 2.0 * size::INSET + line,
+        _ if props.live && props.state == BarState::Listening => MAX_WIDTH,
+        Middle::Wave | Middle::Tick | Middle::Live(_) => 0.0,
+        Middle::Busy(_) => busy_lead() + line + size::INSET,
+        Middle::Words { .. } => 2.0 * ROUND_END + line,
     };
-    (width.ceil().min(MAX_WIDTH), HEIGHT)
+    (width.ceil().clamp(LISTENING_SIZE.0, MAX_WIDTH), HEIGHT)
 }
 
 /// How wide the line may be in the settled pill: wider lines truncate.
-fn line_room(props: &Props) -> f32 {
+pub fn line_room(props: &Props) -> f32 {
     let (width, _) = size_of(props);
-    let ends = match props.state {
-        BarState::Listening
-        | BarState::Undo
-        | BarState::Cancelled
-        | BarState::Learn
-        | BarState::Learned
-        | BarState::Ask(_) => 2.0 * ROUND_END,
-        BarState::Error | BarState::Blocked if props.open_history => 2.0 * ROUND_END,
-        BarState::Transcribing => 2.0 * size::INSET + working::width() + space::SM,
-        _ => 2.0 * size::INSET,
+    let ends = match look(props).middle {
+        Middle::Busy(_) => busy_lead() + size::INSET,
+        _ => 2.0 * ROUND_END,
     };
     (width - ends).max(0.0)
 }
@@ -299,13 +524,6 @@ pub fn wave_goal(meter: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-/// Whether the look has a waveform in the middle of the pill, which turns into the waveform
-/// of the next such look where it stands.
-pub fn morphs(props: &Props) -> bool {
-    props.state == BarState::Listening
-        || (props.state == BarState::Transcribing && !props.preparing())
-}
-
 /// The waveform of the look on its own, before any turn from another one.
 fn own_wave(props: &Props) -> Option<Vec<WaveBar>> {
     match props.state {
@@ -318,7 +536,8 @@ fn own_wave(props: &Props) -> Option<Vec<WaveBar>> {
                     .enumerate()
                     .map(|(index, height)| WaveBar {
                         height: (height * pinch(index, count)).max(BAR_WIDTH),
-                        alpha: if height > WAVE_REST + 0.5 { 1.0 } else { QUIET },
+                        // The half point above rest blends the two, so a bar never blinks.
+                        alpha: QUIET + (1.0 - QUIET) * ((height - WAVE_REST) / 0.5).clamp(0.0, 1.0),
                     })
                     .collect(),
             )
@@ -449,239 +668,115 @@ pub fn content(
             });
         }
     }
-    // The old content fades out before the new one fades in, so only one row draws. A wave
-    // that turns into the next wave stays, and only the circles around it come and go.
-    let row = match &props.prev {
-        Some(prev) if props.morph.is_none() && props.prev_fade > 0.0 => {
-            pill_row(prev, None, None).opacity(props.prev_fade)
-        }
-        _ if props.morph.is_some() => pill_row(props, bar, props.prev.as_deref()),
-        _ => pill_row(props, bar, None).opacity(props.fade),
-    };
+    let look = look(props);
+    let layers = props.layers.clone().unwrap_or_else(|| at_rest(props));
+    let last = layers.middles.len().saturating_sub(1);
+    // Every part has its place from the ends or the middle of the pill, so the parts of two
+    // looks can stand in it at once while its size changes.
+    let row = div()
+        .relative()
+        .w(px(width))
+        .h(px(height))
+        .flex_none()
+        .children(
+            layers
+                .middles
+                .iter()
+                .enumerate()
+                .map(|(index, layer)| middle(props, layer, index == last)),
+        )
+        .children(circle(&layers.left, look.left, bar).map(|circle| {
+            place(height)
+                .left(px(size::BUTTON_INSET * scale))
+                .child(circle)
+        }))
+        .children(circle(&layers.right, look.right, bar).map(|circle| {
+            place(height)
+                .right(px(size::BUTTON_INSET * scale))
+                .child(circle)
+        }));
     div()
         .size_full()
         .flex()
         .items_center()
         .justify_center()
-        .child(pill.child(row.w(px(width)).h(px(height)).flex_none()))
+        .child(pill.child(row))
 }
 
-/// The content of one look. Circles stay 4 pt in from the ends of the pill as it changes size,
-/// and the line stays in the middle. `ghost` is the look a wave turns from: its circles fade
-/// out around the wave.
-fn pill_row(props: &Props, bar: Option<&Entity<FlowBar>>, ghost: Option<&Props>) -> Div {
-    let base = div().flex().items_center();
-    let centered = || {
-        div()
-            .flex()
-            .items_center()
-            .px(px(size::INSET))
-            .justify_center()
+/// The 20 pt place of a circle at one end, on the middle line of a pill `height` high.
+fn place(height: f32) -> Div {
+    div().absolute().top(px((height - ROUND_BUTTON) / 2.0))
+}
+
+/// The middle of one look. Only the one that stays has ids: the one that goes is a picture.
+fn middle(props: &Props, layer: &Layer, stays: bool) -> Div {
+    let area = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .opacity(layer.alpha);
+    let bars = || {
+        layer
+            .bars
+            .clone()
+            .or_else(|| drawn_wave(props))
+            .unwrap_or_default()
     };
-    let room = line_room(props);
-    let appear = Appear {
-        alpha: props.marks,
-        scale: props.mark_scale,
-    };
-    match props.state {
-        BarState::Idle => base
-            .justify_center()
+    let progress = (props.state == BarState::Transcribing)
+        .then_some(props.progress)
+        .flatten();
+    match &layer.middle {
+        Middle::Idle => area
             .gap(px(BAR_WIDTH))
             .children((0..IDLE_BARS).map(|_| idle_bar())),
-        BarState::Listening => base
-            .px(px(size::BUTTON_INSET))
-            .justify_between()
-            .child(round_button(Round::Cancel, bar, appear))
-            .child(if props.message.is_empty() {
-                wave(props).into_any_element()
-            } else {
-                status_text(&props.message, color::TEXT_PRIMARY, room)
-                    .text_ellipsis_start()
-                    .into_any_element()
-            })
-            .child(round_button(Round::Finish, bar, appear)),
-        // The wait for the voice under the pointer: the wave stays, Stop takes the place of the
-        // line, and the pill keeps its size. The part of a point the line leaves free sits on
-        // both sides, as in the centered row.
-        BarState::Transcribing if props.preparing() && props.reading() && props.hover => base
-            .pl(px(size::INSET + (room - props.text_width).max(0.0) / 2.0))
-            .pr(px(size::BUTTON_INSET))
+        Middle::Wave => area.child(wave(bars(), progress, stays)),
+        Middle::Busy(text) => area
+            .justify_start()
+            .pl(px(ROUND_END))
             .gap(px(space::SM))
-            .child(wave(props))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(status_text(STOP_HOVER, color::TEXT_PRIMARY, room)),
-            )
-            .child(round_button(Round::Stop, bar, appear)),
-        BarState::Transcribing if props.preparing() => centered()
-            .gap(px(space::SM))
-            .child(wave(props))
-            .child(status_text(props.working_text(), color::TEXT_BODY, room)),
-        BarState::Transcribing => match ghost.filter(|ghost| ghost.state == BarState::Listening) {
-            Some(_) => {
-                let going = Appear {
-                    alpha: props.prev_fade,
-                    scale: 1.0,
-                };
-                base.px(px(size::BUTTON_INSET))
-                    .justify_between()
-                    .child(ghost_circle(Round::Cancel, going))
-                    .child(wave(props))
-                    .child(ghost_circle(Round::Finish, going))
-            }
-            // The reading pill under the pointer: Stop at the right, where Finish is while
-            // listening, and the wave stays in the middle.
-            None if props.reading() && props.hover => base
-                .px(px(size::BUTTON_INSET))
-                .justify_between()
-                .child(circle_place(appear))
-                .child(wave(props))
-                .child(round_button(Round::Stop, bar, appear)),
-            None => centered().child(wave(props)),
-        },
-        BarState::Result => {
-            centered().child(status_text(&props.message, color::TEXT_PRIMARY, room))
-        }
-        BarState::Undo => {
-            let line = if props.hover {
-                UNDO_HOVER
-            } else {
-                &props.message
-            };
-            balanced(
-                Mark::Done,
-                &props.message,
-                (line, color::TEXT_PRIMARY, room),
-                Round::Undo,
-                bar,
-                appear,
-            )
-        }
-        BarState::Cancelled => {
-            let line = if props.hover {
-                (RECOVER_LABEL, color::TEXT_PRIMARY, room)
-            } else {
-                (props.message.as_str(), color::TEXT_BODY, room)
-            };
-            balanced(
-                Mark::Cancelled,
-                CANCELLED_TEXT,
-                line,
-                Round::Recover,
-                bar,
-                appear,
-            )
-        }
-        BarState::Learn => {
-            let line = if props.hover {
-                LEARN_LABEL
-            } else {
-                &props.message
-            };
-            balanced(
-                Mark::Learn,
-                "You corrected a word",
-                (line, color::TEXT_PRIMARY, room),
-                Round::Add,
-                bar,
-                appear,
-            )
-        }
-        BarState::Learned => {
-            let line = if props.hover {
-                UNDO_HOVER
-            } else {
-                &props.message
-            };
-            balanced(
-                Mark::Done,
-                &props.message,
-                (line, color::TEXT_PRIMARY, room),
-                Round::UndoAdd,
-                bar,
-                appear,
-            )
-        }
-        BarState::Ask(ask) => {
-            let line = if props.hover {
-                ask.button()
-            } else {
-                &props.message
-            };
-            let line = (line, color::TEXT_PRIMARY, room);
-            if ask.dismiss().is_some() {
-                let left = round_button(Round::Dismiss(ask), bar, appear).into_any_element();
-                return between(left, line, Round::Answer(ask), bar, appear);
-            }
-            let mark = match ask {
-                Ask::Recording { .. } => Mark::Recording,
-                Ask::KeepNote => Mark::Note,
-                _ => Mark::Done,
-            };
-            balanced(mark, &props.message, line, Round::Answer(ask), bar, appear)
-        }
-        BarState::Error | BarState::Blocked if props.open_history => {
-            let line = if props.hover {
-                (HISTORY_LABEL, color::TEXT_PRIMARY, room)
-            } else {
-                (props.message.as_str(), color::TEXT_BODY, room)
-            };
-            let (mark, said) = if props.state == BarState::Error {
-                (Mark::Error, "Error")
-            } else {
-                (Mark::Blocked, "Not pasted")
-            };
-            balanced(mark, said, line, Round::History, bar, appear)
-        }
-        BarState::Error | BarState::Blocked => {
-            centered().child(status_text(&props.message, color::TEXT_BODY, room))
-        }
+            .child(wave(bars(), progress, stays))
+            .child(line(text, color::TEXT_PRIMARY, layer.room, stays)),
+        Middle::Live(text) => area.px(px(ROUND_END)).child(
+            line_look(text, color::TEXT_PRIMARY, layer.room)
+                .text_ellipsis_start()
+                .id(hook::id("flowbar", if stays { "status" } else { "going" }))
+                .test_support()
+                .role(Role::Status)
+                .aria_label(text.clone()),
+        ),
+        Middle::Tick => area.child(tick(&props.message, layer, stays)),
+        Middle::Words { text, tone, .. } => area
+            .px(px(ROUND_END))
+            .child(line(text, *tone, layer.room, stays)),
     }
 }
 
-/// A status mark at the left end, the line in the middle of the room between the two circles,
-/// and one round button at the right end.
-fn balanced(
-    mark: Mark,
-    said: &str,
-    line: (&str, u32, f32),
-    round: Round,
-    bar: Option<&Entity<FlowBar>>,
-    appear: Appear,
-) -> Div {
-    let mark = status_mark(mark, said, appear).into_any_element();
-    between(mark, line, round, bar, appear)
+fn line_look(text: &str, tone: u32, room: f32) -> Div {
+    div()
+        .flex_none()
+        .max_w(px(room))
+        .truncate()
+        .text_token(BODY_SM)
+        .text_color(rgb(tone))
+        .child(text.to_owned())
 }
 
-/// A circle at the left end, the line, and a round button at the right end.
-fn between(
-    left: AnyElement,
-    (line, tone, room): (&str, u32, f32),
-    round: Round,
-    bar: Option<&Entity<FlowBar>>,
-    appear: Appear,
-) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .px(px(size::BUTTON_INSET))
-        .gap(px(space::SM))
-        .child(left)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(status_text(line, tone, room)),
-        )
-        .child(round_button(round, bar, appear))
+/// The line, never wider than `room`: a longer one truncates.
+fn line(text: &str, tone: u32, room: f32, stays: bool) -> AnyElement {
+    let line = line_look(text, tone, room);
+    if !stays {
+        return line.into_any_element();
+    }
+    line.id(hook::id("flowbar", "status"))
+        .test_support()
+        .role(Role::Status)
+        .aria_label(text.to_owned())
+        .into_any_element()
 }
 
 fn bar_fill(index: usize, count: usize, progress: Option<f32>) -> f32 {
@@ -699,33 +794,30 @@ fn bar_tone(fill: f32, alpha: f32) -> Hsla {
     Hsla::from(primary.blend(blue.alpha(fill))).opacity(alpha)
 }
 
-/// The waveform in the middle of the pill: the listening level meter or the processing wave,
-/// or one turning into the other.
-fn wave(props: &Props) -> impl IntoElement {
-    let bars = drawn_wave(props).unwrap_or_default();
-    let progress = (props.state == BarState::Transcribing)
-        .then_some(props.progress)
-        .flatten();
-    div()
-        .id(hook::id("flowbar", "wave"))
-        .test_support()
-        .flex_none()
-        .w(px(working::width()))
-        .h(px(HEIGHT))
-        .child(
-            // Paths, not divs: GPUI snaps every div and quad to whole device pixels, so a
-            // bar's height change moved its ends in 1 px hops that shook the pill.
-            canvas(
-                |_, _, _| (),
-                move |area, _, window, _| {
-                    let count = bars.len();
-                    paint_bars(area.origin, &bars, window, |index, alpha| {
-                        bar_tone(bar_fill(index, count, progress), alpha)
-                    });
-                },
-            )
-            .size_full(),
+/// The waveform: the listening level meter or the processing wave, or one turning into the
+/// other.
+fn wave(bars: Vec<WaveBar>, progress: Option<f32>, stays: bool) -> AnyElement {
+    let area = div().flex_none().w(px(working::width())).h(px(HEIGHT));
+    // Paths, not divs: GPUI snaps every div and quad to whole device pixels, so a bar's height
+    // change moved its ends in 1 px hops that shook the pill.
+    let area = area.child(
+        canvas(
+            |_, _, _| (),
+            move |area, _, window, _| {
+                let count = bars.len();
+                paint_bars(area.origin, &bars, window, |index, alpha| {
+                    bar_tone(bar_fill(index, count, progress), alpha)
+                });
+            },
         )
+        .size_full(),
+    );
+    if !stays {
+        return area.into_any_element();
+    }
+    area.id(hook::id("flowbar", "wave"))
+        .test_support()
+        .into_any_element()
 }
 
 /// Paints each bar of a wave from `origin`, in the color `tone` gives for its place and opacity.
@@ -764,19 +856,141 @@ fn rounded_bar(
     (x, y, width, height): (f32, f32, f32, f32),
 ) -> Option<gpui_kit::Path<gpui_kit::Pixels>> {
     let r = (width / 2.0).min(height / 2.0);
-    let at = |dx: f32, dy: f32| point(origin.x + px(x + dx), origin.y + px(y + dy));
-    let radii = point(px(r), px(r));
     let mut path = PathBuilder::fill();
-    path.move_to(at(r, 0.0));
-    path.line_to(at(width - r, 0.0));
-    path.arc_to(radii, px(0.0), false, true, at(width, r));
-    path.line_to(at(width, height - r));
-    path.arc_to(radii, px(0.0), false, true, at(width - r, height));
-    path.line_to(at(r, height));
-    path.arc_to(radii, px(0.0), false, true, at(0.0, height - r));
-    path.line_to(at(0.0, r));
-    path.arc_to(radii, px(0.0), false, true, at(r, 0.0));
+    let middle = x + width / 2.0;
+    round_line(
+        &mut path,
+        origin,
+        (middle, y + r),
+        (middle, y + height - r),
+        r,
+    );
+    path.build().ok()
+}
+
+/// Adds a line from `a` to `b` with round ends of the radius `r` to `path`.
+fn round_line(
+    path: &mut PathBuilder,
+    origin: gpui_kit::Point<gpui_kit::Pixels>,
+    a: (f32, f32),
+    b: (f32, f32),
+    r: f32,
+) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let long = dx.hypot(dy);
+    let (dx, dy) = if long > 0.0 {
+        (dx / long, dy / long)
+    } else {
+        (0.0, 1.0)
+    };
+    // To the side of the line.
+    let (sx, sy) = (-dy * r, dx * r);
+    let at = |(x, y): (f32, f32)| point(origin.x + px(x), origin.y + px(y));
+    let round = point(px(r), px(r));
+    path.move_to(at((a.0 + sx, a.1 + sy)));
+    path.line_to(at((b.0 + sx, b.1 + sy)));
+    path.arc_to(round, px(0.0), false, false, at((b.0 - sx, b.1 - sy)));
+    path.line_to(at((a.0 - sx, a.1 - sy)));
+    path.arc_to(round, px(0.0), false, false, at((a.0 + sx, a.1 + sy)));
     path.close();
+}
+
+/// How far the bars have run together, and how much of the tick is drawn, `done` of the way.
+/// Without bars the tick draws itself from the start.
+pub fn fold(done: f32, from_bars: bool) -> (f32, f32) {
+    if from_bars {
+        (
+            super::motion::smooth(done / 0.5),
+            super::motion::calm((done - 0.4) / 0.6),
+        )
+    } else {
+        (1.0, super::motion::calm(done))
+    }
+}
+
+/// The answer that needs no words: the bars run together into one dot, and the tick grows out
+/// of it. Its label says "Pasted" or "Copied".
+fn tick(said: &str, layer: &Layer, stays: bool) -> AnyElement {
+    let bars = layer.bars.clone();
+    let (folded, drawn) = fold(layer.done, bars.is_some());
+    let area = div()
+        .flex_none()
+        .w(px(working::width()))
+        .h(px(HEIGHT))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |area, _, window, _| {
+                    let green = rgb(color::STATUS_SUCCESS);
+                    if let Some(bars) = bars.filter(|_| folded < 0.97) {
+                        paint_fold(area.origin, &bars, folded, window);
+                    }
+                    if let Some(path) = tick_path(area.origin, drawn) {
+                        window.paint_path(path, green);
+                    }
+                },
+            )
+            .size_full(),
+        );
+    if !stays {
+        return area.into_any_element();
+    }
+    area.id(hook::id("flowbar", "status"))
+        .test_support()
+        .role(Role::Status)
+        .aria_label(said.to_owned())
+        .into_any_element()
+}
+
+fn paint_fold(
+    origin: gpui_kit::Point<gpui_kit::Pixels>,
+    bars: &[WaveBar],
+    folded: f32,
+    window: &mut Window,
+) {
+    let tone = crate::motion::blend(rgb(color::TEXT_PRIMARY), rgb(color::STATUS_SUCCESS), folded);
+    let middle = (working::width() - BAR_WIDTH) / 2.0;
+    for (bar, (x, _, width, height)) in bars.iter().zip(bar_rects(bars)) {
+        let height = height + (FOLDED - height) * folded;
+        let x = x + (middle - x) * folded;
+        let rect = (x, (HEIGHT - height) / 2.0, width, height);
+        if let Some(path) = rounded_bar(origin, rect) {
+            let alpha = bar.alpha + (1.0 - bar.alpha) * folded;
+            window.paint_path(path, Hsla::from(tone).opacity(alpha));
+        }
+    }
+}
+
+/// The first `drawn` part of the tick, as if a pen drew it.
+fn tick_path(
+    origin: gpui_kit::Point<gpui_kit::Pixels>,
+    drawn: f32,
+) -> Option<gpui_kit::Path<gpui_kit::Pixels>> {
+    if drawn <= 0.01 {
+        return None;
+    }
+    let scale = TICK_SIZE / 24.0;
+    let corners = TICK.map(|(x, y)| {
+        (
+            working::width() / 2.0 + (x - 12.0) * scale,
+            HEIGHT / 2.0 + (y - 12.0) * scale,
+        )
+    });
+    let legs = [(corners[0], corners[1]), (corners[1], corners[2])];
+    let long = |(a, b): ((f32, f32), (f32, f32))| (b.0 - a.0).hypot(b.1 - a.1);
+    let mut left = drawn.min(1.0) * (long(legs[0]) + long(legs[1]));
+    // One shape, so the corner where the two lines meet is not painted twice.
+    let mut path = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions::non_zero()));
+    for leg in legs {
+        if left <= 0.0 {
+            break;
+        }
+        let part = (left / long(leg)).min(1.0);
+        let (a, b) = leg;
+        let end = (a.0 + (b.0 - a.0) * part, a.1 + (b.1 - a.1) * part);
+        round_line(&mut path, origin, a, end, TICK_LINE * scale / 2.0);
+        left -= long(leg);
+    }
     path.build().ok()
 }
 
@@ -789,144 +1003,13 @@ fn idle_bar() -> Div {
         .bg(rgb(color::TEXT_SUBTLE))
 }
 
-fn glyph(name: IconName, tone: u32, scale: f32) -> AnyElement {
-    svg()
-        .path(name.path())
-        .size(px(size::ROUND_GLYPH * scale))
-        .flex_none()
-        .text_color(rgb(tone))
-        .into_any_element()
-}
-
-/// The "!" of an error or blocked mark. The icon set has no bare one, only one in a circle,
-/// which would be a circle in a circle here.
-fn exclamation(tone: u32) -> AnyElement {
-    let stroke = 1.5;
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(stroke))
-        .child(
-            div()
-                .w(px(stroke))
-                .h(px(5.0))
-                .rounded(px(stroke / 2.0))
-                .bg(rgb(tone)),
-        )
-        .child(
-            div()
-                .size(px(stroke))
-                .rounded(px(stroke / 2.0))
-                .bg(rgb(tone)),
-        )
-        .into_any_element()
-}
-
-/// The line, never wider than `room`: a longer one truncates.
-fn status_text(text: &str, tone: u32, room: f32) -> impl IntoElement + Styled {
-    div()
-        .id(hook::id("flowbar", "status"))
-        .test_support()
-        .role(Role::Status)
-        .aria_label(text.to_owned())
-        .flex_none()
-        .max_w(px(room))
-        .truncate()
-        .text_token(BODY_SM)
-        .text_color(rgb(tone))
-        .child(text.to_owned())
-}
-
-/// How far a mark or a round button is in: its opacity and its scale.
-#[derive(Clone, Copy)]
-struct Appear {
-    alpha: f32,
-    scale: f32,
-}
-
-/// The 20 pt place of a circle. The circle grows inside it, so nothing around it moves.
-fn circle_place(appear: Appear) -> Div {
-    div()
-        .size(px(ROUND_BUTTON))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .opacity(appear.alpha)
-}
-
-fn circle(fill: u32, scale: f32) -> Div {
-    div()
-        .size(px(ROUND_BUTTON * scale))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(radius::FULL))
-        .bg(rgb(fill))
-}
-
-#[derive(Clone, Copy)]
-enum Mark {
-    Done,
-    Cancelled,
-    Error,
-    Blocked,
-    /// A word the user fixed: the Dictionary's book.
-    Learn,
-    /// Words that may be a note.
-    Note,
-    /// A meeting is being recorded.
-    Recording,
-}
-
-/// The round mark at the left end of a pill that has a button at the right end, so both ends
-/// match. It only shows a status: no hover, no press, no pointer, and it takes no focus.
-fn status_mark(mark: Mark, said: &str, appear: Appear) -> impl IntoElement {
-    let (fill, inner) = match mark {
-        Mark::Done => (
-            color::MARK_DONE,
-            glyph(IconName::Check, color::STATUS_SUCCESS, appear.scale),
-        ),
-        Mark::Cancelled => (
-            color::MARK_CANCELLED,
-            glyph(IconName::X, color::TEXT_MUTED, appear.scale),
-        ),
-        Mark::Error => (color::MARK_ERROR, exclamation(color::STATUS_ERROR)),
-        Mark::Blocked => (color::MARK_BLOCKED, exclamation(color::STATUS_WARNING)),
-        Mark::Learn => (
-            color::MARK_CANCELLED,
-            glyph(IconName::BookA, color::TEXT_PRIMARY, appear.scale),
-        ),
-        Mark::Note => (
-            color::MARK_CANCELLED,
-            glyph(IconName::NotebookPen, color::TEXT_PRIMARY, appear.scale),
-        ),
-        Mark::Recording => (
-            color::MARK_ERROR,
-            div()
-                .size(px(RECORDING_DOT * appear.scale))
-                .rounded(px(radius::FULL))
-                .bg(rgb(color::STATUS_ERROR))
-                .into_any_element(),
-        ),
-    };
-    circle_place(appear)
-        .id(hook::id("flowbar", "mark"))
-        .test_support()
-        .role(Role::Image)
-        .aria_label(said.to_owned())
-        .cursor_default()
-        // A press on the mark is not a press on the bar either: the mark does nothing.
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(circle(fill, appear.scale).child(inner))
-}
-
+/// The circles of a pill.
 #[derive(Clone, Copy)]
 enum Round {
     Cancel,
     Finish,
+    /// Sends a result, a notice, or an offer away.
+    Close,
     Undo,
     Recover,
     History,
@@ -936,125 +1019,164 @@ enum Round {
     UndoAdd,
     /// Stops a shortcut reading.
     Stop,
+    /// Stops a shortcut reading before its first sound.
+    EndWait,
     /// The one thing a note or a meeting offers.
     Answer(Ask),
     /// Turns its question down.
     Dismiss(Ask),
+    /// Not a button: a call is being recorded.
+    Recording,
 }
 
 impl Round {
-    fn look(self) -> (&'static str, &'static str, IconName, u32, u32, u32) {
+    /// The id, what a screen reader says, and the mark.
+    fn name(self) -> (&'static str, &'static str, &'static str) {
         match self {
-            Round::Cancel => (
-                "cancel",
-                "Cancel dictation",
-                IconName::X,
-                color::ROUND_CANCEL,
-                color::ROUND_CANCEL_HOVER,
-                color::TEXT_PRIMARY,
-            ),
-            Round::Finish => (
-                "finish",
-                "Finish dictation",
-                IconName::Check,
-                color::ROUND_FINISH,
-                color::ROUND_FINISH_HOVER,
-                color::ON_ROUND_FINISH,
-            ),
-            Round::Undo => (
-                "undo",
-                UNDO_LABEL,
-                IconName::Undo2,
-                color::ROUND_CANCEL,
-                color::ROUND_CANCEL_HOVER,
-                color::TEXT_PRIMARY,
-            ),
-            Round::Recover => (
-                "recover",
-                RECOVER_LABEL,
-                IconName::Undo2,
-                color::ROUND_CANCEL,
-                color::ROUND_CANCEL_HOVER,
-                color::TEXT_PRIMARY,
-            ),
-            Round::History => (
-                "open-history",
-                HISTORY_LABEL,
-                IconName::Clock,
-                color::ROUND_CANCEL,
-                color::ROUND_CANCEL_HOVER,
-                color::TEXT_PRIMARY,
-            ),
-            Round::Add => (
-                "learn-add",
-                LEARN_LABEL,
-                IconName::Check,
-                color::ROUND_FINISH,
-                color::ROUND_FINISH_HOVER,
-                color::ON_ROUND_FINISH,
-            ),
-            Round::UndoAdd => (
-                "learn-undo",
-                "Undo add",
-                IconName::Undo2,
-                color::ROUND_CANCEL,
-                color::ROUND_CANCEL_HOVER,
-                color::TEXT_PRIMARY,
-            ),
-            Round::Stop => (
-                "stop-reading",
-                "Stop reading",
-                IconName::Square,
-                color::ROUND_CANCEL,
-                color::ROUND_CANCEL_HOVER,
-                color::TEXT_PRIMARY,
-            ),
-            Round::Answer(ask @ (Ask::KeepNote | Ask::Record(_))) => (
-                "ask-answer",
-                ask.button(),
-                IconName::Check,
-                color::ROUND_FINISH,
-                color::ROUND_FINISH_HOVER,
-                color::ON_ROUND_FINISH,
-            ),
+            Round::Cancel => ("cancel", "Cancel dictation", icon::CROSS),
+            Round::Finish => ("finish", "Finish dictation", icon::CHECK),
+            Round::Close => ("close", "Close", icon::CROSS),
+            Round::Undo => ("undo", UNDO_LABEL, icon::UNDO),
+            Round::Recover => ("recover", RECOVER_LABEL, icon::UNDO),
+            Round::History => ("open-history", HISTORY_LABEL, icon::CLOCK),
+            Round::Add => ("learn-add", LEARN_LABEL, icon::CHECK),
+            Round::UndoAdd => ("learn-undo", "Undo add", icon::UNDO),
+            Round::Stop => ("stop-reading", "Stop reading", icon::STOP),
+            Round::EndWait => ("stop-reading", "Stop reading", icon::CROSS),
             Round::Answer(ask) => (
                 "ask-answer",
                 ask.button(),
                 match ask {
-                    Ask::Recording { .. } | Ask::StillRecording => IconName::Square,
-                    _ => IconName::Undo2,
+                    Ask::KeepNote | Ask::Record(_) => icon::CHECK,
+                    Ask::Recording { .. } | Ask::StillRecording => icon::STOP,
+                    Ask::NoteSaved | Ask::NoteKept => icon::UNDO,
                 },
-                color::ROUND_CANCEL,
-                color::ROUND_CANCEL_HOVER,
-                color::TEXT_PRIMARY,
             ),
             Round::Dismiss(ask) => (
                 "ask-dismiss",
                 ask.dismiss().unwrap_or_default(),
-                IconName::X,
-                color::ROUND_CANCEL,
-                color::ROUND_CANCEL_HOVER,
-                color::TEXT_PRIMARY,
+                icon::CROSS,
             ),
+            Round::Recording => ("mark", "Recording", icon::DOT),
+        }
+    }
+
+    /// The white circles: the one thing the pill is there for.
+    fn is_main(self) -> bool {
+        matches!(
+            self,
+            Round::Finish
+                | Round::Add
+                | Round::Recover
+                | Round::Answer(Ask::KeepNote | Ask::Record(_))
+        )
+    }
+
+    fn face(self) -> Face {
+        let (_, _, icon) = self.name();
+        let (fill, tone) = match self {
+            Round::Recording => (color::ROUND_CANCEL, color::STATUS_ERROR),
+            _ if self.is_main() => (color::ROUND_FINISH, color::ON_ROUND_FINISH),
+            _ => (color::ROUND_CANCEL, color::TEXT_PRIMARY),
+        };
+        Face { fill, icon, tone }
+    }
+
+    fn hover(self) -> u32 {
+        if self.is_main() {
+            color::ROUND_FINISH_HOVER
+        } else {
+            color::ROUND_CANCEL_HOVER
+        }
+    }
+
+    /// The words of the pill name this button while the pointer is on it. Stop shows while the
+    /// pointer is on the pill, which tracks the hover itself.
+    fn named_by_the_words(self) -> bool {
+        !matches!(
+            self,
+            Round::Cancel
+                | Round::Finish
+                | Round::Close
+                | Round::Stop
+                | Round::EndWait
+                | Round::Dismiss(_)
+                | Round::Recording
+        )
+    }
+
+    fn press(self, bar: &mut FlowBar, cx: &mut gpui_kit::Context<FlowBar>) {
+        match self {
+            Round::Cancel => bar.cancel(cx),
+            Round::Finish => bar.finish(cx),
+            Round::Close => bar.dismiss(cx),
+            Round::Undo => bar.press_undo(cx),
+            Round::Recover => bar.press_recover(cx),
+            Round::History => bar.open_history(cx),
+            Round::Add => bar.press_learn(false, cx),
+            Round::UndoAdd => bar.press_learn(true, cx),
+            Round::Stop | Round::EndWait => bar.stop_reading(cx),
+            Round::Answer(ask) => bar.answer(ask, true, cx),
+            Round::Dismiss(ask) => bar.answer(ask, false, cx),
+            Round::Recording => {}
         }
     }
 }
 
-/// A circle of a look that is going: it only draws, and takes no press.
-fn ghost_circle(kind: Round, appear: Appear) -> Div {
-    let (_, _, name, fill, _, tone) = kind.look();
-    circle_place(appear).child(circle(fill, appear.scale).child(glyph(name, tone, appear.scale)))
-}
-
-/// The round cross and tick of the listening state, and the one button of the undo, the
-/// cancelled, and the notice pills.
-fn round_button(kind: Round, bar: Option<&Entity<FlowBar>>, appear: Appear) -> impl IntoElement {
-    let (id, label, name, fill, hover, tone) = kind.look();
-    let mut face = circle(fill, appear.scale).child(glyph(name, tone, appear.scale));
-    if bar.is_some() {
-        face = face.hover(move |style| style.bg(rgb(hover)));
+/// One circle of this frame. It is a button only as part of the look that is wanted: one on its
+/// way out takes no press. It grows inside its 20 pt place, so nothing around it moves.
+fn circle(
+    circle: &Circle,
+    round: Option<Round>,
+    bar: Option<&Entity<FlowBar>>,
+) -> Option<AnyElement> {
+    if circle.alpha <= 0.0 && round.is_none() {
+        return None;
     }
-    let mut button = circle_place(appear)
+    let center = || div().flex().items_center().justify_center();
+    let marks = circle.glyphs.iter().map(|glyph| {
+        center().absolute().top_0().left_0().size_full().child(
+            svg()
+                .path(glyph.icon)
+                .size(px(size::ROUND_GLYPH * glyph.scale * circle.scale))
+                .flex_none()
+                .opacity(glyph.alpha)
+                .text_color(rgb(glyph.tone)),
+        )
+    });
+    let mut face = div()
+        .relative()
+        .size(px(ROUND_BUTTON * circle.scale))
+        .flex_none()
+        .rounded(px(radius::FULL))
+        .bg(circle.fill)
+        .children(marks);
+    let place = center()
+        .size(px(ROUND_BUTTON))
+        .flex_none()
+        .opacity(circle.alpha);
+    let Some(round) = round else {
+        return Some(place.child(face).into_any_element());
+    };
+    let (id, label, _) = round.name();
+    if matches!(round, Round::Recording) {
+        return Some(
+            place
+                .id(hook::id("flowbar", id))
+                .test_support()
+                .role(Role::Image)
+                .aria_label(label)
+                .cursor_default()
+                // A press on the mark is not a press on the bar either: the mark does nothing.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(face)
+                .into_any_element(),
+        );
+    }
+    if bar.is_some() {
+        face = face.hover(move |style| style.bg(rgb(round.hover())));
+    }
+    let mut button = place
         .id(hook::id("flowbar", id))
         .test_support()
         .role(Role::Button)
@@ -1063,35 +1185,19 @@ fn round_button(kind: Round, bar: Option<&Entity<FlowBar>>, appear: Appear) -> i
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(face);
     if let Some(bar) = bar {
-        let bar = bar.clone();
-        // Stop shows while the pointer is on the pill, which tracks the hover itself.
-        if !matches!(
-            kind,
-            Round::Cancel | Round::Finish | Round::Stop | Round::Dismiss(_)
-        ) {
-            // The pop-up is only as big as the pill, so a tooltip would be cut off: the
-            // pill's own text names the button while the pointer is on it.
+        if round.named_by_the_words() {
+            // The pop-up is only as big as the pill, so a tooltip would be cut off.
             let hovered = bar.clone();
             button = button.on_hover(move |inside: &bool, _: &mut Window, cx: &mut App| {
                 hovered.update(cx, |bar, cx| bar.hover_button(*inside, cx));
             });
         }
+        let bar = bar.clone();
         button = button.on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            bar.update(cx, |bar, cx| match kind {
-                Round::Cancel => bar.cancel(cx),
-                Round::Finish => bar.finish(cx),
-                Round::Undo => bar.press_undo(cx),
-                Round::Recover => bar.press_recover(cx),
-                Round::History => bar.open_history(cx),
-                Round::Add => bar.press_learn(false, cx),
-                Round::UndoAdd => bar.press_learn(true, cx),
-                Round::Stop => bar.stop_reading(cx),
-                Round::Answer(ask) => bar.answer(ask, true, cx),
-                Round::Dismiss(ask) => bar.answer(ask, false, cx),
-            });
+            bar.update(cx, |bar, cx| round.press(bar, cx));
         });
     }
-    button
+    Some(button.into_any_element())
 }
 
 /// Draws fixed props with no controls. For the pixel tests. Props that were not measured are

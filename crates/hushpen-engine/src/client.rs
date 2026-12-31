@@ -170,6 +170,8 @@ pub struct Status {
     pub held_back: Option<String>,
     /// When the last load or job ended; the child's idle time counts from here.
     pub last_used: Option<Instant>,
+    /// When the last model load ended, and how many milliseconds it took.
+    pub last_load: Option<(Instant, u64)>,
     /// The idle rule of the loaded model.
     pub idle: Idle,
 }
@@ -279,6 +281,7 @@ impl Shared {
                 restarts: 0,
                 held_back: None,
                 last_used: None,
+                last_load: None,
                 idle: Idle::KEEP,
             }),
             changed: Condvar::new(),

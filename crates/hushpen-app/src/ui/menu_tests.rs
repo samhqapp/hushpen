@@ -29,6 +29,7 @@ fn home(cx: &mut TestAppContext) -> Home {
             id: format!("mic{n}"),
             name: format!("Microphone {n}"),
             is_default: n == 1,
+            ..InputDevice::default()
         })
         .collect();
     rig.mic
@@ -348,6 +349,7 @@ fn a_short_menu_has_no_search_field(cx: &mut TestAppContext) {
             id: format!("mic{n}"),
             name: format!("Microphone {n}"),
             is_default: n == 1,
+            ..InputDevice::default()
         })
         .collect();
     home.rig
@@ -384,6 +386,7 @@ fn the_menu_keeps_its_width_while_a_query_leaves_shorter_options(cx: &mut TestAp
             id: format!("mic{n}"),
             name: format!("Studio condenser microphone number {n}"),
             is_default: n == 1,
+            ..InputDevice::default()
         })
         .collect();
     home.rig

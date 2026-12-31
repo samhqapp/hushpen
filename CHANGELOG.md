@@ -4,10 +4,24 @@
 
 ### Improved
 
-- **The main window is one and a half times as wide and as tall.** It is 1410 x
-  900 instead of 940 x 600, with wider margins and a full year in the
-  words-per-day map. On a smaller screen it takes the size that fits. It has one
-  size now, so the bottom edge no longer drags.
+- **A larger main window, and you pick its size.** It opens at 1175 x 750 instead
+  of 940 x 600. Settings, General, Window size has Auto, 110%, 125% and 150%.
+  Auto is 125%, or what fits on a smaller screen. Text and buttons keep their
+  size.
+- **A new look for the main window.** White cards with round corners on a light
+  gray page, dark cards in Dark, more room in each row, and one color behind the
+  title with no line under it. The app icon and the version are at the top of the
+  sidebar.
+- **The pill answers in the wave.** Working, done, undo and errors now show in the
+  same place as your voice, and one state fades into the next.
+- **Home starts with your numbers and the full year.** Below them are the quick
+  settings and your last dictations.
+- **History shows the list and the text side by side**, with every stage we
+  measured under the text: how long you waited, speech to text, cleanup, the
+  network, the models, the kind of microphone and what ran them.
+- **Save a timing report from History.** It has numbers and model names only, no
+  text, sound, app names or dates. You read it first, then save it as a file or
+  open a GitHub issue with it filled in. Hushpen never sends it by itself.
 - **Calmer motion.** The Settings sidebar, page changes, sheets and setup steps
   take about a third of a second and settle softly. Hover fills, icons and
   notices fade instead of jumping, and a closed sheet fades out. Buttons still

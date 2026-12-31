@@ -114,11 +114,10 @@ pub fn mute_output(page: &Page, cx: &mut App) -> AnyElement {
     let id = super::settings_id("audio.muteWhileDictating");
     let title = "Mute other audio while dictating";
     let settings = page.settings.clone();
-    ui::labeled_row(
-        page.palette,
+    page.labeled(
         format!("{id}.row").into(),
         title,
-        Some(detail.to_owned()),
+        detail,
         ui::switch(
             page.palette,
             id,

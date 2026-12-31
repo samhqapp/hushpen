@@ -13,11 +13,45 @@ use super::{ChromeError, SizeLimits};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSView, NSWindow, NSWindowButton, NSWindowCollectionBehavior};
-use objc2_foundation::NSSize;
+use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 pub(super) fn lock(view: usize, limits: SizeLimits) -> Result<(), ChromeError> {
     let window = window_of(view)?;
     apply(&window, limits);
+    Ok(())
+}
+
+pub(super) fn resize(view: usize, limits: SizeLimits) -> Result<(), ChromeError> {
+    let window = window_of(view)?;
+    apply(&window, limits);
+    let content = NSSize::new(f64::from(limits.width), f64::from(limits.max_height));
+    let next = window
+        .frameRectForContentRect(NSRect::new(NSPoint::ZERO, content))
+        .size;
+    let now = window.frame();
+    // The part of the screen without the menu bar and the Dock. A window that is on no screen
+    // keeps its corner.
+    let usable = window.screen().map_or(
+        NSRect::new(now.origin, NSSize::new(f64::MAX, f64::MAX)),
+        |screen| screen.visibleFrame(),
+    );
+    let origin = NSPoint::new(
+        super::recentered(
+            now.origin.x,
+            now.size.width,
+            next.width,
+            usable.origin.x,
+            usable.size.width,
+        ),
+        super::recentered(
+            now.origin.y,
+            now.size.height,
+            next.height,
+            usable.origin.y,
+            usable.size.height,
+        ),
+    );
+    window.setFrame_display(NSRect::new(origin, next), true);
     Ok(())
 }
 

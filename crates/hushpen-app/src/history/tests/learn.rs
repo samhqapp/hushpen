@@ -44,8 +44,8 @@ fn a_row_stacks_its_suggestions_under_it_and_add_never_and_hide_answer_them(
     let height = cx.update(|cx| view.history.read(cx).rows_height(0..1));
     assert_eq!(
         height,
-        ROW_HEIGHT + 3.0 * STRIP_HEIGHT,
-        "the row grew by three strips"
+        super::super::HEADING_HEIGHT + ROW_HEIGHT + 3.0 * STRIP_HEIGHT,
+        "the day, the row and its three strips"
     );
 
     click(cx, &view, &format!("history.suggestion.add.{}", made_up.id));
@@ -79,7 +79,7 @@ fn a_row_stacks_its_suggestions_under_it_and_add_never_and_hide_answer_them(
         &format!("history.suggestion.{}", other.id)
     ));
     let height = cx.update(|cx| view.history.read(cx).rows_height(0..1));
-    assert_eq!(height, ROW_HEIGHT);
+    assert_eq!(height, super::super::HEADING_HEIGHT + ROW_HEIGHT);
 }
 
 #[gpui_kit::test]

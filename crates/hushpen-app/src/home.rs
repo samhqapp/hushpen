@@ -1,23 +1,25 @@
-//! Home: the tab row of the title bar, the number tiles, the words-per-day map, and the five
-//! newest transcripts with the transcript search under them. The search is the one of History:
-//! the same words, the same rows, so "Show more" opens History on the rest. The numbers come
-//! from the daily totals of the history store, so they stay after Clear all. They are read on
-//! this Mac and never sent anywhere.
+//! Home: the tab row of the title bar, the four numbers, the words-per-day map, and under them
+//! Quick settings beside the five newest transcripts with the transcript search. The search is
+//! the one of History: the same words, the same rows, so "Show all" opens History on the rest.
+//! The numbers come from the daily totals of the history store, so they stay after Clear all.
+//! They are read on this computer and never sent anywhere.
 
+use crate::dictation::Dictation;
 use crate::files::{Files, Mode};
-use crate::history::{History, ROW_HEIGHT, panel};
+use crate::history::{History, day, panel};
 use crate::hook;
 use crate::motion;
+use crate::settings::{self, Settings};
 use crate::shell::Shell;
-use crate::theme::{self, HEADING, Palette, SECONDARY, StyledType, TITLE, radius, size, space};
+use crate::theme::{self, BODY, BUTTON, Palette, STAT, StyledType, radius, size, space};
 use crate::ui;
 use crate::views::View;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, FontFeatures,
-    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Render, Rgba,
-    Role, StatefulInteractiveElement, Styled, Window, div, px, svg,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Render, Rgba, Role,
+    StatefulInteractiveElement, Styled, Window, div, px, svg,
 };
 use hushpen_store::history::{self, DayTotal, Row};
 use std::sync::Arc;
@@ -27,17 +29,17 @@ use std::time::Duration;
 const TYPING_WPM: f64 = 40.0;
 /// How many transcripts the Recent group shows.
 const RECENT: usize = 5;
-/// How many weeks the map shows, the current one last: a year, which fills the page width. A
-/// smaller window shows as many whole weeks as fit (see [`weeks`]).
+/// How many weeks the map shows, the current one last: a year, at every window size.
 const WEEKS: i64 = 52;
-/// The least side of a map cell (see [`weeks`]).
-const CELL: f32 = 15.0;
 const CELL_GAP: f32 = 3.0;
 const CELL_RADIUS: f32 = 3.0;
 /// Words in a day at which a cell takes the next stronger fill.
 const LEVELS: [i64; 3] = [250, 550, 850];
 const TAB_WIDTH: f32 = 92.0;
-const COPY_WIDTH: f32 = 24.0;
+const COPY_WIDTH: f32 = 28.0;
+/// Quick settings takes this part of the page, and never less than its longest row needs.
+const QUICK_PART: f32 = 0.384;
+const QUICK_LEAST: f32 = 300.0;
 const COUNT_UP: Duration = Duration::from_millis(900);
 /// A map cell fades in over `CELL_IN`, each week column `CELL_STEP` after the one before.
 const CELL_IN: f32 = 320.0;
@@ -57,6 +59,8 @@ pub enum HomeRequest {
 
 pub struct Home {
     history: Entity<History>,
+    /// What Quick settings reads. The shell sets it.
+    pub(crate) quick: Option<(Entity<Settings>, Option<Entity<Dictation>>)>,
     more_focus: FocusHandle,
     copy_focus: Vec<FocusHandle>,
     /// The history revision and row count the numbers were read at.
@@ -79,6 +83,7 @@ impl Home {
         cx.observe(&history, |home, _, cx| home.follow(cx)).detach();
         let mut home = Self {
             history,
+            quick: None,
             more_focus: cx.focus_handle().tab_stop(true),
             copy_focus: (0..RECENT)
                 .map(|_| cx.focus_handle().tab_stop(true))
@@ -251,29 +256,6 @@ fn saved(minutes: f64) -> (String, String) {
     }
 }
 
-/// The local day of a time in milliseconds, as a [`DayTotal::day`].
-fn local_day(created_at: i64) -> i64 {
-    let seconds = created_at.div_euclid(1000);
-    (seconds + hushpen_platform::local_time::utc_offset_seconds(seconds)).div_euclid(86_400)
-}
-
-/// "Today 09:42 · Slack · 6.2 s".
-fn recent_meta(row: &Row, today: i64) -> String {
-    let stamp = panel::when(row.created_at);
-    let day = local_day(row.created_at);
-    let when = match today - day {
-        0 => format!("Today {}", &stamp[11..]),
-        1 => format!("Yesterday {}", &stamp[11..]),
-        _ => stamp,
-    };
-    let mut parts = vec![when];
-    parts.extend(panel::source(row));
-    if row.duration_ms > 0 {
-        parts.push(panel::seconds(row.duration_ms));
-    }
-    parts.join(" \u{b7} ")
-}
-
 fn tabular() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
@@ -323,42 +305,67 @@ impl Render for Home {
         let palette = theme::palette(cx);
         let stats = stats(&self.days, self.today);
         let count = motion::enter("home.count", COUNT_UP, window, cx);
-        let (weeks, cell) = weeks(crate::window_chrome::page_width(window));
-        let map_length = Duration::from_millis((CELL_IN + CELL_STEP * (weeks - 1) as f32) as u64);
+        let page = crate::window_chrome::page_width(window);
+        let map_length = Duration::from_millis((CELL_IN + CELL_STEP * (WEEKS - 1) as f32) as u64);
         let map_time = motion::enter_even("home.map", map_length, window, cx);
         // The list fades when a search starts or ends, not again with each letter.
         let searching = !self.query.is_empty();
         let fade = motion::change("home.search", searching, motion::FAST, window, cx);
+        let quick_width = quick_width(page);
+        let quick = self.quick.clone().map(|(settings, dictation)| {
+            div()
+                .flex_none()
+                .flex()
+                .w(px(quick_width))
+                .child(settings::quick(
+                    &settings,
+                    dictation.as_ref(),
+                    quick_width,
+                    cx,
+                ))
+        });
         div()
             .id(hook::id("home", "view"))
             .test_support()
             .flex()
             .flex_col()
-            .gap(px(space::XXXL))
+            .gap(px(size::CARD_GAP))
             .w_full()
-            .child(self.tiles(palette, &stats, count))
+            .child(self.numbers(palette, &stats, count))
             .child(self.map(
                 palette,
-                weeks,
-                cell,
+                cell(page),
                 map_time * map_length.as_millis() as f32,
             ))
-            .child(self.recent_list(palette, fade, cx))
+            // Both cards are as high as the higher one.
+            .child(
+                div()
+                    .flex()
+                    .gap(px(size::CARD_GAP))
+                    .w_full()
+                    .children(quick)
+                    .child(self.recent_list(palette, fade, window, cx)),
+            )
     }
 }
 
-/// How many weeks the map shows on a page this wide, and the side of one cell. The cells grow
-/// until a year fills the width; under the least cell size as many whole weeks show as fit. The
-/// hairlines of the group can take a pixel or two, which the last column may reach into the
-/// padding for.
-fn weeks(page: Pixels) -> (i64, f32) {
-    let room = f32::from(page) - 2.0 * space::XL + CELL_GAP;
-    let cell = (room / WEEKS as f32 - CELL_GAP).floor().max(CELL);
-    (((room / (cell + CELL_GAP)) as i64).clamp(1, WEEKS), cell)
+/// The width of Quick settings on a page this wide. Recent takes the rest.
+fn quick_width(page: Pixels) -> f32 {
+    ((f32::from(page) - size::CARD_GAP) * QUICK_PART)
+        .floor()
+        .max(QUICK_LEAST)
+}
+
+/// The side of a map cell on a page this wide: the largest half pixel with which a year fits.
+/// The columns then spread over the width, so the last one ends on the line of the text.
+fn cell(page: Pixels) -> f32 {
+    let room = f32::from(page) - 2.0 * (size::ROW_PADDING + space::HAIRLINE) + CELL_GAP;
+    ((room / WEEKS as f32 - CELL_GAP) * 2.0).floor() / 2.0
 }
 
 impl Home {
-    fn tiles(&self, palette: Palette, stats: &Stats, count: f32) -> impl IntoElement {
+    /// The four numbers, straight on the page with no card.
+    fn numbers(&self, palette: Palette, stats: &Stats, count: f32) -> impl IntoElement {
         let up = |n: i64| (n as f32 * count).round() as i64;
         let wpm = stats.wpm();
         let streak = up(stats.streak);
@@ -415,25 +422,20 @@ impl Home {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(space::MD))
-                            .p(px(space::XL))
-                            .bg(palette.group)
-                            .rounded(px(radius::GROUP))
-                            .border(theme::hairline())
-                            .border_color(palette.separator)
+                            .gap(px(space::XS))
+                            .py(px(space::SM))
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(5.0))
+                                    .gap(px(space::SM))
                                     .min_w_0()
-                                    .text_token(SECONDARY)
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_token(BODY)
                                     .text_color(palette.label_secondary)
                                     .child(
                                         svg()
                                             .path(icon.path())
-                                            .size(px(13.0))
+                                            .size(px(size::QUIET_ICON))
                                             .flex_none()
                                             .text_color(palette.label_secondary),
                                     )
@@ -447,25 +449,32 @@ impl Home {
                                     .min_w_0()
                                     .child(
                                         div()
-                                            .text_token(TITLE)
+                                            .text_token(STAT)
                                             .font_features(tabular())
                                             .text_color(palette.label)
                                             .flex_none()
                                             .child(number),
                                     )
-                                    // In a narrow tile the unit gives way, never the number.
+                                    // In a narrow window the unit gives way, never the number.
                                     .children((!unit.is_empty()).then(|| {
-                                        ui::secondary(palette).min_w_0().truncate().child(unit)
+                                        ui::title(palette)
+                                            .min_w_0()
+                                            .text_color(palette.label_secondary)
+                                            .child(unit)
                                     })),
                             )
-                            .child(ui::secondary(palette).child(sub))
+                            .child(
+                                ui::title(palette)
+                                    .text_color(palette.label_secondary)
+                                    .child(sub),
+                            )
                     }),
             )
     }
 
-    /// One column a week, Monday on top, this week last of `weeks`, in cells of `side` pixels.
-    /// `elapsed` is how far the draw-in has come, in milliseconds.
-    fn map(&self, palette: Palette, weeks: i64, side: f32, elapsed: f32) -> impl IntoElement {
+    /// One column a week, Monday on top, this week last, in cells of `side` pixels. `elapsed` is
+    /// how far the draw-in has come, in milliseconds.
+    fn map(&self, palette: Palette, side: f32, elapsed: f32) -> impl IntoElement {
         let empty = palette.control;
         let dark = palette.appearance.is_dark();
         let level = |words: i64| -> Rgba {
@@ -496,13 +505,13 @@ impl Home {
             faded(palette.accent, alpha)
         };
         // 1970-01-01 was a Thursday, so day + 3 counts from a Monday.
-        let start = self.today - (self.today + 3).rem_euclid(7) - (weeks - 1) * 7;
+        let start = self.today - (self.today + 3).rem_euclid(7) - (WEEKS - 1) * 7;
         let words_on = |day: i64| {
             self.days
                 .binary_search_by_key(&day, |total| total.day)
                 .map_or(0, |at| self.days[at].words)
         };
-        let columns = (0..weeks).map(|week| {
+        let columns = (0..WEEKS).map(|week| {
             let shown = ((elapsed - week as f32 * CELL_STEP) / CELL_IN).clamp(0.0, 1.0);
             div()
                 .flex()
@@ -525,87 +534,60 @@ impl Home {
                 }))
         });
         let today_words = words_on(self.today);
-        let legend_cell = |fill: Rgba| div().size(px(10.0)).rounded(px(2.0)).bg(fill);
-        div()
-            .id(hook::id("home", "map"))
-            .test_support()
-            .role(Role::Group)
-            .aria_label("Words per day")
-            .flex()
-            .flex_col()
-            .gap(px(space::LG))
-            .w_full()
-            .p(px(space::XL))
-            .bg(palette.group)
-            .rounded(px(radius::GROUP))
-            .border(theme::hairline())
-            .border_color(palette.separator)
+        let today = ui::value(palette)
+            .font_features(tabular())
+            .child(format!("Today: {}", plural(today_words, "word", "words")));
+        ui::group_frame(hook::id("home", "map"), palette)
+            .child(ui::card_head(
+                palette,
+                hook::id("home", "map.heading"),
+                "Words per day",
+                format!("Last {WEEKS} weeks"),
+                Some(today.into_any_element()),
+            ))
             .child(
                 div()
                     .flex()
                     .justify_between()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_token(HEADING)
-                            .text_color(palette.label)
-                            .child("Words per day"),
-                    )
-                    .child(ui::secondary(palette).child(format!("Last {weeks} weeks"))),
-            )
-            .child(div().flex().gap(px(CELL_GAP)).w_full().children(columns))
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .text_token(SECONDARY)
-                    .text_color(palette.label_secondary)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(space::XS))
-                            .child("Less")
-                            .child(legend_cell(empty))
-                            .child(legend_cell(level(LEVELS[1])))
-                            .child(legend_cell(level(LEVELS[2] + 1)))
-                            .child("More"),
-                    )
-                    .child(
-                        div()
-                            .font_features(tabular())
-                            .child(format!("Today: {}", plural(today_words, "word", "words"))),
-                    ),
+                    .w_full()
+                    .px(px(size::ROW_PADDING))
+                    .pb(px(space::XL))
+                    .children(columns),
             )
     }
 
     /// The height of the newest transcripts. A search with fewer rows keeps it, so the field
     /// under them stays where the person types.
     fn recent_height(&self) -> f32 {
-        let rows = self.recent.len() as f32;
-        match self.recent.len() {
-            0 => size::ROW_MIN_HEIGHT,
-            _ => rows * ROW_HEIGHT + (rows - 1.0) * f32::from(theme::hairline()),
-        }
+        let rows = self.recent.len().max(1) as f32;
+        rows * size::CARD_ROW_HEIGHT + (rows - 1.0) * f32::from(theme::hairline())
     }
 
     /// The newest transcripts, or what the search finds, and the search field under them. `fade`
     /// is how far the rows have come in, from 0 to 1.
-    fn recent_list(&self, palette: Palette, fade: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    fn recent_list(
+        &self,
+        palette: Palette,
+        fade: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let searching = !self.query.is_empty();
         let shown = if searching { &self.found } else { &self.recent };
-        let heading = if searching { "Results" } else { "Recent" };
+        let (heading, about) = if searching {
+            ("Results", "What the search finds.")
+        } else {
+            ("Recent", "Your last dictations.")
+        };
         let more = div()
             .id(hook::id("home", "more"))
             .test_support()
             .role(Role::Link)
-            .aria_label("Show more")
+            .aria_label("Show all")
             .track_focus(&self.more_focus)
             .flex_none()
             .cursor_pointer()
-            .text_token(SECONDARY)
-            .font_weight(FontWeight::SEMIBOLD)
+            .text_token(BUTTON)
             .text_color(palette.accent)
             .hover(|style| style.underline())
             .focus_visible(|style| style.underline())
@@ -616,27 +598,11 @@ impl Home {
                     cx.stop_propagation();
                 }
             }))
-            .child("Show more");
-        let header = div()
-            .flex()
-            .justify_between()
-            .items_center()
-            .px(px(size::ROW_PADDING))
-            .child(
-                div()
-                    .id(hook::id("home", "recent.heading"))
-                    .test_support()
-                    .role(Role::Heading)
-                    .aria_label(heading)
-                    .text_token(SECONDARY)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.label_secondary)
-                    .child(heading),
-            )
-            .child(more);
+            .child("Show all");
         let mut rows = div()
             .flex()
             .flex_col()
+            .flex_1()
             .w_full()
             .min_h(px(self.recent_height()));
         if shown.is_empty() {
@@ -646,44 +612,58 @@ impl Home {
                 "Your dictations show up here.".to_owned()
             };
             rows = rows.child(
-                ui::row(palette)
+                ui::title(palette)
                     .id(hook::id("home", "recent.empty"))
                     .test_support()
                     .aria_label(text.clone())
-                    .child(ui::secondary(palette).child(text)),
+                    .px(px(size::ROW_PADDING))
+                    .py(px(space::MD))
+                    .text_color(palette.label_secondary)
+                    .child(text),
             );
         }
         for (index, row) in shown.iter().enumerate() {
             if index > 0 {
                 rows = rows.child(ui::line(palette));
             }
-            rows = rows.child(self.recent_row(palette, index, row, cx));
+            let copying = self.copy_focus[index].is_focused(window);
+            rows = rows.child(self.recent_row(palette, index, row, copying, cx));
         }
         let rows = motion::arrive(rows, fade, 0.0);
-        let search = ui::row(palette).child(div().flex_1().min_w_0().child(ui::search_field(
-            palette,
-            hook::id("home", "search"),
-            "Search transcripts",
-            self.history.read(cx).search_input(),
-        )));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(space::XS + space::XXS))
-            .w_full()
-            .child(header)
-            .child(ui::group(
-                hook::id("home", "recent"),
+        let search = div()
+            .flex_none()
+            .px(px(size::ROW_PADDING))
+            .py(px((size::CARD_ROW_HEIGHT - size::BUTTON_HEIGHT) / 2.0))
+            .child(ui::search_field(
                 palette,
-                vec![rows.into_any_element(), search.into_any_element()],
+                hook::id("home", "search"),
+                "Search transcripts",
+                self.history.read(cx).search_input(),
+            ));
+        ui::group_frame(hook::id("home", "recent"), palette)
+            .flex_1()
+            .min_w_0()
+            .child(ui::card_head(
+                palette,
+                hook::id("home", "recent.heading"),
+                heading,
+                about,
+                Some(more.into_any_element()),
             ))
+            .child(ui::line(palette))
+            .child(rows)
+            .child(ui::line(palette))
+            .child(search)
     }
 
+    /// One line: the text and when it was said. Copy takes the place of the time under the
+    /// pointer, while it has the keyboard focus (`copying`), and while it says Copied.
     fn recent_row(
         &self,
         palette: Palette,
         index: usize,
         row: &Row,
+        copying: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let copied = self.copied.as_deref() == Some(row.id.as_str());
@@ -726,13 +706,17 @@ impl Home {
                     }
                 }
             }));
-        // The button shows under the pointer, under keyboard focus, and while it says Copied.
-        let copy = if copied {
-            copy
+        let time = ui::value(palette)
+            .font_features(tabular())
+            .child(day::with_time(row.created_at, self.today));
+        let (copy, time) = if copied || copying {
+            (copy, time.invisible())
         } else {
-            copy.invisible()
-                .group_hover(ROW_GROUP, |style| style.visible())
-                .focus_visible(|style| style.visible())
+            (
+                copy.invisible()
+                    .group_hover(ROW_GROUP, |style| style.visible()),
+                time.group_hover(ROW_GROUP, |style| style.invisible()),
+            )
         };
         let row_id = hook::indexed("home", "row", index);
         div()
@@ -743,10 +727,10 @@ impl Home {
             .group(ROW_GROUP)
             .flex()
             .items_center()
-            .gap(px(space::SM))
+            .gap(px(space::LG))
             .w_full()
             .flex_none()
-            .h(px(ROW_HEIGHT))
+            .h(px(size::CARD_ROW_HEIGHT))
             .px(px(size::ROW_PADDING))
             .cursor_pointer()
             .active(move |style| style.bg(palette.hover()))
@@ -754,11 +738,23 @@ impl Home {
                 cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(HomeRequest::Open(id.clone()))),
             )
             .child(
-                ui::text_column()
-                    .child(ui::title(palette).child(panel::title(row)))
-                    .child(ui::secondary(palette).child(recent_meta(row, self.today))),
+                ui::title(palette)
+                    .flex_1()
+                    .min_w_0()
+                    .child(panel::title(row)),
             )
-            .child(copy)
+            .child(
+                div().relative().flex_none().child(time).child(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
+                        .child(copy),
+                ),
+            )
             .into_any_element()
     }
 }
@@ -777,18 +773,27 @@ mod tests {
     }
 
     #[test]
-    fn the_map_shows_a_year_or_the_whole_weeks_that_fit() {
+    fn the_map_shows_a_year_at_every_window_size() {
         let page = |window: f32, margin: f32| px(window - space::SIDEBAR_WIDTH - 2.0 * margin);
-        let design = page(space::WINDOW_WIDTH, space::PAGE_MARGIN);
-        assert_eq!(weeks(design), (52, 17.0));
-        assert_eq!(weeks(px(2000.0)).0, 52);
-        let least = page(940.0, space::XXL);
-        assert_eq!(weeks(least), (34, CELL));
-        for page in [design, least] {
-            let (count, cell) = weeks(page);
-            let map = count as f32 * (cell + CELL_GAP) - CELL_GAP;
-            assert!(map <= f32::from(page) - 2.0 * space::XL, "no cut column");
+        for (window, margin, side) in [
+            (940.0, space::XXL, 8.5),
+            (1034.0, 29.0, 10.5),
+            (space::WINDOW_WIDTH, space::PAGE_MARGIN, 12.5),
+            (1410.0, space::PAGE_MARGIN + 13.0, 17.0),
+        ] {
+            let page = page(window, margin);
+            assert_eq!(cell(page), side, "in a window {window} wide");
+            let year = WEEKS as f32 * (side + CELL_GAP) - CELL_GAP;
+            let room = f32::from(page) - 2.0 * size::ROW_PADDING;
+            assert!(year <= room && room - year < 0.6 * WEEKS as f32, "{window}");
         }
+    }
+
+    #[test]
+    fn quick_settings_keeps_the_room_its_rows_need() {
+        assert_eq!(quick_width(px(660.0)), QUICK_LEAST);
+        assert_eq!(quick_width(px(869.0)), 326.0);
+        assert_eq!(quick_width(px(1078.0)), 407.0);
     }
 
     #[test]

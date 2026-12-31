@@ -24,7 +24,8 @@ use gpui_kit::{AppContext as _, HeadlessAppContext, px, size};
 use gpui_wgpu::CosmicTextSystem;
 use hushpen_app::assets::{AppAssets, register_fonts};
 use hushpen_app::flow_bar::view::{
-    CANCELLED_TEXT, Preview, Props, STARTING_TEXT, WAVE_BARS, measure_in, size_of,
+    CANCELLED_TEXT, Preview, Props, STARTING_TEXT, WAVE_BARS, at_rest, drawn_wave, measure_in,
+    size_of,
 };
 use hushpen_app::flow_bar::working::{LONG_WAIT_MS, Mix, Stage};
 use hushpen_app::mic::{MicBackend, MicSession};
@@ -270,6 +271,7 @@ impl MicBackend for OneMicrophone {
             id: "built-in".into(),
             name: "Built-in Microphone".into(),
             is_default: true,
+            ..InputDevice::default()
         }])
     }
 
@@ -310,9 +312,7 @@ fn selected_view(scene: Scene) -> Option<View> {
         | Scene::HistoryRead
         | Scene::HistoryReadDetail
         | Scene::HistoryLearn => Some(View::History),
-        Scene::Home | Scene::HomeExpanded | Scene::HomeRecent | Scene::HomeEmpty => {
-            Some(View::Home)
-        }
+        Scene::Home | Scene::HomeRecent | Scene::HomeEmpty => Some(View::Home),
         Scene::Dictionary => Some(View::Dictionary),
         Scene::Notes | Scene::NotesEmpty | Scene::NoteDetail | Scene::MeetingDetail => {
             Some(View::History)
@@ -482,7 +482,6 @@ fn home_history_and_about_match_their_approved_baselines() {
         check_scenes(
             &[
                 Scene::Home,
-                Scene::HomeExpanded,
                 Scene::HomeRecent,
                 Scene::HomeEmpty,
                 Scene::History,
@@ -728,8 +727,6 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
         ..Props::new(state)
     };
     let asked = |ask: Ask| message(BarState::Ask(ask), &ask.text(), false);
-    let mut hover = message(BarState::Undo, result_text(false), false);
-    hover.hover = true;
     let mut history_hover = message(BarState::Error, "No speech heard", true);
     history_hover.hover = true;
     let mut recover_hover = message(BarState::Cancelled, CANCELLED_TEXT, false);
@@ -746,11 +743,17 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
         scale: 0.972,
         ..message(BarState::Undo, result_text(false), false)
     };
-    // The done mark and the undo button grow in after the size has settled.
-    let marks_in = Props {
-        marks: 0.5,
-        mark_scale: 0.95,
-        ..message(BarState::Undo, result_text(false), false)
+    // The wave folds into the tick: the bars half together, then the tick half drawn.
+    let folding = |done: f32| {
+        let wave = working(Stage::Transcribing, None, 420);
+        let props = message(BarState::Undo, result_text(false), false);
+        let mut layers = at_rest(&props);
+        layers.middles[0].bars = drawn_wave(&wave);
+        layers.middles[0].done = done;
+        Props {
+            layers: Some(layers),
+            ..props
+        }
     };
     vec![
         ("flowbar-idle", Props::new(BarState::Idle)),
@@ -792,8 +795,8 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
             "flowbar-undo",
             message(BarState::Undo, result_text(false), false),
         ),
-        ("flowbar-undo-hover", hover),
-        ("flowbar-undo-marks-in", marks_in),
+        ("flowbar-folding-bars", folding(0.25)),
+        ("flowbar-folding-tick", folding(0.55)),
         ("flowbar-leaving", leaving),
         (
             "flowbar-cancelled",

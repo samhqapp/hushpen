@@ -286,12 +286,6 @@ impl Shell {
             },
         )
         .detach();
-        let scroll = self.content_scroll.clone();
-        let on_screen = self.active == View::History;
-        history.update(cx, |history, _| {
-            history.use_scroll(scroll);
-            history.set_on_screen(on_screen);
-        });
         let home = cx.new(|cx| Home::new(history.clone(), cx));
         cx.subscribe(&home, |shell, _, request: &HomeRequest, cx| match request {
             HomeRequest::ShowHistory => shell.select(View::History, cx),
@@ -495,9 +489,7 @@ impl Shell {
             self.content_scroll.set_offset(Point::default());
             self.edge_pull = motion::EdgePull::default();
             if let Some(history) = &self.history {
-                history.update(cx, |history, _| {
-                    history.set_on_screen(view == View::History)
-                });
+                history.update(cx, |history, _| history.dismiss_report());
             }
             hook::record_event("view", view.key());
             if let Some(storage) = &self.storage
@@ -670,18 +662,53 @@ impl Shell {
         cx.stop_propagation();
     }
 
-    fn sidebar_title(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        self.title_bar(hook::id("sidebar", "top"), palette, cx)
+    /// The app icon, the word "Hushpen" and one short line on its version, under the window
+    /// controls.
+    fn sidebar_app(&self, palette: Palette, cx: &App) -> impl IntoElement + use<> {
+        let version = self
+            .updater
+            .as_ref()
+            .map(|updater| updater.read(cx).short_status());
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(space::SM + space::XXS))
+            .px(px(space::SM + size::NAV_ITEM_PADDING))
+            .pb(px(space::MD))
+            .on_mouse_down(MouseButton::Left, start_move)
+            .child(
+                gpui_kit::img(crate::assets::APP_ICON)
+                    .flex_none()
+                    .size(px(size::SIDEBAR_BADGE)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .child(
+                        ui::title(palette)
+                            .id(hook::id("sidebar", "name"))
+                            .test_support()
+                            .aria_label("Hushpen")
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Hushpen"),
+                    )
+                    .children(version.map(|text| {
+                        ui::secondary(palette)
+                            .id(hook::id("sidebar", "version"))
+                            .test_support()
+                            .aria_label(text.clone())
+                            .child(text)
+                    })),
+            )
     }
 
-    /// The strip at the top of the window: the window controls and the word "Hushpen" beside
-    /// them, on the chrome center line. It is also the place to drag the window by. On macOS
-    /// AppKit draws the traffic lights over it (see `window_chrome::traffic_light_position`) and
-    /// the spacer keeps their width clear; on Linux the app draws the circles itself.
+    /// The strip at the top of the window, with the window controls on the chrome center line.
+    /// It is also the place to drag the window by. On macOS AppKit draws the traffic lights over
+    /// it (see `window_chrome::traffic_light_position`); on Linux the app draws the circles.
     fn title_bar(
         &self,
         id: gpui_kit::SharedString,
-        palette: Palette,
         // Only the drawn Linux controls need the context.
         #[cfg_attr(target_os = "macos", expect(unused_variables))] cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -703,27 +730,7 @@ impl Shell {
                 .mt(px(theme::chrome_top(size::TRAFFIC_LIGHT)))
                 .child(crate::window_controls::controls(cx)),
         );
-        // The width of the two native lights and their gap, kept clear under AppKit's drawing.
-        #[cfg(target_os = "macos")]
-        let strip = strip.child(
-            div()
-                .w(px(2.0 * size::TRAFFIC_LIGHT + space::SM))
-                .flex_none(),
-        );
-        strip.child(
-            div()
-                .id(hook::id("sidebar", "name"))
-                .test_support()
-                .aria_label("Hushpen")
-                .flex_1()
-                .min_w_0()
-                .ml(px(space::LG))
-                .truncate_tight()
-                .mt(px(theme::chrome_top(theme::TIGHT_TITLE_HEIGHT)))
-                .text_token(TOOLBAR_TITLE)
-                .text_color(palette.label)
-                .child("Hushpen"),
-        )
+        strip
     }
 
     fn nav_item(
@@ -847,11 +854,40 @@ impl Shell {
                     None => status.to_owned(),
                 })
                 .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(space::SM + space::XXS))
                 .w_full()
                 .px(px(space::SM + size::NAV_ITEM_PADDING))
-                .pb(px(space::MD))
-                .child(ui::title(palette).child(status))
-                .children(key.map(|key| ui::secondary(palette).child(key))),
+                .pb(px(space::LG))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(size::SIDEBAR_BADGE))
+                        .rounded(px(radius::FULL))
+                        .bg(palette.group)
+                        .border(theme::hairline())
+                        .border_color(palette.separator)
+                        .child(
+                            svg()
+                                .path(IconName::Mic.path())
+                                .size(px(size::QUIET_ICON))
+                                .text_color(palette.label_secondary),
+                        ),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(
+                            ui::title(palette)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(status),
+                        )
+                        .children(key.map(|key| ui::secondary(palette).child(key))),
+                ),
         )
     }
 
@@ -952,7 +988,8 @@ impl Shell {
             div().child(list)
         };
         panel
-            .child(self.sidebar_title(palette, cx))
+            .child(self.title_bar(hook::id("sidebar", "top"), cx))
+            .child(self.sidebar_app(palette, cx))
             .child(lists)
             .child(div().flex_1())
             .children(self.sidebar_status(palette, cx))
@@ -967,31 +1004,28 @@ fn nav_look(title: &'static str, icon: IconName, active: bool, palette: Palette)
     let row = div()
         .flex()
         .items_center()
-        .gap(px(space::SM))
+        .gap(px(space::SM + space::XXS))
         .w_full()
         .h(px(size::NAV_ITEM_HEIGHT))
         .flex_none()
         .px(px(size::NAV_ITEM_PADDING))
         .rounded(px(radius::SELECTION))
         .text_token(BODY)
-        .text_color(palette.label);
-    let row = if active {
-        row.font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::MEDIUM);
+    let tone = if active {
+        palette.label
     } else {
-        row
+        palette.label_secondary
     };
-    row.child(
-        svg()
-            .path(icon.path())
-            .size(px(size::NAV_ICON))
-            .flex_none()
-            .text_color(if active {
-                palette.label
-            } else {
-                palette.label_secondary
-            }),
-    )
-    .child(title)
+    row.text_color(tone)
+        .child(
+            svg()
+                .path(icon.path())
+                .size(px(size::NAV_ICON))
+                .flex_none()
+                .text_color(tone),
+        )
+        .child(title)
 }
 
 /// The word Settings above the pages in the Settings sidebar.
@@ -1070,15 +1104,29 @@ impl Shell {
                 .child(field)
         });
         let on_home = matches!(self.active, View::Home | View::Manual);
-        let tabs = on_home
-            .then(|| home::tabs(shell, self.files.as_ref(), self.active, &self.tab_focus, cx))
-            .flatten()
-            .map(|tabs| {
-                div()
-                    .mt(px(theme::chrome_top(size::BUTTON_HEIGHT)))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(tabs)
-            });
+        let mut buttons: Vec<AnyElement> = Vec::new();
+        if on_home {
+            let tabs = home::tabs(shell, self.files.as_ref(), self.active, &self.tab_focus, cx);
+            buttons.extend(tabs.map(IntoElement::into_any_element));
+        }
+        match (self.active, &self.dictation, &self.history) {
+            (View::Home, Some(dictation), _) => {
+                buttons.push(dictation::panel::record(dictation, cx));
+            }
+            (View::History, _, Some(history)) => {
+                buttons.extend(history::panel::toolbar(history, cx));
+            }
+            _ => {}
+        }
+        let buttons = (!buttons.is_empty()).then(|| {
+            div()
+                .mt(px(theme::chrome_top(size::BUTTON_HEIGHT)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .flex_none()
+                .flex()
+                .gap(px(space::MD))
+                .children(buttons)
+        });
         // The Transcribe and Read aloud tabs keep the Home title.
         // Settings names its page; a search shows rows of every page, so it says Settings.
         let page = self
@@ -1086,12 +1134,12 @@ impl Shell {
             .as_ref()
             .filter(|settings| settings.read(cx).query.trim().is_empty())
             .map(|settings| settings.read(cx).page);
-        let title = if on_home {
-            View::Home.title()
+        let (title, subtitle) = if on_home {
+            (View::Home.title(), self.active.subtitle())
         } else if let Some(page) = page.filter(|_| self.active == View::Settings) {
-            page.title()
+            (page.title(), page.subtitle())
         } else {
-            self.active.title()
+            (self.active.title(), self.active.subtitle())
         };
         let mut shown = |id, key| {
             let at = motion::change(hook::id("toolbar", id), key, motion::BASE, window, cx);
@@ -1104,9 +1152,11 @@ impl Shell {
                 View::Home | View::Manual => "tabs",
                 View::Settings | View::About => "settings",
                 View::Models => "models",
+                View::History => "history",
                 _ => "",
             },
         );
+        let line = || div().flex().items_center().h(px(2.0 * size::CHROME_CENTER));
         div()
             .id(hook::id("toolbar", "drag"))
             .test_support()
@@ -1122,24 +1172,53 @@ impl Shell {
             .on_mouse_down(MouseButton::Left, start_move)
             .child(
                 div()
-                    .id(hook::id("view", "title"))
-                    .test_support()
-                    .aria_label(title)
+                    .flex()
+                    .flex_1()
                     .min_w_0()
-                    .truncate_tight()
-                    .mt(px(theme::chrome_top(theme::TIGHT_TITLE_HEIGHT)))
-                    .text_token(TOOLBAR_TITLE)
-                    .text_color(theme::faded(palette.label, title_shown))
-                    .child(title),
+                    // Words that do not fit beside the title go to a second line, which this
+                    // clips: they show whole or not at all.
+                    .flex_wrap()
+                    .content_start()
+                    .overflow_hidden()
+                    .gap_x(px(space::MD))
+                    .h(px(2.0 * size::CHROME_CENTER))
+                    .child(
+                        line().flex_none().child(
+                            div()
+                                .id(hook::id("view", "title"))
+                                .test_support()
+                                .aria_label(title)
+                                .truncate_tight()
+                                .text_token(TOOLBAR_TITLE)
+                                .text_color(theme::faded(palette.label, title_shown))
+                                .child(title),
+                        ),
+                    )
+                    .child(
+                        line().min_w_0().child(
+                            div()
+                                .id(hook::id("view", "subtitle"))
+                                .test_support()
+                                .aria_label(subtitle)
+                                .truncate()
+                                .text_token(BODY)
+                                .text_color(theme::faded(palette.label_secondary, title_shown))
+                                .child(subtitle),
+                        ),
+                    ),
             )
-            .children(tabs.map(|tabs| tabs.opacity(controls_shown)))
             .children(search.map(|search| search.opacity(controls_shown)))
+            .children(buttons.map(|buttons| buttons.opacity(controls_shown)))
     }
 
     /// The search field of the active view, for the right end of the title row: Settings, with
-    /// About, and Models have one.
+    /// About, Models, and History have one.
     fn search_field(&self, cx: &App) -> Option<AnyElement> {
         match self.active {
+            View::History => self
+                .history
+                .as_ref()
+                .map(|history| history::panel::search_field(history, cx).into_any_element()),
             View::Settings | View::About => self
                 .settings
                 .as_ref()
@@ -1171,7 +1250,7 @@ impl Shell {
             return;
         }
         let cleared = match self.active {
-            View::Home => self
+            View::Home | View::History => self
                 .history
                 .clone()
                 .map(|history| history.update(cx, |history, cx| history.clear_search(window, cx))),
@@ -1214,6 +1293,10 @@ impl Shell {
                 self.content_scroll.scroll_to_bottom();
                 history.read(cx).search_input().clone()
             }),
+            View::History => self
+                .history
+                .as_ref()
+                .map(|history| history.read(cx).search_input().clone()),
             View::Settings | View::About => self
                 .settings
                 .as_ref()
@@ -1250,11 +1333,6 @@ impl Shell {
         let view = self.active;
         let margin = crate::window_chrome::page_margin(window);
         let target = shell.downgrade();
-        let quick = self
-            .settings
-            .as_ref()
-            .filter(|_| view == View::Home)
-            .map(|settings| settings::quick(settings, self.dictation.as_ref(), cx));
         let body = match (
             &self.mic,
             &self.models,
@@ -1262,39 +1340,48 @@ impl Shell {
             &self.history,
             view,
         ) {
-            (_, _, _, _, View::Home) => match &self.home {
-                Some(home) => div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(space::XXXL))
-                    .w_full()
-                    .children(
-                        self.dictation
-                            .as_ref()
-                            .map(|dictation| dictation::panel::render(dictation, shell, false, cx)),
-                    )
-                    .children(quick)
-                    .child(
+            (_, _, _, _, View::Home) => {
+                match &self.home {
+                    Some(home) => {
+                        let (settings, dictation) = (self.settings.clone(), self.dictation.clone());
+                        // What needs an answer is above the numbers. Without any there is no group.
+                        let mut attention = dictation.as_ref().map_or_else(Vec::new, |dictation| {
+                            dictation::panel::home_rows(dictation, shell, cx)
+                        });
+                        if let Some(settings) = &settings {
+                            attention.extend(settings::attention(settings, dictation.as_ref(), cx));
+                        }
+                        home.update(cx, |home, _| home.quick = settings.zip(Some(dictation)));
                         div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(size::CARD_GAP))
                             .w_full()
-                            .on_key_down({
-                                let shell = shell.clone();
-                                move |event: &KeyDownEvent, window, cx| {
-                                    shell
-                                        .update(cx, |shell, cx| shell.search_key(event, window, cx))
-                                }
-                            })
-                            .child(home.clone()),
-                    )
-                    .into_any_element(),
-                None => placeholder(view, palette).into_any_element(),
-            },
+                            .children((!attention.is_empty()).then(|| {
+                                ui::group(hook::id("home", "attention"), palette, attention)
+                            }))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .on_key_down({
+                                        let shell = shell.clone();
+                                        move |event: &KeyDownEvent, window, cx| {
+                                            shell.update(cx, |shell, cx| {
+                                                shell.search_key(event, window, cx)
+                                            })
+                                        }
+                                    })
+                                    .child(home.clone()),
+                            )
+                            .into_any_element()
+                    }
+                    None => placeholder(view, palette).into_any_element(),
+                }
+            }
             (_, Some(models), _, _, View::Models) => {
                 models::panel::render(models, self.settings.as_ref(), cx).into_any_element()
             }
-            (_, _, _, Some(history), View::History) => {
-                history::panel::render(history, cx).into_any_element()
-            }
+            (_, _, _, Some(history), View::History) => history::panel::render(history, window, cx),
             (_, _, Some(dictionary), _, View::Dictionary) => {
                 dictionary::panel::render(dictionary, cx).into_any_element()
             }
@@ -1337,7 +1424,7 @@ impl Shell {
                 });
                 let mut page = div().flex().flex_col().gap(px(space::XXXL)).w_full();
                 if on_dictation && let Some(dictation) = &self.dictation {
-                    page = page.child(dictation::panel::render(dictation, shell, true, cx));
+                    page = page.child(dictation::panel::render(dictation, shell, cx));
                 }
                 page.child(match &self.settings {
                     Some(settings) => {
@@ -1377,7 +1464,24 @@ impl Shell {
                     .and_then(|devices| crate::devices::panel::removed_banner(devices, margin, cx))
                     .map(|banner| motion::joining("devices.joining", banner)),
             )
-            .child(
+            .child(if view == View::History && self.history.is_some() {
+                // The two sides of History scroll on their own, so the page takes the height.
+                div()
+                    .id(hook::id("content", "fixed"))
+                    .flex_1()
+                    .min_h_0()
+                    .child(motion::arrive(
+                        div()
+                            .size_full()
+                            .px(margin)
+                            .pt(px(space::SM))
+                            .pb(px(space::XXL))
+                            .child(body),
+                        arrival,
+                        motion::TRAVEL,
+                    ))
+                    .into_any_element()
+            } else {
                 div()
                     .id(hook::id("content", "scroll"))
                     .test_support()
@@ -1415,8 +1519,9 @@ impl Shell {
                         arrival,
                         motion::TRAVEL,
                     ))
-                    .child(ui::edge_fade(&self.content_scroll, palette.content)),
-            )
+                    .child(ui::edge_fade(&self.content_scroll, palette.content))
+                    .into_any_element()
+            })
     }
 }
 
@@ -1516,7 +1621,7 @@ impl Render for Shell {
                 frame
                     .bg(palette.content)
                     .flex_col()
-                    .child(self.title_bar(hook::id("onboarding", "title-bar"), palette, cx))
+                    .child(self.title_bar(hook::id("onboarding", "title-bar"), cx))
                     .child(
                         div()
                             .id(hook::id("onboarding", "scroll"))
@@ -1576,6 +1681,13 @@ impl Render for Shell {
                         dictionary::panel::preview_sheet(dictionary, window, cx)
                     })
                     .or_else(|| {
+                        let history = self
+                            .history
+                            .as_ref()
+                            .filter(|_| self.active == View::History)?;
+                        history::report::sheet(history, window, cx)
+                    })
+                    .or_else(|| {
                         let devices = self
                             .devices
                             .as_ref()
@@ -1584,13 +1696,8 @@ impl Render for Shell {
                     });
                 // The content of a newly picked view fades in and rises into place; the sidebar
                 // and the title bar stay still.
-                // Settings pages, History details, and open notes arrive the same way.
+                // Settings pages and open notes arrive the same way.
                 let page = (self.active == View::Settings).then(|| self.settings_page(cx));
-                let history_detail = self.active == View::History
-                    && self
-                        .history
-                        .as_ref()
-                        .is_some_and(|history| history.read(cx).detail().is_some());
                 let note_open = self.active == View::Notes
                     && self
                         .notes
@@ -1598,7 +1705,7 @@ impl Render for Shell {
                         .is_some_and(|notes| notes.read(cx).open().is_some());
                 let arrival = motion::change(
                     hook::id("content", "view"),
-                    (self.active, page, history_detail || note_open),
+                    (self.active, page, note_open),
                     motion::BASE,
                     window,
                     cx,
@@ -2165,7 +2272,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn sidebar_rows_are_28_px_high_2_px_apart_and_start_below_the_window_buttons(
+    fn sidebar_rows_share_one_height_2_px_apart_and_start_below_the_window_buttons(
         cx: &mut TestAppContext,
     ) {
         let (handle, _) = open(cx);
@@ -2188,44 +2295,37 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_sidebar_names_the_app_beside_the_window_buttons(cx: &mut TestAppContext) {
+    fn the_sidebar_names_the_app_under_the_window_buttons(cx: &mut TestAppContext) {
         let (handle, _) = open(cx);
         let band = rect(cx, handle, "sidebar.top");
         assert_eq!(band.3, space::SIDEBAR_TOP, "the band stays 48 px");
-        let (label, x, y, w, h) = cx
+        let label = cx
             .update_window(handle, |_, window, _| {
-                let name = window.find("sidebar.name");
-                (
-                    name.label().map(str::to_owned),
-                    f32::from(name.bounds().origin.x),
-                    f32::from(name.bounds().origin.y),
-                    f32::from(name.bounds().size.width),
-                    f32::from(name.bounds().size.height),
-                )
+                window.find("sidebar.name").label().map(str::to_owned)
             })
             .unwrap();
         assert_eq!(label.as_deref(), Some("Hushpen"));
-        // 20 + 12 + 8 + 12 for the two circles, then 16 px of clear space.
-        let lights_end = size::TRAFFIC_LIGHT_INSET + 2.0 * size::TRAFFIC_LIGHT + space::SM;
-        assert_eq!(x, lights_end + space::LG, "16 px right of the last circle");
-        let center = y + h / 2.0;
-        assert!(
-            (center - size::CHROME_CENTER).abs() <= 0.5,
-            "the name centers at {center}, the chrome line is {}",
-            size::CHROME_CENTER
+        let (x, y, w, h) = rect(cx, handle, "sidebar.name");
+        assert!(y >= space::SIDEBAR_TOP, "below the window buttons, at {y}");
+        let icon = space::SM + size::NAV_ITEM_PADDING;
+        assert_eq!(
+            x,
+            icon + size::SIDEBAR_BADGE + space::SM + space::XXS,
+            "beside the app icon, which starts on the line of the row icons"
         );
+        assert!(x + w <= space::SIDEBAR_WIDTH - space::SM, "inside the band");
         assert!(
-            x + w <= space::SIDEBAR_WIDTH - space::SM,
-            "the word stays inside the band"
+            y + h <= rect(cx, handle, "sidebar.home").1,
+            "above the first row"
         );
     }
 
-    /// The window controls, the app name, and the view title share one center line. On macOS
-    /// the native lights are not in the tree; `window_chrome` pins their math.
+    /// The window controls and the view title share one center line. On macOS the native lights
+    /// are not in the tree; `window_chrome` pins their math.
     #[gpui_kit::test]
     fn the_chrome_shares_one_center_line(cx: &mut TestAppContext) {
         let (handle, _) = open(cx);
-        let mut ids = vec!["view.title", "sidebar.name"];
+        let mut ids = vec!["view.title", "view.subtitle"];
         if hushpen_core::os::Os::current() != hushpen_core::os::Os::Mac {
             ids.extend(["window.close", "window.minimize"]);
         }

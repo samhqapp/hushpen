@@ -126,6 +126,7 @@ impl History {
 
     pub fn toggle_export_menu(&mut self, cx: &mut Context<Self>) {
         self.export_menu = !self.export_menu;
+        self.picked = true;
         self.message = None;
         cx.notify();
     }

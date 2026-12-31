@@ -49,6 +49,7 @@ pub use command::Flash;
 mod arm_tests;
 #[cfg(test)]
 mod command_tests;
+mod facts;
 mod failure;
 pub(crate) use failure::failure_for;
 #[cfg(test)]

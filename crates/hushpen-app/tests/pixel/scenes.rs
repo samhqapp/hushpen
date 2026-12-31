@@ -121,7 +121,6 @@ pub enum Scene {
     Shell,
     /// Home with about eight months of seeded dictations and the default speech model.
     Home,
-    HomeExpanded,
     HomeRecent,
     /// Home on first run: no history and no speech model.
     HomeEmpty,
@@ -412,7 +411,6 @@ impl Scene {
         match self {
             Scene::Shell => "shell".into(),
             Scene::Home => "home".into(),
-            Scene::HomeExpanded => "home-expanded".into(),
             Scene::HomeRecent => "home-recent".into(),
             Scene::HomeEmpty => "home-empty".into(),
             Scene::Onboarding(step) => format!("onboarding-{}", step.key()),
@@ -558,7 +556,6 @@ impl Scene {
             self,
             Scene::Shell
                 | Scene::Home
-                | Scene::HomeExpanded
                 | Scene::HomeRecent
                 | Scene::HomeEmpty
                 | Scene::Menu(_)
@@ -1391,7 +1388,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
     let mac = matches!(scene, Scene::PermissionsChanged);
     hushpen_app::home::PIXEL_TODAY.store(SHOWCASE_TODAY, std::sync::atomic::Ordering::Relaxed);
     match scene {
-        Scene::Home | Scene::HomeExpanded | Scene::HomeRecent => {
+        Scene::Home | Scene::HomeRecent => {
             seed_model(&storage);
             seed_showcase(&storage);
         }
@@ -1692,7 +1689,6 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                                 | Scene::PromptS1
                                 | Scene::ModelsCleanupReady
                                 | Scene::Home
-                                | Scene::HomeExpanded
                                 | Scene::HomeRecent
                         ) {
                             settings.attach_ai(
@@ -2037,7 +2033,6 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
     match scene {
         Scene::Shell => click(cx, handle, "sidebar.history"),
         Scene::Home | Scene::HomeEmpty | Scene::Onboarding(_) | Scene::Capabilities(_) => {}
-        Scene::HomeExpanded => click(cx, handle, "settings.quick.toggle"),
         Scene::HomeRecent => scroll_by(cx, handle, -5_000.0),
         Scene::PermissionsChanged => {
             // A stored grant that reads missing counts as lost only after the start reads

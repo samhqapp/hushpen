@@ -1,6 +1,6 @@
 //! The list of the History view: the page reads, the search, and the rows that are drawn.
 
-use super::{History, PAGE, ROW_HEIGHT, Strip};
+use super::{History, PAGE, ROW_HEIGHT, Strip, day};
 use crate::hook;
 use gpui_kit::{Context, FocusHandle, Point, Window, px};
 use hushpen_store::history::{self, Row};
@@ -10,8 +10,10 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Instant;
 
-/// The height of one suggestion strip under a row.
-pub const STRIP_HEIGHT: f32 = crate::theme::size::ROW_MIN_HEIGHT;
+/// The height of one suggestion strip under a row: its line, and its buttons.
+pub const STRIP_HEIGHT: f32 = 80.0;
+/// The height of the day above its first row.
+pub const HEADING_HEIGHT: f32 = 34.0;
 
 /// What the user said to a suggestion strip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,10 +33,6 @@ impl Answer {
     }
 }
 
-/// Where the first row starts below the top of the scrolled content, and the most that banners
-/// can add to that.
-const LIST_TOP: f32 = 49.0;
-const LIST_TOP_MAX: f32 = 220.0;
 /// Rows kept ready above and below the screen.
 const BUFFER: usize = 3;
 /// How close to the end of the list, in pixels, the next page is asked for.
@@ -57,26 +55,16 @@ impl History {
     /// hundreds of rows would take a whole frame to lay out.
     pub fn window_rows(&self) -> Range<usize> {
         let scrolled = self.scrolled();
-        let (first, last) = if self.suggestions.is_empty() {
-            (
-                ((scrolled - LIST_TOP_MAX) / ROW_HEIGHT).floor().max(0.0) as usize,
-                ((scrolled + self.viewport()) / ROW_HEIGHT).ceil().max(0.0) as usize,
-            )
-        } else {
-            (
-                self.row_at(scrolled - LIST_TOP_MAX),
-                self.row_at(scrolled + self.viewport()) + 1,
-            )
-        };
-        let end = (last + BUFFER).min(self.rows.len());
+        let first = self.row_at(scrolled);
+        let end = (self.row_at(scrolled + self.viewport()) + 1 + BUFFER).min(self.rows.len());
         first.saturating_sub(BUFFER).min(end)..end
     }
 
-    /// The index of the row at `y` below the first row, when rows have strips under them.
+    /// The index of the row at `y` below the top of the list.
     fn row_at(&self, y: f32) -> usize {
         let mut bottom = 0.0;
-        for (index, row) in self.rows.iter().enumerate() {
-            bottom += self.row_height(&row.id);
+        for index in 0..self.rows.len() {
+            bottom += self.row_height(index);
             if bottom > y {
                 return index;
             }
@@ -84,22 +72,46 @@ impl History {
         self.rows.len()
     }
 
+    /// The row at `index` is the first of its day, so the day stands above it.
+    pub fn has_heading(&self, index: usize) -> bool {
+        self.headings.get(index).copied().unwrap_or(false)
+    }
+
+    /// Finds the first row of each day among the loaded rows.
+    fn find_headings(&mut self) {
+        let mut last = None;
+        self.headings.clear();
+        for row in &self.rows {
+            let day = day::of(row.created_at);
+            self.headings.push(last != Some(day));
+            last = Some(day);
+        }
+    }
+
     /// The open suggestions under a row.
     pub fn strips(&self, id: &str) -> &[Strip] {
         self.suggestions.get(id).map_or(&[], Vec::as_slice)
     }
 
-    /// A row and the suggestion strips under it.
-    fn row_height(&self, id: &str) -> f32 {
-        ROW_HEIGHT + self.strips(id).len() as f32 * STRIP_HEIGHT
+    /// A row with the day above it and the suggestion strips under it.
+    fn row_height(&self, index: usize) -> f32 {
+        let heading = if self.has_heading(index) {
+            HEADING_HEIGHT
+        } else {
+            0.0
+        };
+        let strips = if self.suggestions.is_empty() {
+            0
+        } else {
+            self.strips(&self.rows[index].id).len()
+        };
+        heading + ROW_HEIGHT + strips as f32 * STRIP_HEIGHT
     }
 
-    /// The height of these rows with their strips, for the space that stands in for them.
+    /// The height of these rows with all that belongs to them, for the space that stands in for
+    /// them.
     pub fn rows_height(&self, rows: Range<usize>) -> f32 {
-        self.rows[rows]
-            .iter()
-            .map(|row| self.row_height(&row.id))
-            .sum()
+        rows.map(|index| self.row_height(index)).sum()
     }
 
     /// Reads the open suggestions again. Focus handles of suggestions that stay are kept.
@@ -143,7 +155,6 @@ impl History {
     pub fn page_due(&self) -> bool {
         let max = f32::from(self.scroll.max_offset().y);
         let due = self.next.is_some()
-            && self.detail.is_none()
             && max > 0.0
             && self.scrolled() > 0.0
             && self.scrolled() >= max - NEXT_PAGE_REACH
@@ -157,8 +168,8 @@ impl History {
     /// Scrolls so that the row shows, and gives its focus handle.
     pub fn reveal_row(&self, index: usize) -> Option<FocusHandle> {
         let handle = self.row_focus.get(index)?.clone();
-        let top = LIST_TOP + self.rows_height(0..index);
-        let bottom = top + self.row_height(&self.rows[index].id);
+        let top = self.rows_height(0..index);
+        let bottom = top + self.row_height(index);
         let (scrolled, viewport) = (self.scrolled(), self.viewport());
         let target = if top < scrolled {
             Some(top - ROW_HEIGHT / 2.0)
@@ -177,9 +188,13 @@ impl History {
 
     /// Merge links to saved meetings into the same (time, id) cursor as
     /// dictations. Keep the transcript in Notes, including on Clear history.
-    fn page(&self, after: Option<&history::Cursor>) -> hushpen_store::Result<history::Page> {
+    fn page(
+        &self,
+        after: Option<&history::Cursor>,
+        limit: usize,
+    ) -> hushpen_store::Result<history::Page> {
         let db = &self.storage.database;
-        let mut page = history::page(db, &self.query, after, PAGE)?;
+        let mut page = history::page(db, &self.query, after, limit)?;
         let meetings = meeting::search(db, &self.query)?;
         page.rows.extend(
             meetings
@@ -190,7 +205,7 @@ impl History {
                             (m.started_at, &m.id) < (cursor.created_at, &cursor.id)
                         })
                 })
-                .take(PAGE + 1)
+                .take(limit + 1)
                 .map(|m| Row {
                     id: m.id,
                     created_at: m.started_at,
@@ -203,8 +218,8 @@ impl History {
         );
         page.rows
             .sort_by(|a, b| (b.created_at, &b.id).cmp(&(a.created_at, &a.id)));
-        if page.rows.len() > PAGE {
-            page.rows.truncate(PAGE);
+        if page.rows.len() > limit {
+            page.rows.truncate(limit);
             page.next = page.rows.last().map(|row| history::Cursor {
                 created_at: row.created_at,
                 id: row.id.clone(),
@@ -213,10 +228,11 @@ impl History {
         Ok(page)
     }
 
-    /// Reads the first page again, with the search that is typed.
+    /// Reads the loaded rows again, with the search that is typed. As many rows stay loaded, so
+    /// the list keeps its place.
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         let started = Instant::now();
-        match self.page(None) {
+        match self.page(None, self.rows.len().max(PAGE)) {
             Ok(page) => {
                 self.rows = page.rows;
                 self.next = page.next;
@@ -235,13 +251,8 @@ impl History {
             self.row_focus.push(cx.focus_handle().tab_stop(true));
         }
         self.row_focus.truncate(self.rows.len());
-        if let Some(open) = &self.detail {
-            let row = history::get(&self.storage.database, &open.id)
-                .ok()
-                .flatten();
-            self.detail_segments = self.segments_of(row.as_ref());
-            self.detail = row;
-        }
+        self.find_headings();
+        self.settle_reader();
         cx.notify();
     }
 
@@ -263,11 +274,8 @@ impl History {
         }
         self.query = query;
         self.message = None;
-        // Home has the same search under its Recent list and shares the scroll position: there
-        // the page stays where the field is.
-        if self.on_screen {
-            self.scroll.set_offset(Point::default());
-        }
+        self.scroll.set_offset(Point::default());
+        self.rows.clear();
         self.reload(cx);
         hook::record_event("history", "search");
     }
@@ -295,7 +303,7 @@ impl History {
         let Some(cursor) = self.next.clone() else {
             return;
         };
-        match self.page(Some(&cursor)) {
+        match self.page(Some(&cursor), PAGE) {
             Ok(page) => {
                 self.rows.extend(page.rows);
                 self.next = page.next;
@@ -308,6 +316,7 @@ impl History {
         while self.row_focus.len() < self.rows.len() {
             self.row_focus.push(cx.focus_handle().tab_stop(true));
         }
+        self.find_headings();
         hook::record_event("history", "more");
         cx.notify();
     }
