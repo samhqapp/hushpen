@@ -667,7 +667,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
                 }
             }
             val here = desktop == null && endpoint == null
-            send(CleanStep.End(selectionProblem(done.outcome, here, installed = !here || local.ready() || editNative.available())))
+            val otherLanguage = here && !editNative.available() && local.otherLanguage(text)
+            send(CleanStep.End(selectionProblem(done.outcome, here, installed = !here || local.ready() || editNative.available(), otherLanguage)))
         }
     }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
 
@@ -1270,11 +1271,13 @@ internal const val NO_CLEANUP_MODEL = "CLEANUP_NO_MODEL"
 
 /**
  * Why a cleanup may not replace the selected text, or null for a finished one. [here] is false for a paired computer or
- * an online model, and [installed] is false when this device has no model for it.
+ * an online model, and [installed] is false when this device has no model for it. [otherLanguage] is true when the
+ * model here reads English only and the text is in another language.
  */
-internal fun selectionProblem(outcome: String, here: Boolean, installed: Boolean): String? = when (outcome) {
+internal fun selectionProblem(outcome: String, here: Boolean, installed: Boolean, otherLanguage: Boolean = false): String? = when (outcome) {
     "used" -> null
     in setOf("unavailable", "off") if here && !installed -> NO_CLEANUP_MODEL
+    "unavailable" if otherLanguage -> "This cleanup model reads English only, so the text was kept."
     "unavailable" -> if (here) "The cleanup model is busy or needs more free memory, so the text was kept." else "The cleanup model did not answer, so the text was kept."
     "guard_rejected" -> "The cleanup changed too much, so the text was kept."
     "off" -> "There was nothing to clean up."

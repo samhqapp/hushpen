@@ -6,6 +6,7 @@ use hushpen_core::catalog::{self, LLM_EDIT, ModelKind};
 use hushpen_core::cleanup::{guard, outcome::Outcome};
 use hushpen_core::error::LLM_PROMPT_TOO_LONG;
 use hushpen_core::idle::Idle;
+use hushpen_core::language;
 use hushpen_core::llm_prompt::{Profile, PromptFamily, Target, Tuned, cleanup_prompt};
 use hushpen_engine::{EngineLog, InProcess, Link, LlmClient, LlmOutcome, LlmSpec, LlmWork, Timing};
 use hushpen_llm::{backend::Backend, server::ServerConfig};
@@ -114,7 +115,8 @@ impl LocalCleanup {
         let rule = rule_text(&raw)?;
         let profile = Profile::parse(&profile)
             .ok_or_else(|| MobileError::invalid("unknown cleanup profile"))?;
-        self.run(rule, &Tuned::built_in(profile), self.watch())
+        let english = self.english_text(&rule, false);
+        self.run(rule, &Tuned::built_in(profile), self.watch(), english)
     }
 
     pub fn clean_with(
@@ -125,9 +127,16 @@ impl LocalCleanup {
         let tuned = Tuned::built_in(options.profile()?);
         let _loaded = self.stay_loaded();
         let watch = self.watch();
+        let english = self.english_text(&raw, options.selected_text);
         clean_pieces(&raw, &options, |piece| {
-            self.run(piece.to_owned(), &tuned, watch)
+            self.run(piece.to_owned(), &tuned, watch, english)
         })
+    }
+
+    /// Whether the chosen model is the English-only editor and `text` reads as another language,
+    /// so that a selected text that was not cleaned can say why.
+    pub fn other_language(&self, text: String) -> bool {
+        lock(&self.model).as_deref() == Some(LLM_EDIT) && !language::reads_as_english(&text)
     }
 
     /// Ends the cleanup that runs now, with the outcome `timeout`. It also ends one that still
@@ -269,30 +278,32 @@ impl LocalCleanup {
         self.cancels.watch()
     }
 
-    fn english_text(&self, text: &str) -> bool {
-        self.english.load(Ordering::Acquire)
-            && !text.chars().any(|c| !c.is_ascii() && c.is_alphabetic())
+    /// Whether the English-only editor may read `text`, which is the whole of what is cleaned: one
+    /// block of it can be only names. Selected text was not dictated, so the dictation language
+    /// says nothing about it.
+    pub(crate) fn english_text(&self, text: &str, selected: bool) -> bool {
+        (selected || self.english.load(Ordering::Acquire)) && language::reads_as_english(text)
     }
 
-    pub(crate) fn prefers_editor(&self, text: &str, tuned: &Tuned) -> bool {
+    pub(crate) fn prefers_editor(&self, tuned: &Tuned, english: bool) -> bool {
         let selected = lock(&self.model).as_deref() == Some(LLM_EDIT);
-        selected
-            && catalog::plain_correction(tuned, "en")
-            && self.english_text(text)
-            && self.available()
+        selected && english && catalog::plain_correction(tuned, "en") && self.available()
     }
 
+    /// `english` is [`LocalCleanup::english_text`] of the whole text that `rule` is a part of.
     pub(crate) fn run(
         &self,
         rule: String,
         tuned: &Tuned,
         watch: Watch<'_>,
+        english: bool,
     ) -> Result<CleanupResult, MobileError> {
         if rule.len() > 1024 * 1024 {
             return Err(MobileError::invalid("cleanup text exceeds 1 MiB"));
         }
         let job = |piece: &str| {
-            self.work(piece.to_owned(), Some(tuned), watch, |family, rule| {
+            let cleanup = Some((tuned, english));
+            self.work(piece.to_owned(), cleanup, watch, |family, rule| {
                 Some(LlmWork::Cleanup {
                     system: family
                         .map_or_else(String::new, |family| job_instructions(family, tuned)),
@@ -302,7 +313,7 @@ impl LocalCleanup {
             })
         };
         let max = self
-            .model_for(Some(tuned), &rule)
+            .model_for(Some((tuned, english)))
             .map_or(PIECE_CHARS, |id| self.piece_chars(&id));
         if rule.chars().count() <= max {
             return job(&rule);
@@ -311,18 +322,17 @@ impl LocalCleanup {
         in_pieces(&rule, max, job)
     }
 
-    /// The model of a job: the chosen one, or with Kirinki Edit the one that can clean `text` as
-    /// `cleanup` asks. An edit has no `cleanup`. `None` when no model can do the job.
-    fn model_for(&self, cleanup: Option<&Tuned>, text: &str) -> Option<String> {
+    /// The model of a job: the chosen one, or with Kirinki Edit the one that can clean a text as
+    /// `cleanup` asks, with whether it is English. An edit has no `cleanup`. `None` when no model
+    /// can do the job.
+    fn model_for(&self, cleanup: Option<(&Tuned, bool)>) -> Option<String> {
         let id = lock(&self.model).clone()?;
         if id != LLM_EDIT {
             return Some(id);
         }
-        let tuned = cleanup?;
-        if !self.english_text(text) {
-            return None;
-        }
-        catalog::correction_model(tuned, "en", |candidate| {
+        let (tuned, english) = cleanup?;
+        let language = if english { "en" } else { "" };
+        catalog::correction_model(tuned, language, |candidate| {
             self.entry(candidate)
                 .is_ok_and(|entry| self.verified(entry))
         })
@@ -375,7 +385,7 @@ impl LocalCleanup {
     fn work(
         &self,
         rule: String,
-        cleanup: Option<&Tuned>,
+        cleanup: Option<(&Tuned, bool)>,
         watch: Watch<'_>,
         job: impl FnOnce(Option<PromptFamily>, &str) -> Option<LlmWork>,
     ) -> Result<CleanupResult, MobileError> {
@@ -398,7 +408,7 @@ impl LocalCleanup {
                 },
             ));
         };
-        let Some(id) = self.model_for(cleanup, &rule) else {
+        let Some(id) = self.model_for(cleanup) else {
             return Ok(result(rule, Outcome::Unavailable));
         };
         let entry = self.entry(&id)?;
@@ -755,7 +765,7 @@ mod tests {
         let text = "We meet at ten. ".repeat(300);
         let watch = local.watch();
         let done = clean_pieces(&text, &options(), |piece| {
-            let done = local.run(piece.to_owned(), &tuned, watch);
+            let done = local.run(piece.to_owned(), &tuned, watch, true);
             local.cancel();
             done
         })
@@ -840,20 +850,55 @@ mod tests {
         );
     }
 
-    #[test]
-    fn kirinki_takes_only_plain_english() {
-        let (_folder, local, jobs) = phone(Duration::ZERO);
+    /// [`phone`] with Kirinki Edit installed too, and chosen.
+    fn kirinki_phone() -> (tempfile::TempDir, Arc<LocalCleanup>, Arc<AtomicUsize>) {
+        let (folder, local, jobs) = phone(Duration::ZERO);
         let entry = local.entry(LLM_EDIT).unwrap();
         let path = local.path(entry);
         let weights = std::fs::File::create(&path).unwrap();
         weights.set_len(entry.files[0].bytes).unwrap();
         drop(weights);
         write_stamp(&path, &entry.files[0].sha256).unwrap();
-        // Even with S1-mini installed, another language must skip both English models.
         local.set_model(LLM_EDIT.into()).unwrap();
+        (folder, local, jobs)
+    }
+
+    #[test]
+    fn kirinki_reads_the_language_from_the_words() {
+        let (_folder, local, _) = kirinki_phone();
         let general = Tuned::built_in(Profile::General);
-        assert!(local.prefers_editor("hello there", &general));
-        assert!(!local.prefers_editor("नमस्ते", &general));
+        let prefers = |text: &str| local.prefers_editor(&general, local.english_text(text, false));
+        for text in ["ich komme morgen nach hause", "hola como estas nos vemos"] {
+            assert!(!prefers(text), "{text}");
+            assert!(local.other_language(text.into()), "{text}");
+        }
+        for text in ["We meet at the café.", "Send me your résumé."] {
+            assert!(prefers(text), "{text}");
+            assert!(!local.other_language(text.into()), "{text}");
+        }
+        // Another style goes to S1-mini, accents and all.
+        let email = local.clean("we meet at the café".into(), "email".into());
+        assert_eq!(email.unwrap().outcome, Outcome::Used.key());
+        // The whole selected text says the language, not each block of it. It was not dictated, so
+        // the dictation language says nothing about it.
+        local.set_english(false);
+        let selected = CleanupOptions {
+            selected_text: true,
+            ..options()
+        };
+        let text = "please send the report today\n\nPriya Raman, Bengaluru, Karnataka, India";
+        let done = local.clean_with(text.into(), selected).unwrap();
+        assert_eq!(done.outcome, Outcome::Used.key());
+    }
+
+    #[test]
+    fn kirinki_takes_only_plain_english() {
+        let (_folder, local, jobs) = kirinki_phone();
+        // Even with S1-mini installed, another language must skip both English models.
+        let general = Tuned::built_in(Profile::General);
+        let prefers = |text: &str| local.prefers_editor(&general, local.english_text(text, false));
+        assert!(prefers("hello there"));
+        assert!(!prefers("नमस्ते"));
         let clean =
             |text: &str, profile: &str| local.clean(text.into(), profile.into()).unwrap().outcome;
         assert_eq!(clean("hello there", "general"), Outcome::Used.key());
@@ -862,8 +907,8 @@ mod tests {
             Outcome::Unavailable.key()
         );
         local.set_english(false);
-        assert!(!local.prefers_editor("hallo da", &general));
-        assert_eq!(clean("hallo da", "general"), Outcome::Unavailable.key());
+        assert!(!prefers("hello there"));
+        assert_eq!(clean("hello there", "general"), Outcome::Unavailable.key());
         assert_eq!(jobs.load(Ordering::Acquire), 1);
     }
 

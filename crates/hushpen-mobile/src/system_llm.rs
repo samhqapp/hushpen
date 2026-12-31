@@ -162,7 +162,10 @@ impl SystemCleanup {
         let tuned = tuned(&options, prompt)?;
         let local = lock(&self.local).clone();
         let _loaded = local.as_deref().map(LocalCleanup::stay_loaded);
-        let local = local.as_deref().map(|local| (local, local.watch()));
+        let local = local.as_deref().map(|local| {
+            let english = local.english_text(&raw, options.selected_text);
+            (local, local.watch(), english)
+        });
         let watch = self.cancels.watch();
         clean_pieces(&raw, &options, |piece| {
             self.run(piece.to_owned(), CLEANUP_TIMEOUT, &tuned, watch, local)
@@ -182,12 +185,14 @@ impl SystemCleanup {
         let tuned = tuned(&options, prompt)?;
         let local = lock(&self.local).clone();
         let _loaded = local.as_deref().map(LocalCleanup::stay_loaded);
-        let local = local.as_deref().map(|local| (local, local.watch()));
+        let local = local
+            .as_deref()
+            .map(|local| (local, local.watch(), local.english_text(&raw, true)));
         let watch = self.cancels.watch();
         clean_parts(
             &raw,
             |piece| self.run(piece.to_owned(), CLEANUP_TIMEOUT, &tuned, watch, local),
-            || watch.cancelled() || local.is_some_and(|(_, watch)| watch.cancelled()),
+            || watch.cancelled() || local.is_some_and(|(_, watch, _)| watch.cancelled()),
             parts.as_ref(),
         )
     }
@@ -237,12 +242,16 @@ impl SystemCleanup {
 impl SystemCleanup {
     fn clean_for(&self, raw: String, timeout: Duration) -> Result<CleanupResult, MobileError> {
         let local = lock(&self.local).clone();
+        let rule = rule_text(&raw)?;
+        let local = local
+            .as_deref()
+            .map(|local| (local, local.watch(), local.english_text(&rule, false)));
         self.run(
-            rule_text(&raw)?,
+            rule,
             timeout,
             &Tuned::built_in(Profile::General),
             self.cancels.watch(),
-            local.as_deref().map(|local| (local, local.watch())),
+            local,
         )
     }
 
@@ -252,15 +261,15 @@ impl SystemCleanup {
         timeout: Duration,
         tuned: &Tuned,
         watch: Watch<'_>,
-        local: Option<(&LocalCleanup, Watch<'_>)>,
+        local: Option<(&LocalCleanup, Watch<'_>, bool)>,
     ) -> Result<CleanupResult, MobileError> {
         if rule.len() > 1024 * 1024 {
             return Err(MobileError::invalid("cleanup text exceeds 1 MiB"));
         }
-        if let Some((editor, local_watch)) = local
-            && editor.prefers_editor(&rule, tuned)
+        if let Some((editor, local_watch, english)) = local
+            && editor.prefers_editor(tuned, english)
         {
-            return editor.run(rule, tuned, local_watch);
+            return editor.run(rule, tuned, local_watch, english);
         }
         let ask = self.ask(watch, rule.clone(), tuned.prompt.clone());
         let answer = self.invoke(timeout, watch, ask);
@@ -273,7 +282,7 @@ impl SystemCleanup {
                 Err(_) => result(rule, Outcome::GuardRejected),
             },
             Ok(None) => match local {
-                Some((local, watch)) => local.run(rule, tuned, watch)?,
+                Some((local, watch, english)) => local.run(rule, tuned, watch, english)?,
                 None => result(rule, Outcome::Unavailable),
             },
             Ok(Some(Err(_))) => result(rule, Outcome::Error),

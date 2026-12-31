@@ -546,6 +546,7 @@ final class PhoneRepository: @unchecked Sendable {
                 case "timeout": throw MobileError.Failed(detail: "The cleanup took too long, so your text was kept.")
                 case "unavailable" where chosen.computer?.cleanup != nil: throw MobileError.Failed(detail: "Your computer did not answer, so your text was kept.")
                 case "unavailable" where chosen.server?.cleanup != nil: throw MobileError.Failed(detail: "Your server did not answer, so your text was kept.")
+                case "unavailable" where !editNative.available() && localCleanup.otherLanguage(text: selection): throw MobileError.Failed(detail: "This cleanup model reads English only, so your text was kept.")
                 case "unavailable": throw MobileError.Failed(detail: "The cleanup model had too little memory. Close other apps and try again.")
                 default: throw MobileError.Failed(detail: "The cleanup failed, so your text was kept.")
                 }
