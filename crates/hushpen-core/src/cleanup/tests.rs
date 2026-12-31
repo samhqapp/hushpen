@@ -184,6 +184,42 @@ fn a_name_after_the_same_word_and_a_kind_of_period_stay() {
 }
 
 #[test]
+fn a_name_spoken_after_something_stays_and_a_stutter_goes() {
+    for (heard, want) in [
+        (
+            "uh Will will send the NASA paperwork",
+            "Will will send the NASA paperwork.",
+        ),
+        ("Um, May may join us.", "May may join us."),
+        (
+            "Done. Uh Mark mark the papers",
+            "Done. Mark mark the papers.",
+        ),
+        ("Hey, Mark mark the papers", "Hey, Mark mark the papers."),
+        ("I will will do it", "I will do it."),
+        ("uh will will do it", "Will do it."),
+        ("the the report", "The report."),
+        ("The the report", "The report."),
+        ("uh The the report", "The report."),
+        ("I said Stop stop", "I said Stop."),
+    ] {
+        assert_eq!(on(heard), want);
+    }
+}
+
+#[test]
+fn a_name_kept_in_one_place_does_not_keep_a_stutter_in_another() {
+    assert_eq!(
+        on("Will will you stay? I think Will will come."),
+        "Will you stay? I think Will will come."
+    );
+    assert_eq!(
+        on("I think Will will come new line Will will you stay?"),
+        "I think Will will come\nWill you stay?"
+    );
+}
+
+#[test]
 fn a_name_or_number_taken_back_without_a_pause_is_replaced() {
     assert_eq!(
         on("we leave on Monday no wait Tuesday"),

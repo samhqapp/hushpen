@@ -94,7 +94,7 @@ input[type=range] { appearance: none; width: 100%; height: 28px; background: non
 @starting-style { .nav-p:not([hidden]) { opacity: 0; scale: .94; } }
 body::after { content: ""; position: fixed; inset: 0; z-index: 19; background: rgb(29 26 20 / .28); opacity: 0; pointer-events: none; transition: opacity .18s var(--ease); } body:has(.nav-m[aria-expanded=true])::after { opacity: 1; pointer-events: auto; cursor: pointer; }
 /* A short coral tick on the bottom edge of the bar, under the nav link in use. site.js moves it (100 px wide here, scaled to the word) and shows it with .tick. */
-.hairline { position: absolute; inset: auto 0 0; height: 2px; pointer-events: none; transform: translateY(-9px); }
+.hairline { position: absolute; inset: auto 0 0; height: 2px; overflow-x: clip; pointer-events: none; transform: translateY(-9px); }
 /* The tick fades out at both ends, over a very faint warm light. It reaches 20% past the text, so the solid part is almost as wide as the word. */
 .hairline u { position: absolute; left: 0; bottom: 0; width: 100px; height: 2px; transform-origin: 0 50%; opacity: 0; transition: transform .62s var(--spring), opacity .2s; } .nav.tick .hairline u { opacity: 1; } .hairline u::before, .hairline u::after { content: ""; position: absolute; inset: 0 -20%; }
 .hairline u::before { background: linear-gradient(90deg, transparent, #f0553f 26%, #f0553f 74%, transparent); }
@@ -432,23 +432,23 @@ main > .sec:last-child { margin-bottom: 32px; }
 /* Benchmarks: charts */
 .vz-h { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 12px 24px; margin-bottom: 20px; } .vz-h > div:not(.seg) { display: grid; gap: 8px; justify-items: start; color: var(--ink-2); font-size: 14px; }
 .vz-b { position: relative; min-height: 380px; } .vz-b svg { display: block; overflow: visible; touch-action: pan-y; } .vz-b text { font-size: 13px; fill: var(--ink-3); font-variant-numeric: tabular-nums; } .vz-b .grid line { stroke: rgb(66 52 30 / .1); stroke-width: 1; shape-rendering: crispEdges; }
-.vz-y, .vz-x { font-size: 15px; color: var(--ink-2); } .vz-y { margin-bottom: 4px; } .vz-x { margin-top: 8px; }
+.ax { pointer-events: none; } .ax path { fill: none; stroke: var(--co); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.vz-b .ax text { font-size: 14px; fill: var(--ink-2); }
 .vz-b .front { fill: none; stroke: var(--p1); stroke-width: 2; stroke-linejoin: round; } .vz-b .front.more { stroke-dasharray: 3 5; }
-.best { pointer-events: none; } .best .bf { fill: url(#vz-best-fill); } .best .bl { fill: none; stroke: url(#vz-best-line); stroke-width: 1.5; stroke-dasharray: .1 5; stroke-linecap: round; } .vz-b .best text { fill: #2f6f46; font-weight: 600; }
-.vz-k .k-best::before { width: 16px; height: 12px; border: dotted rgb(47 111 70 / .7); border-width: 0 1.5px 1.5px 0; border-radius: 0 0 4px 0; background: linear-gradient(135deg, transparent, rgb(47 111 70 / .13)); vertical-align: -1px; }
+.best { pointer-events: none; } .best .bf { fill: rgb(110 110 115 / .08); } .best .bl { fill: none; stroke: url(#vz-best); stroke-width: 1.5; stroke-dasharray: .1 5; stroke-linecap: round; } .vz-b .best text { fill: var(--ink-2); font-weight: 600; }
 .pt { outline: none; cursor: default; } .pt .hit { fill: transparent; stroke: none; } .pt circle:not(.hit) { stroke: var(--raise); stroke-width: 2; } .pt.us circle:not(.hit) { fill: var(--p1); } .pt.them circle:not(.hit) { fill: var(--them); } .pt.back circle:not(.hit) { fill: var(--b2); } .pt text { font-size: 13px; stroke: var(--raise); stroke-width: 4px; stroke-linejoin: round; paint-order: stroke; } .pt.us text { fill: var(--ink); font-weight: 600; } .pt.them text { fill: var(--ink-3); font-weight: 500; } .pt.on circle:not(.hit) { stroke: var(--ink); }
 .vz-tip { position: absolute; z-index: 3; width: max-content; max-width: 240px; padding: 12px 16px; border-radius: 14px; background: #fff; box-shadow: var(--sh-raise); font-size: 14px; pointer-events: none; } .vz-tip b { font-weight: 600; } .vz-tip small { display: block; color: var(--ink-3); font-size: 13px; } .vz-tip dl { display: grid; gap: 4px; margin-top: 8px; } .vz-tip dl > div { display: flex; justify-content: space-between; gap: 20px; } .vz-tip dt { color: var(--ink-2); } .vz-tip dd { font-weight: 600; font-variant-numeric: tabular-nums; }
 .vz-k { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 20px; font-size: 14px; color: var(--ink-2); } .vz-k span::before, .vz-tip dt[class]::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; background: var(--p1); } .vz-k .k-back::before { background: var(--b2); } .vz-k .k-them::before { background: var(--them); } .vz-tip dt.k-us::before { background: var(--us); } .vz-tip dt.k-them::before { background: var(--them); }
-.wv { --us: var(--p1); --them: var(--b2); outline: none; border-radius: 12px; } .wv[data-win=them] { --them: #a3aab1; } .wv:focus-visible { background: #f8f7f4; } .wv .ar.us { fill: url(#wv-us); } .wv .ar.them { fill: url(#wv-them); } .wv .ln { fill: none; stroke-width: 2; } .wv .ln.us { stroke: var(--us); } .wv .ln.them { stroke: var(--them); } .wv circle.us { fill: var(--us); } .wv circle.them { fill: var(--them); } .wv .cross { stroke: var(--ink); stroke-width: 1; }
+.wv { --us: var(--p1); --them: var(--b2); outline: none; border-radius: 12px; } .wv:focus-visible { background: #f8f7f4; } .wv .ar.us { fill: url(#wv-us); } .wv .ar.them { fill: url(#wv-them); } .wv .ln { fill: none; stroke-width: 2; } .wv .ln.us { stroke: var(--us); } .wv .ln.them { stroke: var(--them); } .wv circle.us { fill: var(--us); } .wv circle.them { fill: var(--them); } .wv .cross { stroke: var(--ink); stroke-width: 1; }
 .wv .nm { font-size: 14px; font-weight: 600; stroke: var(--raise); stroke-width: 4px; stroke-linejoin: round; paint-order: stroke; } .wv .nm.us { fill: var(--p1-ink); } .wv .nm.them { fill: var(--ink-3); }
 .wv-big { position: absolute; left: 16px; top: 44px; max-width: 300px; font-size: 20px; color: var(--ink-2); pointer-events: none; } .wv-big b { font-size: clamp(36px, 5vw, 56px); font-weight: 600; line-height: 1.05; letter-spacing: -.018em; color: var(--ink); } .wv-big span { display: block; font-size: 14px; color: var(--ink-3); margin-top: 4px; }
-.vz-f { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 24px; margin-top: 12px; } .vz-f .vz-x { margin: 0; }
+.vz-f { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 12px 24px; margin-top: 12px; }
 .pth { position: relative; display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: clamp(40px, 6vw, 84px); align-items: center; } .pth svg { position: absolute; inset: 0; overflow: visible; pointer-events: none; } .pth path { fill: none; stroke: #ddd7cb; stroke-width: 1; } .pth path.on { stroke: var(--p1); stroke-width: 1.25; }
 .pth .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } .pth-c { position: relative; display: grid; gap: 16px; } .pth-t { position: absolute; bottom: calc(100% + 10px); left: 0; font-size: 14px; color: var(--ink-3); } .pth { padding-top: 32px; }
 .nd { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; width: 100%; padding: 14px 16px; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px rgb(66 52 30 / .14); text-align: left; font-size: 15px; transition: background .15s; } .nd b { font-weight: 600; } .nd small { grid-column: 1; color: var(--ink-3); font-size: 13px; line-height: 1.4; } .nd em { grid-area: 1 / 2 / 3; align-self: center; font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; } button.nd:hover, button.nd:focus-visible { background: #f8f7f4; } .nd[aria-pressed=true] { background: #f0faf5; box-shadow: 0 0 0 1px var(--p1); }
 .nd-0 { background: #1e1c19; color: #fff; } .nd-0 small { color: #cbc6bc; } .nd-9 { display: block; padding: 20px; } .nd-9 strong { display: block; margin: 6px 0 12px; font-size: 40px; font-weight: 600; line-height: 1.1; letter-spacing: -.018em; font-variant-numeric: tabular-nums; } .nd-9 small { display: block; margin-top: 8px; } .pth-b { display: flex; height: 8px; border-radius: 4px; background: #efece6; overflow: hidden; } .pth-b u { background: var(--p1); } .pth-b u + u { background: color-mix(in srgb, var(--p1) 45%, #fff); }
 @media (max-width: 1000px) { .pth { grid-template-columns: minmax(0, 1fr); gap: 64px; } .pth-c { max-width: 460px; width: 100%; margin-inline: auto; } .pth-t { background: var(--raise); padding: 2px 8px 2px 0; z-index: 1; bottom: calc(100% + 4px); } }
-@media (max-width: 760px) { .vz-h, .vz-f { display: grid; justify-items: start; } .wv-big { left: 8px; top: 32px; max-width: 210px; } .vz-tip { max-width: 210px; padding: 10px 12px; } }
+@media (max-width: 760px) { .vz-h, .vz-f { display: grid; justify-items: start; } .wv-big { left: 0; top: 0; max-width: 300px; } .vz-tip { max-width: 210px; padding: 10px 12px; } }
 @media (max-width: 1000px) { .bd td i { width: 100%; display: block; margin-bottom: 4px; } .bd td b { margin: 0; } .ht tr > :first-child { min-width: 150px; } }
 @media (max-width: 760px) {
   .bd > .seg { display: grid; grid-template-columns: 1fr; } .bd thead { display: none; } .bd, .bd tbody { display: block; } .bd table { display: block; } .bd tr { display: block; padding: 14px 0; } .bd tbody :is(th, td) { display: block; width: auto; padding: 0; } .bd tbody td { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; margin-top: 10px; } .bd tbody td i { margin: 0; } .bd td b { width: auto; text-align: right; } .bd td::before { content: attr(data-l); grid-column: 1/-1; font-size: 13px; color: var(--ink-3); } .sorts td::before { display: none; } .sorts[data-on="0"] td:not([data-c="0"]), .sorts[data-on="1"] td:not([data-c="1"]), .sorts[data-on="2"] td:not([data-c="2"]) { display: none; }
@@ -460,7 +460,8 @@ main > .sec:last-child { margin-bottom: 32px; }
 }
 
 /* The first chart is drawn by charts.js. Its room is kept, so nothing below it moves while the page loads. */
-.demo-pareto { min-height: 708px; } @media (max-width: 660px) { .demo-pareto { min-height: 655px; } } @media (max-width: 501px) { .demo-pareto { min-height: 682px; } } @media (max-width: 415px) { .demo-pareto { min-height: 747px; } } @media (max-width: 360px) { .demo-pareto { min-height: 774px; } }
+.demo-pareto { min-height: 628px; } @media (max-width: 660px) { .demo-pareto { min-height: 546px; } } @media (max-width: 360px) { .demo-pareto { min-height: 601px; } }
+[data-board] td[data-c="0"] b::after, .models td[data-l="Words right"]::after { content: "%"; }
 
 /* ---------- Color, in about every second section: coral is speed, amber is sound, teal is where it runs. --c is the color of a section, --c-ink its text shade. ---------- */
 :root { --co: #ff5c4d; --co-ink: #b23a28; --am: #dc9427; --am-ink: #83540e; --te: #3f7f8c; --te-ink: #2c6270; }
@@ -479,8 +480,6 @@ p.pl.note { display: flex; flex-wrap: wrap; gap: 6px 22px; max-width: none; marg
 .pl .pl-c::before { --at: 55%; } .pl .pl-c { display: none; } :is(.panel, .demo-bench):has(.cut) .pl-c { display: inline; }
 /* The full table starts with the best Hushpen models. A button shows the other three. */
 .sorts:not(.all) tr.us[data-more] { display: none; } .bd-more { margin-top: 20px; } .bd-more + p.pl.note { margin-top: 20px; }
-/* "Lower is better." is a quiet label. Coral means a loss here. */
-:is(#speed, #b-lengths) .coral { padding: 3px 10px; border-radius: 99px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .pub .panel + .panel { margin-top: var(--gap); } .pub .panel > p { max-width: 720px; margin: 8px 0 28px; color: var(--ink-2); } .pub .panel > .note { margin: 20px 0 0; color: var(--ink-3); } .pub td b:first-child { width: auto; margin: 0; text-align: left; }
 /* Now against before: now is the better one. */
 #eager .pr-b span + span i, #eager .prs-k span + span::before { background: var(--p1); }
@@ -531,12 +530,14 @@ p.pl.note { display: flex; flex-wrap: wrap; gap: 6px 22px; max-width: none; marg
   .rv.rv-on > b { animation: mark .8s var(--soft) calc(var(--wait) + .3s) backwards; }
   .hold :is(td u, .bar u, .pr-b i) { scale: 0 1; } .go :is(td u, .bar u, .pr-b i) { transform-origin: 0 50%; animation: grow 1s var(--soft) calc(var(--i, 0) * 50ms) backwards; }
   .hold .vz-b svg > :not(.grid, defs), .hold .wv-big, .hold .pth path, .hold .nd { opacity: 0; }
-  .go .best, .go .wv-big { animation: show .9s var(--soft) .1s backwards; } .go .vz-b g > path:not(.bf, .bl), .go .wv :is(.ar, .ln) { animation: wipe 1.4s var(--soft) .15s backwards; }
+  .go .best, .go .wv-big { animation: show .9s var(--soft) .1s backwards; } .go .vz-b g:not(.ax) > path:not(.bf, .bl),.go .wv :is(.ar, .ln) { animation: wipe 1.4s var(--soft) .15s backwards; }
   .go .pt { transform-box: fill-box; transform-origin: 50% 50%; animation: pop .6s var(--soft) calc(var(--d) * 1s + .2s) backwards; } .go .wv :is(circle, .nm) { animation: show .6s var(--soft) 1s backwards; }
   .go .nd { animation: rise .7s var(--soft) backwards; } .go .pth-c:nth-of-type(2) .nd { animation-delay: .25s; } .go .pth-c:nth-of-type(3) .nd { animation-delay: .5s; } .go .pth-c:nth-of-type(4) .nd { animation-delay: .75s; }
   .go .pth path:not(.run) { animation: wipe .7s var(--soft) calc(var(--s) * .25s + .2s) backwards; }
   .pth path.on { stroke: color-mix(in srgb, var(--p1) 46%, #fff); transition: stroke .3s; } .pth .run { display: none; } .pth.live .run { display: inline; }
+  .go .ax { animation: show .9s var(--soft) .1s backwards; } .vz-b .ax path { animation: none; } .live .vz-b .ax path { animation: ax-pulse 1.6s ease-in-out infinite alternate; }
 }
+@keyframes ax-pulse { to { opacity: .3; } }
 :root { --soft: cubic-bezier(.22, .8, .24, 1); }
 /* Light runs from your last word to the text: seven strands, a little apart, through the three steps. */
 .pth path.run { stroke: var(--p1); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 22 200; stroke-dashoffset: 23; animation: run 3s linear calc(var(--s) * .62s + var(--k) * .05s + .6s) infinite; } @media (prefers-reduced-motion: reduce) { .pth path.run { display: none; } }
