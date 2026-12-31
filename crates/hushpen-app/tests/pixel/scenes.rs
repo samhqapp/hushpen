@@ -1369,9 +1369,10 @@ fn click_scrolled(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle
     for _ in 0..40 {
         let shown = cx
             .update_window(handle, |_, window, _| {
-                window
-                    .try_find(id.clone())
-                    .is_some_and(|found| found.visible())
+                // A control cut by the bottom of the window has its middle outside.
+                window.try_find(id.clone()).is_some_and(|found| {
+                    found.visible() && found.bounds().bottom() <= window.viewport_size().height
+                })
             })
             .expect("look for the control");
         if shown {

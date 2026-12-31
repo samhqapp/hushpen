@@ -398,11 +398,8 @@ pub fn notice_row(
         Notice::Alert => (IconName::CircleAlert, palette.label, Role::Alert),
         Notice::Failure => (IconName::CircleAlert, palette.error, Role::Status),
     };
-    let message = if notice == Notice::Failure {
-        div()
-    } else {
-        title(palette)
-    };
+    // A notice says what to do, so it is never cut: a long one takes a second line.
+    let message = div().text_token(BODY);
     row(palette)
         .id(id)
         .test_support()

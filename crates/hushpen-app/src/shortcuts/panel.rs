@@ -79,6 +79,9 @@ pub struct Look {
     pub field: f32,
     /// Whether the help of a shortcut shows under its name.
     pub help: bool,
+    /// The card has little room, as in two columns: a long name and long keys take a second line,
+    /// and the help runs under both.
+    pub narrow: bool,
 }
 
 /// The row of one shortcut with its recorder field, and the reason under it when the last
@@ -228,7 +231,8 @@ fn shortcut_row(
         .items_center()
         .justify_center()
         .w(px(look.field))
-        .h(px(size::BUTTON_HEIGHT))
+        .min_h(px(size::BUTTON_HEIGHT))
+        .py(px(space::XXS))
         .px(px(size::BUTTON_PADDING))
         .rounded(px(radius::BUTTON))
         // While it waits for keys the recorder keeps the focus fill (D-32: no rings).
@@ -249,10 +253,17 @@ fn shortcut_row(
     let mut shown = div()
         .id(hook::id("settings", &format!("shortcut.{key}.text")))
         .test_support()
-        .min_w_0()
-        .truncate_tight()
-        .child(row.shown.clone());
-    if !row.recording {
+        .min_w_0();
+    shown = if look.narrow {
+        // "Right Alt ×2 or Right Alt+Space" breaks between the two shortcuts, not inside one.
+        shown
+            .text_center()
+            .line_height(px(size::BUTTON_HEIGHT - 2.0 * space::XS))
+            .child(row.shown.replace(" or ", " or\n"))
+    } else {
+        shown.truncate_tight().child(row.shown.clone())
+    };
+    if !row.recording && !look.narrow {
         shown = ui::tooltip_if_cut(shown, row.shown.clone());
     }
     if usable {
@@ -309,17 +320,17 @@ fn shortcut_row(
             },
         )
     };
-    ui::labeled_row(
-        palette,
-        hook::id("settings", &format!("shortcut.row.{key}")),
-        row.title,
-        look.help.then_some(row.detail),
-        div()
-            .flex()
-            .items_center()
-            .gap(px(space::SM))
-            .child(reset)
-            .child(ui::announced(field.child(shown), !usable))
-            .child(switch),
-    )
+    let id = hook::id("settings", &format!("shortcut.row.{key}"));
+    let controls = div()
+        .flex()
+        .items_center()
+        .gap(px(space::SM))
+        .child(reset)
+        .child(ui::announced(field.child(shown), !usable))
+        .child(switch);
+    if look.narrow && look.help {
+        return ui::stacked_row(palette, id, row.title, row.detail, controls);
+    }
+    let detail = look.help.then_some(row.detail);
+    ui::labeled_row(palette, id, row.title, detail, controls)
 }

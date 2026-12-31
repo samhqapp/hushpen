@@ -7,8 +7,9 @@ use crate::theme::size;
 use gpui_kit::{AnyElement, App};
 use hushpen_core::shortcut::Slot;
 
-/// The recorder field in a card of two columns, so the name of the shortcut keeps its room.
-const COLUMN_FIELD: f32 = 144.0;
+/// The recorder field in a card of two columns, so the name of the shortcut keeps its room and
+/// "Right Option+Right Shift" still fits on one line.
+const COLUMN_FIELD: f32 = 170.0;
 
 pub fn keys_off(page: &Page, cx: &mut App) -> Option<AnyElement> {
     let button = super::open_permissions(page, "shortcut.permissions");
@@ -23,6 +24,7 @@ pub fn slot(page: &Page, slot: Slot, cx: &mut App) -> Vec<AnyElement> {
             size::FIELD_WIDTH
         },
         help: page.look == Look::Full,
+        narrow: page.wide,
     };
     page.shortcuts.as_ref().map_or_else(Vec::new, |shortcuts| {
         panel::slot_rows(shortcuts, slot, look, cx)

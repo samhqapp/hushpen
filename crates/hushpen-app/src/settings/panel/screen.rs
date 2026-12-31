@@ -16,6 +16,7 @@ use gpui_kit::{
 const HEIGHT: f32 = 178.0;
 /// The picture keeps this width on a narrow page, where its card is as wide as the page.
 const NARROW_WIDTH: f32 = 320.0;
+const CORNER: f32 = 12.0;
 const MENU_BAR: f32 = 10.0;
 const EDGE: f32 = 46.0;
 const PILL: (f32, f32) = (92.0, 22.0);
@@ -44,7 +45,7 @@ impl Paint {
         if palette.appearance.is_dark() {
             Self {
                 desk: rgba(0x2B313AFF),
-                menu_bar: rgba(0xFFFFFF1F),
+                menu_bar: rgba(0x454A52FF),
                 paper: rgba(0x1C1E22FF),
                 text: rgba(0x3A3D44FF),
                 words: rgba(0xB4BCC8FF),
@@ -56,7 +57,7 @@ impl Paint {
         } else {
             Self {
                 desk: rgba(0xD9E0EAFF),
-                menu_bar: rgba(0xFFFFFFBF),
+                menu_bar: rgba(0xF5F7FAFF),
                 paper: rgba(0xFFFFFFFF),
                 text: rgba(0xE3E4E8FF),
                 words: rgba(0x4B5463FF),
@@ -120,17 +121,26 @@ impl RenderOnce for Screen {
             .mt(px(space::XS))
             .mb(px(space::SM + space::XXS))
             .mx(px(size::ROW_PADDING))
-            .rounded(px(12.0))
-            .overflow_hidden()
-            .bg(paint.desk)
+            // Nothing clips to a round corner, so each part that touches one is round itself.
             .child(
                 div()
                     .absolute()
                     .top_0()
                     .left_0()
                     .right_0()
-                    .h(px(MENU_BAR))
+                    .h(px(2.0 * CORNER))
+                    .rounded_t(px(CORNER))
                     .bg(paint.menu_bar),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(MENU_BAR))
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .rounded_b(px(CORNER))
+                    .bg(paint.desk),
             )
             .child(document(self.palette, &paint))
             .child(self.edge(&paint, "top", self.top, top_focus, window, cx))
@@ -189,9 +199,9 @@ impl Screen {
                 settings.update(cx, |me, cx| me.set_position(key, cx))
             });
         let edge = if key == "top" {
-            edge.top_0().pt(px(19.0))
+            edge.top_0().rounded_t(px(CORNER)).pt(px(19.0))
         } else {
-            edge.bottom_0().pt(px(14.0))
+            edge.bottom_0().rounded_b(px(CORNER)).pt(px(14.0))
         };
         let edge = if at > 0.0 {
             edge.bg(theme::faded(self.palette.control, at))

@@ -265,6 +265,13 @@ fn the_common_changes_take_three_clicks_at_most(cx: &mut TestAppContext) {
     home.rig.mic.update(cx, |mic, cx| {
         mic.handle(MicEvent::Devices(Ok(mics.to_vec())), cx)
     });
+    // A press in the middle of the slider gives its first value again, so it starts elsewhere.
+    let quiet = json!(1.0);
+    home.rig
+        .storage
+        .settings
+        .set("audio.inputGain", quiet)
+        .unwrap();
     const SETTINGS: &str = "sidebar.settings";
     let mut tasks = vec![
         (

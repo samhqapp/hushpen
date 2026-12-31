@@ -116,6 +116,8 @@ struct Facts {
     speech_elsewhere: bool,
     /// The model in use, or `None` while none is on this computer.
     model: Option<String>,
+    /// The model could not be loaded, and where that is fixed.
+    model_failed: Option<Place>,
     cleanup: bool,
     /// The cleanup model is not on this computer, or its file is damaged.
     cleanup_missing: bool,
@@ -139,9 +141,10 @@ impl Facts {
             Step::Microphone if self.mic_missing => broken(step.home(), "Not connected"),
             Step::Microphone => on(&self.mic),
             Step::Model if self.speech_elsewhere => on("On another device"),
-            Step::Model => match &self.model {
-                Some(model) => on(model),
-                None => broken(step.home(), "None yet"),
+            Step::Model => match (&self.model, self.model_failed) {
+                (None, _) => broken(step.home(), "None yet"),
+                (_, Some(fix)) => broken(fix, "Does not load"),
+                (Some(model), None) => on(model),
             },
             Step::Cleanup if !self.cleanup => (State::Off, "Off".to_owned()),
             Step::Cleanup if self.cleanup_missing => broken(step.home(), "Not downloaded"),
@@ -172,6 +175,20 @@ fn facts(page: &Page, cx: &App) -> Facts {
         match me.speech_choices(cx) {
             Some(choices) => facts.model = choices.current.map(|(_, name)| short_model(&name)),
             None => facts.speech_elsewhere = true,
+        }
+    }
+    if let Some(dictation) = &page.dictation {
+        match dictation.read(cx).blocker(cx) {
+            // A device further down the route does the work.
+            None => facts.speech_elsewhere |= facts.model.is_none(),
+            Some(blocker) if blocker.code == hushpen_core::error::ENGINE_LOAD_FAILED => {
+                facts.model_failed = Some(Place::View(if blocker.models_link {
+                    View::Models
+                } else {
+                    View::Devices
+                }));
+            }
+            Some(_) => {}
         }
     }
     if let Some(shortcuts) = &page.shortcuts {
@@ -473,6 +490,21 @@ mod tests {
             assert_eq!(state, State::Broken(step.home()), "{step:?}");
             assert_eq!(step.opens(state), step.home(), "{step:?}");
         }
+    }
+
+    #[test]
+    fn a_model_that_does_not_load_opens_its_fix_unless_another_device_does_the_work() {
+        let devices = Place::View(View::Devices);
+        let mut facts = Facts {
+            model_failed: Some(devices),
+            ..working()
+        };
+        let (state, value) = facts.step(Step::Model);
+        assert_eq!(value, "Does not load");
+        assert_eq!(Step::Model.opens(state), devices);
+        facts.speech_elsewhere = true;
+        facts.model = None;
+        assert_eq!(facts.step(Step::Model).0, State::On);
     }
 
     #[test]

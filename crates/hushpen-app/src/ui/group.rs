@@ -130,7 +130,7 @@ pub fn card(
             .aria_label(text.clone())
             .flex_none()
             .px(px(size::ROW_PADDING))
-            .pt(px(space::XS))
+            .py(px(space::XS))
             .text_token(SECONDARY)
             .text_color(palette.label_secondary)
             .child(text)

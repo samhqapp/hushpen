@@ -37,7 +37,7 @@
   has a dashed line, and one that needs a fix is red and opens it. Models, Devices
   and About are in Settings now, and the search finds every setting.
 - **Move the dictation bar on a small screen.** Click its top or bottom edge in
-  Settings. Cleanup shows an example sentence before and after for each profile.
+  Settings, Dictation. Cleanup shows an example sentence before and after for each profile.
 - **Calmer motion.** Page changes, sheets and setup steps
   take about a third of a second and settle softly. Hover fills, icons and
   notices fade instead of jumping, and a closed sheet fades out. Buttons still

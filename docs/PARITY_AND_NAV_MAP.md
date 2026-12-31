@@ -237,7 +237,7 @@ computer the count starts at the main window on Home, on a phone at the Home tab
 | Copy the last dictation | 1: Copy on Home | 2: the first card, Copy. **New**: 1 on the page that shows the finished text. | **2 → 1**: the copy icon on Home |
 | Turn on AI cleanup | **3 → 1**: the switch on Home | 2: Settings, Use Text Cleanup | 1: the switch on Home |
 | Choose the AI cleanup model after that | 4: Settings, Cleanup, AI model, the model | 2 more: Models, the model | 2 more: Models, the model |
-| Move the dictation bar | **4 → 2**: Settings, the top or bottom edge of the small screen | Does not apply | Does not apply |
+| Move the dictation bar | **4 → 2**: Settings, Top or Bottom at Dictation bar | Does not apply | Does not apply |
 | Change the cleanup profile | 3: Settings, Profile, the profile | See Models and Cleanup Preset | See Models and Cleanup Preset |
 | Change a shortcut | **3 → 2** and the keys for the hold key: Settings, the field. 3 for the others: Settings, Shortcuts, the field | Does not apply | Does not apply |
 | Change the microphone | **4 → 2**: Microphone on Home, the device | Does not apply | Does not apply |
