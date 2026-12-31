@@ -155,6 +155,10 @@ fn a_search_of_one_or_two_letters_ignores_accents_and_capitals() {
     assert_eq!(found(&db, "ñ"), ["n"]);
     assert_eq!(found(&db, "an"), ["n"]);
     assert_eq!(found(&db, "юг"), ["x"]);
+    // A letter and its marks are one letter, so these are too short for the trigram index.
+    assert_eq!(found(&db, "e\u{301}v"), ["e"]);
+    history::save(&db, &dictation("m", 4, "m\u{1ead}t"), &[]).unwrap();
+    assert_eq!(found(&db, "a\u{302}\u{323}"), ["m", "n", "e"]);
 }
 
 #[test]

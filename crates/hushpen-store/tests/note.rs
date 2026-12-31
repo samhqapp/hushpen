@@ -62,6 +62,9 @@ fn the_list_is_newest_first_and_the_search_finds_words_and_tags() {
     assert_eq!(titles(&db, "malaga"), all[2..]);
     assert_eq!(titles(&db, "fe"), all[2..]);
     assert_eq!(titles(&db, "Á"), all);
+    // Marks written after their letter do not make a query long enough for the trigram index.
+    assert_eq!(titles(&db, "fe\u{301}"), all[2..]);
+    assert_eq!(titles(&db, "a\u{302}\u{323}"), all);
     assert_eq!(titles(&db, "OAT MILK"), all[1..2]);
     // Two characters go through LIKE, where % and _ are plain characters.
     assert_eq!(titles(&db, "0%"), all[1..2]);
