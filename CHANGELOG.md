@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Faster
+
+- **Hushpen P transcribes files faster on a Mac,** with the same words and less
+  memory. A 30 minute file took 11.7 seconds instead of 18.8 in our test.
+
 ### Fixed
 
 - **History shows its search field on iPhone and iPad.** It was hidden until you

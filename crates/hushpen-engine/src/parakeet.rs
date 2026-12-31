@@ -6,11 +6,14 @@
 //! The CPU encoder checks cancellation between graph nodes. GPU work already submitted
 //! can still run to completion, so speech is split at pauses into spans up to [`MAX_SPAN`].
 
+use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_void};
 use std::ops::Range;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use whisper_rs::{WhisperVadContext, WhisperVadContextParams};
 use whisper_rs_sys as ffi;
@@ -19,7 +22,7 @@ use crate::asr::{
     AsrEngine, CancelFlag, EngineError, LoadOptions, PcmSource, Segment, TranscribeOptions,
     Transcript,
 };
-use crate::windows::{self, SAMPLE_RATE, Windows};
+use crate::windows::{self, SAMPLE_RATE, Window, Windows};
 
 /// The longest audio one native call decodes.
 const MAX_SPAN: usize = 20 * SAMPLE_RATE;
@@ -141,86 +144,152 @@ impl ParakeetEngine {
         }
         Ok(engine)
     }
+}
 
-    /// The words of one window, in window time. A window without speech is not decoded.
-    fn run_window(
-        &mut self,
-        pcm: &[f32],
-        cancel: &CancelFlag,
-    ) -> Result<Vec<Segment>, EngineError> {
-        let pcm = &crate::vad::even_level(pcm);
-        let speech = self
-            .vad
-            .segments_from_samples(crate::vad::params(), pcm)
-            .map_err(|error| EngineError::Failed(error.to_string()))?;
-        let found: Vec<_> = (0..speech.num_segments())
-            .filter_map(|index| speech.get_segment(index))
-            .map(|segment| {
-                (
-                    centiseconds_to_samples(segment.start),
-                    centiseconds_to_samples(segment.end),
-                )
-            })
-            .collect();
-        let spans = spans(&found, self.vad.probabilities(), pcm.len(), MAX_SPAN);
-        // Each decoder takes the next span not yet taken, so a cancel waits for at most one span
-        // per decoder.
-        let next = AtomicUsize::new(0);
-        let mut decoded: Vec<_> = std::thread::scope(|scope| {
-            let workers: Vec<_> = self
-                .decoders
-                .iter_mut()
-                .take(spans.len())
-                .map(|decoder| {
-                    let (next, spans) = (&next, &spans);
-                    scope.spawn(move || {
-                        let mut done = Vec::new();
-                        while let Some(span) = spans.get(next.fetch_add(1, Ordering::Relaxed)) {
-                            let result = if cancel.is_cancelled() {
-                                Err(EngineError::Cancelled)
-                            } else {
-                                decoder.decode(&pcm[span.decode.clone()], cancel)
-                            };
-                            let failed = result.is_err();
-                            done.push((span, result));
-                            if failed {
-                                break;
-                            }
-                        }
-                        done
-                    })
-                })
-                .collect();
-            workers
-                .into_iter()
-                .flat_map(|worker| {
-                    worker
-                        .join()
-                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-                })
-                .collect()
-        });
-        decoded.sort_by_key(|(span, _)| span.decode.start);
-        let mut words = Vec::new();
-        for (span, found) in decoded {
-            let offset_ms = (span.decode.start * 1000 / SAMPLE_RATE) as u64;
-            let found = found?;
-            words.extend(
-                found
-                    .into_iter()
-                    .map(|word| Segment {
-                        start_ms: word.start_ms + offset_ms,
-                        end_ms: word.end_ms + offset_ms,
-                        text: word.text,
-                    })
-                    .filter(|word| {
-                        let middle = (word.start_ms + word.end_ms) / 2;
-                        span.keep.contains(&(middle as usize * SAMPLE_RATE / 1000))
-                    }),
-            );
+/// The leveled audio of a window and the spans of it to decode, none without speech.
+fn find_speech(
+    vad: &mut WhisperVadContext,
+    pcm: &[f32],
+) -> Result<(Vec<f32>, Vec<Span>), EngineError> {
+    let pcm = crate::vad::even_level(pcm);
+    let speech = vad
+        .segments_from_samples(crate::vad::params(), &pcm)
+        .map_err(|error| EngineError::Failed(error.to_string()))?;
+    let found: Vec<_> = (0..speech.num_segments())
+        .filter_map(|index| speech.get_segment(index))
+        .map(|segment| {
+            (
+                centiseconds_to_samples(segment.start),
+                centiseconds_to_samples(segment.end),
+            )
+        })
+        .collect();
+    let spans = spans(&found, vad.probabilities(), pcm.len(), MAX_SPAN);
+    Ok((pcm, spans))
+}
+
+/// A span of a window for the next free decoder.
+struct Task {
+    /// The window it belongs to, counted from the start of the job.
+    window: usize,
+    pcm: Arc<Vec<f32>>,
+    span: Span,
+}
+
+/// The words of one span in window time, or the panic of its decoder.
+type Decoded = std::thread::Result<Result<Vec<Segment>, EngineError>>;
+
+/// A window whose spans are with the decoders.
+struct Pending {
+    window: Window,
+    fraction: f32,
+    /// The spans not decoded yet.
+    left: usize,
+    /// The start of each decoded span with its words.
+    words: Vec<(usize, Vec<Segment>)>,
+}
+
+impl Task {
+    fn run(&self, decoder: &mut Decoder, cancel: &CancelFlag) -> Result<Vec<Segment>, EngineError> {
+        if cancel.is_cancelled() {
+            return Err(EngineError::Cancelled);
         }
-        Ok(words)
+        let Span { decode, keep } = &self.span;
+        let offset_ms = (decode.start * 1000 / SAMPLE_RATE) as u64;
+        let words = decoder.decode(&self.pcm[decode.clone()], cancel)?;
+        Ok(words
+            .into_iter()
+            .map(|word| Segment {
+                start_ms: word.start_ms + offset_ms,
+                end_ms: word.end_ms + offset_ms,
+                text: word.text,
+            })
+            .filter(|word| {
+                let middle = (word.start_ms + word.end_ms) / 2;
+                keep.contains(&(middle as usize * SAMPLE_RATE / 1000))
+            })
+            .collect())
     }
+}
+
+/// Transcribes `input`. This thread reads the audio and finds the speech of the next window while
+/// the decoders still work on the one before, so they do not wait between windows.
+fn run_windows(
+    decoders: &mut [Decoder],
+    vad: &mut WhisperVadContext,
+    input: &mut Windows<'_>,
+    cancel: &CancelFlag,
+    progress: &mut dyn FnMut(f32),
+) -> Result<Vec<Segment>, EngineError> {
+    let (tasks, queue) = mpsc::channel::<Task>();
+    let queue = Mutex::new(queue);
+    std::thread::scope(|scope| {
+        // Dropped on every way out of this closure, which ends the decoder threads.
+        let tasks = tasks;
+        let (done, decoded) = mpsc::channel::<(usize, usize, Decoded)>();
+        for decoder in decoders {
+            let (done, queue) = (done.clone(), &queue);
+            scope.spawn(move || {
+                loop {
+                    let task = queue.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                    let Ok(task) = task else { break };
+                    let result = catch_unwind(AssertUnwindSafe(|| task.run(decoder, cancel)));
+                    let start = task.span.decode.start;
+                    if done.send((task.window, start, result)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        let mut segments = windows::Join::default();
+        let mut pending: VecDeque<Pending> = VecDeque::new();
+        let mut finished = 0;
+        let mut ended = false;
+        while !ended || !pending.is_empty() {
+            if let Some((window, pcm)) = input.next(cancel)? {
+                let (pcm, spans) = find_speech(vad, pcm)?;
+                let last = window.keep_to == usize::MAX;
+                let index = finished + pending.len();
+                pending.push_back(Pending {
+                    window,
+                    fraction: if last { 1.0 } else { input.fraction_read() },
+                    left: spans.len(),
+                    words: Vec::new(),
+                });
+                let pcm = Arc::new(pcm);
+                for span in spans {
+                    let task = Task {
+                        window: index,
+                        pcm: Arc::clone(&pcm),
+                        span,
+                    };
+                    // The queue lives as long as this function.
+                    let _ = tasks.send(task);
+                }
+                ended = last;
+            }
+            // One window ahead is enough: its speech is found long before the decoders need it.
+            while pending.len() > usize::from(!ended) {
+                while pending[0].left > 0 {
+                    let (window, start, result) =
+                        decoded.recv().expect("the decoder threads wait for tasks");
+                    let words = result.unwrap_or_else(|panic| resume_unwind(panic))?;
+                    let owner = &mut pending[window - finished];
+                    owner.words.push((start, words));
+                    owner.left -= 1;
+                }
+                let Some(mut done) = pending.pop_front() else {
+                    break;
+                };
+                finished += 1;
+                done.words.sort_by_key(|(start, _)| *start);
+                let words = done.words.into_iter().flat_map(|(_, words)| words);
+                segments.add(&done.window, words.collect());
+                progress(done.fraction);
+            }
+        }
+        Ok(segments.into_segments())
+    })
 }
 
 impl Decoder {
@@ -332,13 +401,13 @@ impl AsrEngine for ParakeetEngine {
             }
         }
         let mut input = Windows::new(source);
-        let mut segments = windows::Join::default();
-        while let Some((window, pcm)) = input.next(cancel)? {
-            let words = self.run_window(pcm, cancel)?;
-            segments.add(&window, words);
-            let last = window.keep_to == usize::MAX;
-            progress(if last { 1.0 } else { input.fraction_read() });
-        }
+        let segments = run_windows(
+            &mut self.decoders,
+            &mut self.vad,
+            &mut input,
+            cancel,
+            progress,
+        )?;
         if timings {
             // SAFETY: as above. The default logger prints the info lines the quiet one drops.
             unsafe {
@@ -352,7 +421,7 @@ impl AsrEngine for ParakeetEngine {
             }
             crate::whisper::quiet_native_logs();
         }
-        let segments = windows::clip_to_audio(segments.into_segments(), input.audio_len());
+        let segments = windows::clip_to_audio(segments, input.audio_len());
         let text = segments
             .iter()
             .map(|segment| segment.text.as_str())
