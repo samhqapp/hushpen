@@ -194,18 +194,58 @@ pub fn push_recent(recent: &[String], code: &str) -> Vec<String> {
 }
 
 /// Everyday English words that are not everyday words of another language in Latin letters.
-const ENGLISH: &str = "about after again also and any are ask back because been before both bring \
-    but buy call can't cannot check could day did didn't does doesn't don't done email every from \
-    get give going good got great has have hello here him his how i'll i'm i've if into isn't it \
-    it's its just know let let's like look make maybe meet more morning much must my need new next \
-    not now only or other our out please really right said say send she should some soon sounds \
-    take than thank thanks that that's the their them then there there's these they thing think \
-    this those time today tomorrow tonight too up very visit we'll we're what what's when where \
-    which while who why with without won't work would yes yesterday you you'll you're your";
+const ENGLISH: &str = "about after again agree almost already although always and another anyone \
+    anything aren't around arrived ask asked away back because been before being better between \
+    bigger both bought breakfast bring broke brought busy but buy call called came can't cannot \
+    check closed cold coming could couldn't day delayed did didn't died does doesn't dog doing \
+    don't done down during each early easy eating enough ever every everyone everything feel feels \
+    felt few finished flew flies forgot found free friend friends from gave get gets getting give \
+    gives goes going gone good got great happened happy hasn't have haven't having he'd he'll he's \
+    heard hello here here's him his hope how how's hurts i'd i'll i'm i've if into isn't it it'll \
+    it's its keep kept keys kidding knew know knows late leave left let's like liked likes little \
+    look looked looking looks lost love loves made make makes making many maybe meet mom money \
+    more morning moved much must need needs never new next nice night not nothing now old only \
+    opened other our out paid people phone played playing plays please ran reading ready really \
+    right running said saw say saying says see seeing seem seems send she she'd she'll she's \
+    should shouldn't sick since sleeping some someone something sometimes soon sounds started stay \
+    stopped sure take takes taking talk talking tell tells than thank thanks that that'll that's \
+    the their them then there there's these they they'd they'll they're they've thing think thinks \
+    this those though thought tired today together told tomorrow tonight too took tried try trying \
+    until up very visit wait waiting walk walking wanted wants wasn't way we'd we'll we're we've \
+    well went were weren't what what's when where where's which while who who's why window with \
+    without won't work worked working works worries would wouldn't write writing wrong wrote yes \
+    yesterday yet you you'd you'll you're you've your";
 
 /// English words that other languages use too.
-const SHARED: &str = "a all am an as at be by can do for had he i in is last man me no of on one \
-    over so to us want was we week will";
+const SHARED: &str = "a all also am an any are as at be by can do email for had has he her i in is \
+    just last let man me my no of on one or over so time to us want was we week will";
+
+/// Words that other languages use too, but that only English writes next to each other.
+const PAIRS: [&str; 23] = [
+    "any ideas",
+    "any news",
+    "any time",
+    "can i",
+    "can we",
+    "email me",
+    "he has",
+    "he is",
+    "he was",
+    "i am",
+    "i can",
+    "i had",
+    "i will",
+    "in a",
+    "just a",
+    "let me",
+    "let us",
+    "my bad",
+    "my name",
+    "time to",
+    "want to",
+    "we can",
+    "we had",
+];
 
 /// Everyday words of other languages in Latin letters that are not English words.
 const OTHER: &str = "ich du er sie wir ihr und oder aber nicht das der den dem ein eine einen ist \
@@ -218,12 +258,14 @@ const OTHER: &str = "ich du er sie wir ihr und oder aber nicht das der den dem e
     är og jeg ikke et så har morgon";
 
 /// Whether `text` reads as English, for an English-only model when no engine said which language it
-/// heard. It takes an English word, more English than other words, and one known word in five.
+/// heard. It takes an English word or pair, more English than other words, and one known word in
+/// five. A capital "I" says nothing: it is a word of other languages, and the rules write it.
 // shortcut: word lists, so a few words with no listed one ("milk, eggs") do not read as English.
 // Use a language detector when a person reports a short English text that was left alone.
 pub fn reads_as_english(text: &str) -> bool {
     let listed = |list: &str, word: &str| list.split_ascii_whitespace().any(|known| known == word);
     let (mut english, mut shared, mut other, mut words) = (0, 0, 0, 0);
+    let (mut pair, mut last) = (false, String::new());
     for word in text.split(|c: char| !(c.is_alphabetic() || c == '\'' || c == '’')) {
         let word = word.trim_matches(['\'', '’']);
         if word.is_empty() {
@@ -231,16 +273,17 @@ pub fn reads_as_english(text: &str) -> bool {
         }
         words += 1;
         let lower = word.to_lowercase().replace('’', "'");
-        // Only English writes the word "I" with a capital in the middle of a sentence.
-        if word == "I" || listed(ENGLISH, &lower) {
+        if listed(ENGLISH, &lower) {
             english += 1;
         } else if listed(SHARED, &lower) {
             shared += 1;
         } else if listed(OTHER, &lower) {
             other += 1;
         }
+        pair |= PAIRS.contains(&format!("{last} {lower}").as_str());
+        last = lower;
     }
-    english > 0 && english + shared > other && (english + shared) * 5 >= words
+    (english > 0 || pair) && english + shared > other && (english + shared) * 5 >= words
 }
 
 #[cfg(test)]
@@ -285,6 +328,57 @@ mod tests {
             "",
         ] {
             assert!(!reads_as_english(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn other_languages_with_words_english_also_has_do_not_read_as_english() {
+        for text in [
+            "I bambini giocano nel parco.",
+            "I dag kommer han.",
+            "I potem poszliśmy spać.",
+            "Han bor I oslo.",
+            "Porto I libri.",
+            "Kawa I herbata.",
+            "Also was machen wir am Montag",
+            "¿Has visto a Juan hoy?",
+            "My mamy czas.",
+            "Or, voilà tout.",
+            "Let op!",
+            "Maria are bani.",
+            "Kirim email ke Budi",
+            "Komm her.",
+            "Meu time ganhou ontem",
+            "Aquest any anirem",
+            "Just det",
+        ] {
+            assert!(!reads_as_english(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn short_plain_english_reads_as_english() {
+        for text in [
+            "He was in a rush.",
+            "She's at home.",
+            "I'd love to go.",
+            "Hi, can we talk?",
+            "Sure, no problem.",
+            "I was late.",
+            "I am busy.",
+            "He is a nurse.",
+            "My name is John.",
+            "Just a moment.",
+            "We were so happy.",
+            "Are we done?",
+            // Their only words of English are ones that other languages use too.
+            "Let me in.",
+            "Any ideas?",
+            "My bad.",
+            "He has a cold.",
+            "I want to go.",
+        ] {
+            assert!(reads_as_english(text), "{text}");
         }
     }
 
