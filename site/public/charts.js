@@ -2,16 +2,14 @@
 // D.<name>(el, params, helpers), the same contract as demos.js.
 window.BENCH = {
   x: ['5 s', '15 s', '30 s', '1 min', '2 min', '5 min', '10 min', '30 min'],
+  // The best Hushpen models only. The table on the page has all of them.
   // name, model, ours, seconds for each length above, words right out of 100, label side, label on a phone
   apps: [
     ['Hushpen C Nano', 'Cohere Transcribe 2 Nano', 1, [.1, .22, .41, .69, 1.35, 3.09, 6.21, 18.33], 94.2, 'r', 1],
-    ['Hushpen C', 'Cohere Transcribe 2', 1, null, 94.6, 'b', 0, 1.14],
     ['Hushpen N', 'Nemotron Unified', 1, [.07, .16, .33, .8, 1.62, 3.84, 7.8, 23.05], 94.5, 't', 0],
     ['Hushpen P', 'Parakeet v3', 1, [.06, .14, .26, .57, 1.17, 2.89, 5.65, 16.99], 93.6, 'b', 0],
     ['Hushpen P Mini', 'Parakeet TDT-CTC 110M', 1, null, 93.8, 't', 0, .42],
     ['Hushpen Turbo', 'Whisper Large v3 Turbo', 1, [1.16, 1.35, 1.96, 2.76, 5.59, 11.09, 21.13, 64.78], 95, 't', 1],
-    ['Hushpen Small', 'Whisper Small', 1, [.33, .54, .95, 1.51, 2.94, 6.29, 11.59, 34.55], 75.4, 't', 1],
-    ['Hushpen Base', 'Whisper Base', 1, null, 71.5, 't', 1, .66],
     ['MacWhisper', 'Whisper Turbo', 0, [1.26, 1.73, 2.96, 4.95, 8.22, 17.37, 32.8, 95.49], 95, 'b', 1],
     ['VoiceInk', 'Whisper Turbo', 0, [1.62, 1.76, 2.25, 4.34, 8.16, 22.34, 32.22, 94.17], 92.1, 'b', 1],
     ['Buzz', 'Whisper Turbo', 0, [13.3, 13.1, 14.16, 15.36, 17.37, 22.43, 31.93, 69.03], 95.1, 't', 1],
@@ -36,21 +34,21 @@ window.BENCH = {
     return p.map(([x, y], i) => { if (!i) return `M${x} ${y}`; const h = (x - p[i - 1][0]) / 3; return `C${p[i - 1][0] + h} ${p[i - 1][1] + m[i - 1] * h} ${x - h} ${y - m[i] * h} ${x} ${y}`; }).join('');
   };
 
-  // 1. Accuracy against speed. The line joins the Hushpen models that no other Hushpen model beats on both.
+  // 1. Accuracy against speed. It shows every other app and the Hushpen models that no other Hushpen model beats on both. The line joins those.
   D.pareto = (el) => {
-    let all = true, dots = [];
-    el.innerHTML = `<div class="vz-h"><h3>Accuracy and speed of each model</h3>${seg('Apps shown', [['all', 'All apps'], ['us', 'Hushpen only']], 'all')}</div>
+    let dots = [];
+    el.innerHTML = `<div class="vz-h"><h3>Accuracy and speed compared</h3></div>
       <p class="vz-y">Words right out of 100. Higher is better.</p><div class="vz-b"><svg></svg><div class="vz-tip" role="status" hidden></div></div><p class="vz-x">Seconds to transcribe 1 minute of talk. ${LOWER}</p>
-      <p class="vz-k"><span class="k-front">The best Hushpen models for their speed</span><span class="k-us">Other Hushpen models</span><span class="k-them">Other apps</span><span class="k-best">Best balance: 94 or more words right, in under 1 second</span></p><p class="note vz-n">Hushpen Small and Hushpen Base get 75.4 and 71.5 of 100 words right, below the range of this chart.</p>`;
-    const s = el.querySelector('.seg'), box = el.querySelector('.vz-b'), svg = el.querySelector('svg'), tip = el.querySelector('.vz-tip');
+      <p class="vz-k"><span class="k-front">The best Hushpen models for their speed</span><span class="k-back">Other apps that one of them beats or matches on both</span><span class="k-them">Other apps</span><span class="k-best">Best balance: 94 or more words right, in under 1 second</span></p>`;
+    const box = el.querySelector('.vz-b'), svg = el.querySelector('svg'), tip = el.querySelector('.vz-tip');
     const draw = () => {
       const W = box.clientWidth, slim = W < 620, H = slim ? 400 : 480, L = 34, Rr = 12, T = 26, B = 34;
       const x0 = .3, x1 = 20, ticks = [.5, 1, 2, 4, 8, 16], y0 = 91.5, y1 = 95.4;
       const X = (v) => L + Math.log(v / x0) / Math.log(x1 / x0) * (W - L - Rr), Y = (v) => H - B - (v - y0) / (y1 - y0) * (H - T - B);
-      const show = A.filter((a) => a.us || all), low = (a) => a.acc < y0;
       let best = 0; const front = A.filter((a) => a.us).sort((a, b) => a.s1 - b.s1).filter((a) => a.acc > best && (best = a.acc)), P = front.map((a) => [X(a.s1), Y(a.acc)]), end = P.at(-1);
       const line = P.map((p, i) => (i ? 'L' : 'M') + p.join(' ')).join('');
-      dots = show.map((a) => ({ a, x: X(a.s1), y: low(a) ? H - B - 8 : Y(a.acc) }));
+      const kind = (a) => a.us ? 'us' : front.some((f) => f.s1 <= a.s1 && f.acc >= a.acc) ? 'them back' : 'them';
+      dots = A.filter((a) => !a.us || front.includes(a)).map((a) => ({ a, x: X(a.s1), y: Y(a.acc) }));
       // The best corner: 94 or more words right, in under 1 second.
       const bx = L + 6, bw = X(1) - bx, by = Y(94), br = slim ? 12 : 18, best94 = `<g class="best"><path class="bf" d="M${bx} ${T - 6}H${bx + bw}V${by - br}a${br} ${br} 0 0 1 ${-br} ${br}H${bx}Z"/><path class="bl" d="M${bx} ${by}H${bx + bw - br}a${br} ${br} 0 0 0 ${br} ${-br}V${T - 6}"/><text x="${bx + (slim ? 10 : 16)}" y="${T + 14}">${slim ? 'Best' : bw < 220 ? 'Best balance' : 'Best balance: fast &amp; accurate'}</text></g>`;
       svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -59,11 +57,10 @@ window.BENCH = {
         <g clip-path="url(#vz-clip)"><path d="${line}L${W - Rr} ${end[1]}L${W - Rr} ${H - B}L${P[0][0]} ${H - B}Z" fill="url(#vz-front)"/></g>${best94}
         <g clip-path="url(#vz-clip)"><path class="front" d="${line}"/><path class="front more" d="M${end.join(' ')}H${W - Rr}"/></g>
         ${dots.map(({ a, x, y }, i) => {
-          const side = low(a) ? 't' : a.side, text = low(a) ? `${slim ? '' : a.n + ' '}${a.acc} ↓` : a.n, half = text.length * 3.7;
+          const side = a.side, text = a.n, half = text.length * 3.7;
           const lx = side === 'r' ? x + 12 : Math.max(half, Math.min(W - half, x)), ly = side === 'r' ? y + 5 : side === 't' ? y - 13 : y + 24;
-          return `<g class="pt ${a.us ? 'us' : 'them'}${front.includes(a) ? ' lead' : ''}${low(a) ? ' low' : ''}" data-i="${i}" style="--d:${(x / W).toFixed(2)}" tabindex="0" role="img" aria-label="${a.n}, ${a.m}: ${a.acc} words right out of 100, ${sec(a.s1)} for 1 minute of talk"><circle class="hit" cx="${x}" cy="${y}" r="13"/><circle cx="${x}" cy="${y}" r="${a.us ? 6.5 : 6}"/>${slim && !a.phone ? '' : `<text x="${lx}" y="${ly}" text-anchor="${side === 'r' ? 'start' : 'middle'}">${text}</text>`}</g>`;
+          return `<g class="pt ${kind(a)}" data-i="${i}" style="--d:${(x / W).toFixed(2)}" tabindex="0" role="img" aria-label="${a.n}, ${a.m}: ${a.acc} words right out of 100, ${sec(a.s1)} for 1 minute of talk"><circle class="hit" cx="${x}" cy="${y}" r="13"/><circle cx="${x}" cy="${y}" r="${a.us ? 6.5 : 6}"/>${slim && !a.phone ? '' : `<text x="${lx}" y="${ly}" text-anchor="${side === 'r' ? 'start' : 'middle'}">${text}</text>`}</g>`;
         }).join('')}`;
-      el.querySelectorAll('.k-them').forEach((k) => { k.classList.toggle('off', !all); });
       hide();
     };
     const hide = () => { tip.hidden = true; svg.querySelectorAll('.pt.on').forEach((g) => g.classList.remove('on')); };
@@ -75,7 +72,7 @@ window.BENCH = {
     const near = (e) => { const r = svg.getBoundingClientRect(), d = dots.map((p) => Math.hypot(p.x - e.clientX + r.left, p.y - e.clientY + r.top)), i = d.indexOf(Math.min(...d)); if (d[i] < 34) point(i); else hide(); };
     svg.addEventListener('pointermove', near); svg.addEventListener('pointerdown', near); svg.addEventListener('pointerleave', (e) => e.pointerType === 'mouse' && hide());
     svg.addEventListener('focusin', (e) => { const g = e.target.closest('.pt'); if (g?.matches(':focus-visible')) point(+g.dataset.i); }); svg.addEventListener('focusout', hide);
-    onSeg(s, (v) => { all = v === 'all'; draw(); }); fit(box, draw);
+    fit(box, draw);
   };
 
   // 2. Two areas on top of each other: a Hushpen model and one other app, for every recording length.
@@ -86,7 +83,7 @@ window.BENCH = {
       <div class="vz-f"><p class="vz-x">Seconds to transcribe, by length of the recording. ${LOWER}</p>${seg('Recordings shown', [['8', 'Up to 30 min'], ['4', 'Up to 1 min']], '8')}</div>`;
     const [s1, s2, s3] = el.querySelectorAll('.seg'), box = el.querySelector('.vz-b'), svg = el.querySelector('svg'), tip = el.querySelector('.vz-tip'), big = el.querySelector('.wv-big');
     const draw = () => {
-      const last = LEN.findLastIndex((_, i) => i < long && us.t[i] != null && them.t[i] != null); // the quicker app at this length is green, the slower one is coral
+      const last = LEN.findLastIndex((_, i) => i < long && us.t[i] != null && them.t[i] != null); // Hushpen is always green. The other app is coral when it is slower at this length, else gray.
       box.dataset.win = them.t[last] / us.t[last] > .95 ? 'us' : 'them';
       const W = box.clientWidth, slim = W < 620, H = slim ? 380 : 460, T = 30, B = 34, Rr = 40, n = long;
       const top = Math.max(...[us, them].flatMap((a) => a.t.slice(0, n).map((v) => v ?? 0))), step = [.1, .25, .5, 1, 2, 5, 10, 25].find((s) => top / s <= 5), max = Math.ceil(top / step) * step;
