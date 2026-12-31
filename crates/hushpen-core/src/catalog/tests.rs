@@ -319,7 +319,11 @@ fn a_retired_or_unknown_choice_moves_to_a_suggested_model() {
     let catalog = embedded();
     assert_eq!(catalog.chosen_llm(LLM_GENERAL).unwrap().id, LLM_GENERAL);
     for stored in ["", "nope"] {
-        assert_eq!(catalog.chosen_llm(stored).unwrap().id, LLM_CLEANUP, "{stored}");
+        assert_eq!(
+            catalog.chosen_llm(stored).unwrap().id,
+            LLM_CLEANUP,
+            "{stored}"
+        );
     }
     assert_eq!(catalog.chosen_llm("gemma-4-e2b").unwrap().id, LLM_CLEANUP);
     for retired in RETIRED_LLM {
