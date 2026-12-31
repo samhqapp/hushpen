@@ -50,12 +50,12 @@ window.BENCH = {
       dots = A.filter((a) => !a.us || front.includes(a)).map((a) => ({ a, x: X(a.s1), y: Y(a.acc) }));
       // The best corner: 94 or more words right, in under 1 second.
       const bx = L + 6, bw = X(1) - bx, by = Y(94), br = slim ? 5 : 6, best94 = `<g class="best"><path class="bf" d="M${bx} ${T - 6}H${bx + bw}V${by - br}a${br} ${br} 0 0 1 ${-br} ${br}H${bx}Z"/><path class="bl" d="M${bx} ${by}H${bx + bw - br}a${br} ${br} 0 0 0 ${br} ${-br}V${T - 6}"/><text x="${bx + (bw < 150 ? 4 : 16)}" y="${T + (bw < 150 ? 7 : 14)}"${bw < 150 ? ' style="font-size:12px"' : ''}>${bw < 150 ? `Fast and<tspan x="${bx + 4}" dy="14">accurate</tspan>` : 'Fast and accurate'}</text></g>`; // two lines on a phone
-      // An arrow along each axis points to the better side. A light runs along it slowly.
-      const arrow = (cls, a, b, words) => {
-        const [x, y] = b, up = cls === 'ax-y', at = `x1="${a[0]}" y1="${a[1]}" x2="${x}" y2="${y}"`, mx = (a[0] + x) / 2, my = (a[1] + y) / 2, put = `x="${mx}" y="${my}" dy=".33em" text-anchor="middle"${up ? ` transform="rotate(-90 ${mx} ${my})"` : ''}`;
-        return `<g class="ax ${cls}"><line ${at}/><line class="run" pathLength="100" ${at}/><polyline points="${up ? `${x - 5},${y + 6} ${x},${y} ${x + 5},${y + 6}` : `${x + 6},${y - 5} ${x},${y} ${x + 6},${y + 5}`}"/><text class="gap" aria-hidden="true" ${put}>${words}</text><text ${put}>${words}</text></g>`; // .gap cuts the line around the words
+      // The words of each axis with one short arrow on the better side: up for more words right, left for less time.
+      const arrow = (x, y, turn, dir, wide, words) => {
+        const n = slim ? 44 : 64, tip = dir * (wide + 12 + n) / 2, from = tip - dir * n;
+        return `<g class="ax" transform="translate(${x} ${y}) rotate(${turn})"><path d="M${from} 0H${tip}m${-dir * 6} -5l${dir * 6} 5l${-dir * 6} 5"/><text x="${from - dir * 12}" dy=".33em" text-anchor="${dir > 0 ? 'end' : 'start'}">${words}</text></g>`;
       };
-      const axes = arrow('ax-y', [9, H - B], [9, T - 8], 'Words right') + arrow('ax-x', [W - Rr, H - 12], [L, H - 12], 'Time for 1 minute of talk');
+      const axes = arrow(9, (T + H - B) / 2, -90, 1, 76, 'Words right') + arrow((L + W - Rr) / 2, H - 12, 0, -1, 154, 'Time for 1 minute of talk');
       svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
       svg.innerHTML = `<defs><linearGradient id="vz-front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#10b981" stop-opacity=".2"/><stop offset=".55" stop-color="#10b981" stop-opacity=".07"/><stop offset="1" stop-color="#10b981" stop-opacity="0"/></linearGradient><radialGradient id="vz-best" cx="1" cy="1" r="1"><stop offset="0" stop-color="#6e6e73" stop-opacity=".9"/><stop offset=".35" stop-color="#6e6e73" stop-opacity=".6"/><stop offset="1" stop-color="#6e6e73" stop-opacity="0"/></radialGradient><clipPath id="vz-clip"><rect x="${L}" y="0" width="${W - L - Rr}" height="${H - B}"/></clipPath></defs>
         <g class="grid">${[92, 93, 94, 95].map((v) => `<line x1="${L}" x2="${W - Rr}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${L - 12}" y="${Y(v) + 5}" text-anchor="end">${v}%</text>`).join('')}${ticks.map((v) => `<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H - B}"/><text x="${X(v)}" y="${H - B + 24}" text-anchor="middle">${v} s</text>`).join('')}</g>${axes}
