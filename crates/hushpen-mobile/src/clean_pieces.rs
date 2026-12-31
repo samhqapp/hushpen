@@ -3,14 +3,17 @@
 
 use crate::system_llm::result;
 use crate::{CleanupOptions, CleanupPart, CleanupParts, CleanupResult, MobileError};
-use hushpen_core::cleanup::{outcome::Outcome, pieces::pieces};
+use hushpen_core::cleanup::{
+    outcome::Outcome,
+    pieces::{pieces, starts_correction},
+};
 
 /// The longest text one job gets, as on a computer: near 350 tokens of English.
-const PIECE_CHARS: usize = 1500;
+pub(crate) const PIECE_CHARS: usize = 1500;
 /// The longest part of a selected text whose parts are shown one by one. On a slow phone (S1-mini, two
 /// threads) 200 characters took 11 s, 300 took 15 s and 600 took 29 s, and 900 never finished in the
 /// 30 s that a piece has. This is half of that time.
-const PART_CHARS: usize = 300;
+pub(crate) const PART_CHARS: usize = 300;
 /// So many timeouts or errors one after the other end the work: at 30 s each, a long text would
 /// keep a person waiting for nothing.
 const FAILURES: usize = 2;
@@ -34,6 +37,44 @@ pub(crate) fn clean_pieces(
     }
     let (text, used) = run.text(&rule)?;
     Ok(run.done(text, used))
+}
+
+/// A dictated `rule` in pieces of at most `max` characters, for a model that takes no more in the time
+/// it has. It counts like [`clean_pieces`].
+pub(crate) fn in_pieces(
+    rule: &str,
+    max: usize,
+    model: impl FnMut(&str) -> Result<CleanupResult, MobileError>,
+) -> Result<CleanupResult, MobileError> {
+    let mut run = Run::new(model, false);
+    let (text, used) = run.each(with_corrections(rule, max))?;
+    Ok(run.done(text, used))
+}
+
+/// [`pieces`] of `rule`, where a spoken correction goes with the piece that it corrects.
+fn with_corrections(rule: &str, max: usize) -> Vec<(&str, &str)> {
+    let rule = rule.trim();
+    let mut out: Vec<(&str, &str)> = Vec::new();
+    // Where the last piece of `out` starts, and where the next one does.
+    let (mut start, mut at) = (0, 0);
+    for (piece, gap) in pieces(rule, max) {
+        let end = at + piece.len();
+        match out.last_mut() {
+            // Two pieces at once still fit the time of one, and of the model.
+            Some(last)
+                if starts_correction(piece)
+                    && rule[start..end].chars().count() <= (2 * max).min(PIECE_CHARS) =>
+            {
+                *last = (&rule[start..end], gap);
+            }
+            _ => {
+                start = at;
+                out.push((piece, gap));
+            }
+        }
+        at = end + gap.len();
+    }
+    out
 }
 
 /// Runs `model` over a selected text part by part and tells `parts` about each one. A part that fails
@@ -199,9 +240,14 @@ impl<M: FnMut(&str) -> Result<CleanupResult, MobileError>> Run<M> {
     /// `rule` after the model, and whether the model changed a piece of it. A piece that the model
     /// fails stays as it is.
     fn text(&mut self, rule: &str) -> Result<(String, bool), MobileError> {
-        let mut text = String::with_capacity(rule.len());
+        self.each(pieces(rule, PIECE_CHARS))
+    }
+
+    /// The same for pieces that are cut already, each with the space that followed it.
+    fn each(&mut self, pieces: Vec<(&str, &str)>) -> Result<(String, bool), MobileError> {
+        let mut text = String::new();
         let mut used = false;
-        for (piece, gap) in pieces(rule, PIECE_CHARS) {
+        for (piece, gap) in pieces {
             if self.stopped {
                 text.push_str(piece);
             } else {
@@ -360,6 +406,25 @@ mod tests {
         assert_eq!(text.to_uppercase(), raw.trim().to_uppercase());
         assert!(text.starts_with("We meet") && text.ends_with("We meet at ten."));
         assert_eq!(clean(" um ", false, loud), (String::new(), "off".into()));
+    }
+
+    #[test]
+    fn a_spoken_correction_stays_with_the_piece_it_corrects() {
+        let raw = "We meet at ten in the hall. No wait, at eleven. Then we go for lunch.";
+        let mut seen = Vec::new();
+        let done = in_pieces(raw, 30, |piece| {
+            seen.push(piece.to_owned());
+            Ok(result(piece.to_uppercase(), Outcome::Used))
+        })
+        .unwrap();
+        assert_eq!(done.text, raw.to_uppercase());
+        assert_eq!(
+            seen,
+            [
+                "We meet at ten in the hall. No wait, at eleven.",
+                "Then we go for lunch."
+            ]
+        );
     }
 
     #[test]

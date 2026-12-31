@@ -1,5 +1,5 @@
 use crate::cancels::{Cancels, Watch};
-use crate::clean_pieces::clean_pieces;
+use crate::clean_pieces::{PART_CHARS, PIECE_CHARS, clean_pieces, in_pieces};
 use crate::system_llm::{edit_max_tokens, edited, result, rule_text};
 use crate::{CleanupOptions, CleanupResult, MobileError, lock};
 use hushpen_core::catalog::{self, LLM_EDIT, ModelKind};
@@ -9,6 +9,7 @@ use hushpen_core::idle::Idle;
 use hushpen_core::llm_prompt::{Profile, PromptFamily, Target, Tuned, cleanup_prompt};
 use hushpen_engine::{EngineLog, InProcess, Link, LlmClient, LlmOutcome, LlmSpec, LlmWork, Timing};
 use hushpen_llm::{backend::Backend, server::ServerConfig};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
@@ -18,6 +19,15 @@ use std::time::{Duration, Instant};
 const BUSY_TIMEOUT: Duration = Duration::from_secs(3);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(120);
 const JOB_TIMEOUT: Duration = Duration::from_secs(30);
+/// The most that one piece gets on a phone that has shown itself to be slow.
+const SLOW_JOB_TIMEOUT: Duration = Duration::from_secs(90);
+/// The time that one piece of a dictation should take: half of what it gets.
+const PIECE_AIM: Duration = Duration::from_secs(15);
+/// Microseconds for each character before this phone has shown its own pace: 300 characters in 15 s,
+/// as S1-mini took on two threads without a graphics chip.
+const FIRST_PACE: u64 = 50_000;
+/// A shorter text is mostly the start of the model, and says little about the pace.
+const PACE_CHARS: u32 = 100;
 
 /// The most timings that wait for [`LocalCleanup::timings`].
 const TIMINGS: usize = 64;
@@ -49,6 +59,8 @@ pub struct LocalCleanup {
     holders: AtomicUsize,
     cancels: Cancels,
     timings: Mutex<Vec<CleanupTiming>>,
+    /// Microseconds that each model took for one character, since the app started.
+    paces: Mutex<HashMap<&'static str, u64>>,
 }
 
 #[uniffi::export]
@@ -187,6 +199,7 @@ impl LocalCleanup {
             holders: AtomicUsize::new(0),
             cancels: Cancels::new(),
             timings: Mutex::new(Vec::new()),
+            paces: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -278,13 +291,85 @@ impl LocalCleanup {
         if rule.len() > 1024 * 1024 {
             return Err(MobileError::invalid("cleanup text exceeds 1 MiB"));
         }
-        self.work(rule, Some(tuned), watch, |family, rule| {
-            Some(LlmWork::Cleanup {
-                system: family.map_or_else(String::new, |family| job_instructions(family, tuned)),
-                user: rule.to_owned(),
-                max_tokens: 512,
+        let job = |piece: &str| {
+            self.work(piece.to_owned(), Some(tuned), watch, |family, rule| {
+                Some(LlmWork::Cleanup {
+                    system: family
+                        .map_or_else(String::new, |family| job_instructions(family, tuned)),
+                    user: rule.to_owned(),
+                    max_tokens: 512,
+                })
             })
+        };
+        let max = self
+            .model_for(Some(tuned), &rule)
+            .map_or(PIECE_CHARS, |id| self.piece_chars(&id));
+        if rule.chars().count() <= max {
+            return job(&rule);
+        }
+        let _loaded = self.stay_loaded();
+        in_pieces(&rule, max, job)
+    }
+
+    /// The model of a job: the chosen one, or with Kirinki Edit the one that can clean `text` as
+    /// `cleanup` asks. An edit has no `cleanup`. `None` when no model can do the job.
+    fn model_for(&self, cleanup: Option<&Tuned>, text: &str) -> Option<String> {
+        let id = lock(&self.model).clone()?;
+        if id != LLM_EDIT {
+            return Some(id);
+        }
+        let tuned = cleanup?;
+        if !self.english_text(text) {
+            return None;
+        }
+        catalog::correction_model(tuned, "en", |candidate| {
+            self.entry(candidate)
+                .is_ok_and(|entry| self.verified(entry))
         })
+        .map(str::to_owned)
+    }
+
+    fn pace(&self, id: &str) -> u64 {
+        lock(&self.paces).get(id).copied().unwrap_or(FIRST_PACE)
+    }
+
+    /// How many characters of a dictation the model takes in one job on this phone.
+    fn piece_chars(&self, id: &str) -> usize {
+        // Kirinki Edit is small and cuts a long text on its own.
+        if id == LLM_EDIT {
+            return PIECE_CHARS;
+        }
+        let fits = PIECE_AIM.as_micros() / u128::from(self.pace(id).max(1));
+        usize::try_from(fits)
+            .unwrap_or(PIECE_CHARS)
+            .clamp(PART_CHARS, PIECE_CHARS)
+    }
+
+    /// Twice the time that `characters` should take on this phone, within the limits.
+    fn job_timeout(&self, id: &str, characters: u32) -> Duration {
+        let twice = self.pace(id).saturating_mul(2 * u64::from(characters));
+        Duration::from_micros(twice).clamp(JOB_TIMEOUT, SLOW_JOB_TIMEOUT)
+    }
+
+    /// Takes in how long a finished job took.
+    fn learn(&self, id: &'static str, characters: u32, took: Duration) {
+        if characters < PACE_CHARS {
+            return;
+        }
+        let pace = u64::try_from(took.as_micros() / u128::from(characters)).unwrap_or(u64::MAX);
+        lock(&self.paces)
+            .entry(id)
+            .and_modify(|known| *known = known.midpoint(pace))
+            .or_insert(pace);
+    }
+
+    /// A job did not finish in `limit`, so the next one gets more time.
+    fn learn_slow(&self, id: &'static str, characters: u32, limit: Duration) {
+        let characters = u128::from(characters).max(PART_CHARS as u128);
+        let pace = u64::try_from(limit.as_micros() / characters).unwrap_or(u64::MAX);
+        let mut paces = lock(&self.paces);
+        let known = paces.entry(id).or_insert(FIRST_PACE);
+        *known = (*known).max(pace);
     }
 
     fn work(
@@ -313,24 +398,9 @@ impl LocalCleanup {
                 },
             ));
         };
-        let Some(mut id) = lock(&self.model).clone() else {
+        let Some(id) = self.model_for(cleanup, &rule) else {
             return Ok(result(rule, Outcome::Unavailable));
         };
-        if id == LLM_EDIT {
-            let Some(tuned) = cleanup else {
-                return Ok(result(rule, Outcome::Unavailable));
-            };
-            if !self.english_text(&rule) {
-                return Ok(result(rule, Outcome::Unavailable));
-            }
-            let Some(model) = catalog::correction_model(tuned, "en", |candidate| {
-                self.entry(candidate)
-                    .is_ok_and(|entry| self.verified(entry))
-            }) else {
-                return Ok(result(rule, Outcome::Unavailable));
-            };
-            id = model.into();
-        }
         let entry = self.entry(&id)?;
         // A model that stayed loaded has its memory already.
         let ready =
@@ -388,13 +458,27 @@ impl LocalCleanup {
             self.note(timing, outcome.key());
             return Ok(result(rule, outcome));
         }
+        let limit = if command {
+            JOB_TIMEOUT
+        } else {
+            self.job_timeout(&entry.id, timing.characters)
+        };
         let began = Instant::now();
         let job = self.client.run(work);
-        let outcome = watch.wait(JOB_TIMEOUT, |time| job.wait_timeout(time));
+        let outcome = watch.wait(limit, |time| job.wait_timeout(time));
         timing.ms = millis(began);
         if let Some(LlmOutcome::Done(done)) = &outcome {
             timing.read = done.stats.new_tokens;
             timing.written = done.stats.gen_tokens;
+        }
+        match &outcome {
+            Some(LlmOutcome::Done(_)) if !command => {
+                self.learn(&entry.id, timing.characters, began.elapsed());
+            }
+            None if !command && !watch.cancelled() => {
+                self.learn_slow(&entry.id, timing.characters, limit);
+            }
+            _ => {}
         }
         if outcome.is_none() {
             job.cancel();
@@ -621,8 +705,49 @@ mod tests {
     }
 
     #[test]
+    fn a_long_dictation_gets_short_pieces_until_the_phone_shows_it_is_fast() {
+        let (_folder, local, _) = phone(Duration::ZERO);
+        let text = "We meet at ten. ".repeat(90);
+        let lengths = |local: &LocalCleanup| -> Vec<u32> {
+            let done = local.clean_with(text.clone(), options()).unwrap();
+            assert_eq!(
+                (done.text, done.outcome.as_str()),
+                (text.trim().to_uppercase(), "used")
+            );
+            local.timings().iter().map(|one| one.characters).collect()
+        };
+        let first = lengths(&local);
+        assert!(first.len() >= 5 && first.iter().all(|&size| size <= 300), "{first:?}");
+        // The model answered at once, so the next dictation goes in one piece.
+        assert_eq!(lengths(&local).len(), 1);
+        local.shutdown();
+    }
+
+    #[test]
+    fn a_slow_phone_gets_more_time_for_the_next_piece() {
+        let (_folder, local, _) = phone(Duration::ZERO);
+        assert_eq!(local.piece_chars("s1-mini"), 300);
+        assert_eq!(local.job_timeout("s1-mini", 300), JOB_TIMEOUT);
+        local.learn_slow("s1-mini", 300, JOB_TIMEOUT);
+        assert_eq!(local.piece_chars("s1-mini"), 300);
+        assert_eq!(local.job_timeout("s1-mini", 300), Duration::from_secs(60));
+        assert_eq!(local.job_timeout("s1-mini", 1500), SLOW_JOB_TIMEOUT);
+        // 1500 characters in 3 s: a fast phone takes long pieces again, within the usual time.
+        for _ in 0..8 {
+            local.learn("s1-mini", 1500, Duration::from_secs(3));
+        }
+        assert_eq!(local.piece_chars("s1-mini"), 1500);
+        assert_eq!(local.job_timeout("s1-mini", 1500), JOB_TIMEOUT);
+        // Kirinki Edit cuts a long text on its own.
+        assert_eq!(local.piece_chars(LLM_EDIT), 1500);
+        local.shutdown();
+    }
+
+    #[test]
     fn a_cancel_between_two_pieces_ends_the_text_but_not_the_next_one() {
         let (_folder, local, jobs) = phone(Duration::ZERO);
+        // A fast phone, which takes the long pieces as they are.
+        local.learn("s1-mini", 1500, Duration::from_secs(3));
         let tuned = Tuned::built_in(Profile::General);
         let text = "We meet at ten. ".repeat(300);
         let watch = local.watch();

@@ -11,6 +11,8 @@
 - **Cancel no longer blocks the next cleanup with Gemini Nano.** A cancel while
   Hushpen still asked for the model started it anyway, and the next cleanup found
   it busy.
+- **Long dictations no longer run out of time on a slow phone.** The cleanup model
+  gets them in short pieces, and longer ones once it shows that the phone is fast.
 
 ## 2.8.0
 
