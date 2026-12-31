@@ -430,9 +430,7 @@ main > .sec:last-child { margin-bottom: 32px; }
 @media (max-width: 760px) { .vo { gap: 12px; } .vo-w i { width: 2px; } }
 
 /* Benchmarks: charts */
-.vz-t { margin-bottom: 16px; }
 .vz-h { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 12px 24px; margin-bottom: 20px; } .vz-h > div:not(.seg) { display: grid; gap: 8px; justify-items: start; color: var(--ink-2); font-size: 14px; }
-.vz-h .off { opacity: .45; } .vz-h .off button { cursor: default; }
 .vz-b { position: relative; min-height: 380px; } .vz-b svg { display: block; overflow: visible; touch-action: pan-y; } .vz-b text { font-size: 13px; fill: var(--ink-3); font-variant-numeric: tabular-nums; } .vz-b .grid line { stroke: rgb(66 52 30 / .1); stroke-width: 1; shape-rendering: crispEdges; }
 .vz-y, .vz-x { font-size: 15px; color: var(--ink-2); } .vz-y { margin-bottom: 4px; } .vz-x { margin-top: 8px; }
 .vz-b .front { fill: none; stroke: var(--p1); stroke-width: 2; stroke-linejoin: round; } .vz-b .front.more { stroke-dasharray: 3 5; }
@@ -458,17 +456,17 @@ main > .sec:last-child { margin-bottom: 32px; }
 }
 @media (max-width: 760px) {
   .bd th:first-child { width: auto; } .bd tbody th small { display: inline; margin-left: 8px; }
-  #model-list .mx tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; padding-block: 16px; } #model-list .mx :is(th, td):nth-child(n) { padding: 0; width: auto; } #model-list .mx td::before { display: none; } #model-list .mx td:nth-child(2) { grid-area: 2 / 1 / 3 / 3; color: var(--ink-3); } #model-list .mx td:nth-child(3) { grid-area: 3 / 1 / 4 / 3; } #model-list .mx td:nth-child(4) { grid-area: 1 / 2; color: var(--ink); }
+  #model-list .mx tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; padding-block: 16px; } #model-list .mx :is(th, td):nth-child(n) { padding: 0; width: auto; } #model-list .mx td::before { display: none; } #model-list .mx td:nth-child(2) { grid-area: 2 / 1 / 3 / 3; color: var(--ink-3); } #model-list .mx td:nth-child(3) { grid-area: 3 / 1 / 4 / 3; }
 }
 
 /* The first chart is drawn by charts.js. Its room is kept, so nothing below it moves while the page loads. */
-.demo-pareto { min-height: 829px; } @media (max-width: 760px) { .demo-pareto { min-height: 853px; } } @media (max-width: 500px) { .demo-pareto { min-height: 902px; } } @media (max-width: 414px) { .demo-pareto { min-height: 924px; } } @media (max-width: 375px) { .demo-pareto { min-height: 966px; } }
+.demo-pareto { min-height: 745px; } .demo-pareto .vz-h { align-items: center; } @media (max-width: 760px) { .demo-pareto { min-height: 760px; } } @media (max-width: 500px) { .demo-pareto { min-height: 780px; } } @media (max-width: 414px) { .demo-pareto { min-height: 851px; } } @media (max-width: 375px) { .demo-pareto { min-height: 872px; } }
 
 /* ---------- Color, in about every second section: coral is speed, amber is sound, teal is where it runs. --c is the color of a section, --c-ink its text shade. ---------- */
 :root { --co: #ff5c4d; --co-ink: #b23a28; --am: #dc9427; --am-ink: #83540e; --te: #3f7f8c; --te-ink: #2c6270; }
 :is(#speed, #b-numbers) { --c: #10b981; } #read-aloud, .demo-mix { --c: var(--am); --c-ink: var(--am-ink); } :is(#platforms, #setup, #devices, #picks, #model-list) { --c: var(--te); --c-ink: var(--te-ink); }
-/* A pen mark behind a key number */
-:is(#speed, #read-aloud, #b-numbers) .stat > b { width: fit-content; margin-inline: -.1em; padding-inline: .1em; border-radius: .12em; background: linear-gradient(color-mix(in srgb, var(--c) 26%, transparent) 0 0) 0 86% / 100% .3em no-repeat; }
+/* A full highlight behind a key number. It covers the whole number, never half of it. */
+:is(#speed, #read-aloud, #b-numbers) .stat > b { width: fit-content; margin-inline: -.14em; padding: .06em .14em; border-radius: .16em; background: color-mix(in srgb, var(--c) 26%, transparent); }
 /* The color of a result is its place, from PLACE in kit.js: green for the first, blue for the second, indigo for the third or lower,
    coral for a loss or no result. Hushpen has the full color. Other apps always have the soft one. */
 :root { --p1: #10b981; --p1-ink: #0a7a55; --p2: #2563eb; --p3: #6366f1; --px: var(--co); --soft-mix: #cbc6bc; --them: #98a0a8; }
@@ -496,7 +494,6 @@ p.pl.note { display: flex; flex-wrap: wrap; gap: 6px 22px; max-width: none; marg
 .plat b .ic { transition: color .15s; } .plat:is(:hover, :focus-visible) b .ic, .plat > .ic, #setup h3 .ic, :is(#setup, #devices) .steps li::before { color: var(--c-ink); }
 #devices .dv-l .r { stroke: var(--c); } #devices .dv-l circle { fill: var(--c); } #devices .sw { --accent: var(--c); } #devices .dv-d .on > span .ic { color: var(--c); }
 #picks .over { width: fit-content; margin: 0 0 12px -2px; padding: 4px 11px; border-radius: 99px; font-weight: 500; background: color-mix(in srgb, var(--c) 13%, transparent); color: var(--c-ink); }
-#model-list .mx td:last-child { color: var(--c-ink); font-weight: 560; font-variant-numeric: tabular-nums; }
 
 /* ---------- Corners inside corners. Next to a corner: outer radius minus the gap. A wider gap: from half the outer radius back to the part's own radius. ---------- */
 .card .next { border-radius: 12px; } .card :is(.ba.out, .row) { border-radius: 13px; } .row > .next { border-radius: 8px; }
