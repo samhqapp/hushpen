@@ -21,9 +21,7 @@ pub mod voice_clip;
 
 pub use capture::{Capture, CaptureEvent, EventSink, Finished, new_session_path, warm_microphone};
 pub use cue::CuePlayer;
-pub use devices::{
-    Connection, DEFAULT_ID, InputDevice, Selection, list_inputs, resolve_selection,
-};
+pub use devices::{Connection, DEFAULT_ID, InputDevice, Selection, list_inputs, resolve_selection};
 pub use enhance::Enhance;
 pub use error::CaptureError;
 pub use feed::{FeedInfo, Feeder};
