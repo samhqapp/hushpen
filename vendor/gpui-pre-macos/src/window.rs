@@ -2034,7 +2034,10 @@ impl PlatformWindow for MacWindow {
         let state = Arc::downgrade(&self.0);
         let (foreground, background) = {
             let lock = self.0.lock();
-            (lock.foreground_executor.clone(), lock.background_executor.clone())
+            (
+                lock.foreground_executor.clone(),
+                lock.background_executor.clone(),
+            )
         };
         let pending = Rc::new(Cell::new(false));
         Some(Rc::new(move || {
@@ -3991,6 +3994,8 @@ mod tests {
     fn covered_hidden_and_minimized_windows_draw_without_the_display_link() {
         // AppKit reports covered, ordered-out, and minimized windows alike: no Visible bit.
         assert!(display_link_stopped(NSWindowOcclusionState::empty()));
-        assert!(!display_link_stopped(NSWindowOcclusionState::NSWindowOcclusionStateVisible));
+        assert!(!display_link_stopped(
+            NSWindowOcclusionState::NSWindowOcclusionStateVisible
+        ));
     }
 }
