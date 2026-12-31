@@ -547,6 +547,8 @@ impl Scene {
     pub fn all() -> Vec<Scene> {
         let mut scenes = Self::shell_and_onboarding();
         scenes.extend(Self::views());
+        // Only the Home test captures these two, and their pictures are not leftovers.
+        scenes.extend([Scene::HomeExpanded, Scene::HomeRecent]);
         scenes
     }
 
@@ -1505,6 +1507,10 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
         }
         Scene::CleanupProfile => {
             let settings = &storage.settings;
+            // The style edit is an S1-mini control, so the row shows as edited only with it.
+            settings
+                .set("cleanup.llm.modelId", json!("s1-mini"))
+                .expect("store the cleanup model");
             settings
                 .set("cleanup.profile", json!("notes"))
                 .expect("store the profile");
