@@ -708,11 +708,22 @@ struct MacWindowState {
     activated_least_once: bool,
     closed: Arc<AtomicBool>,
     accesskit_adapter: Option<accesskit_macos::SubclassingAdapter>,
+    accessibility_requested: Arc<AtomicBool>,
     // The parent window if this window is a sheet (Dialog kind)
     sheet_parent: Option<id>,
 }
 
 impl MacWindowState {
+    fn needs_offscreen_frame(&self) -> bool {
+        let visible: BOOL = unsafe { msg_send![self.native_window, isVisible] };
+        let mini: BOOL = unsafe { msg_send![self.native_window, isMiniaturized] };
+        needs_fallback_frame(
+            visible == YES,
+            mini == YES,
+            self.accessibility_requested.load(Ordering::Relaxed),
+        )
+    }
+
     fn move_traffic_light(&mut self) {
         if let Some(traffic_light_position) = self.traffic_light_position {
             if self.is_fullscreen() && !self.is_exiting_fullscreen {
@@ -1144,6 +1155,7 @@ impl MacWindow {
                 activated_least_once: false,
                 closed: Arc::new(AtomicBool::new(false)),
                 accesskit_adapter: None,
+                accessibility_requested: Arc::default(),
                 sheet_parent: None,
             }));
             let mut window = Self(state, marker);
@@ -2015,10 +2027,9 @@ impl PlatformWindow for MacWindow {
         self.0.as_ref().lock().request_frame_callback = Some(callback);
     }
 
-    // Hushpen patch (#137): the display link stops while a window is covered, hidden, or
-    // minimized, so a window that `open -g` put away kept the blank frame it drew before its
-    // views attached, and accesskit's activation refresh never drew the full tree. Draw the
-    // frame here instead, at most every 100 ms so an animation cannot spin the CPU.
+    // A covered window and AccessKit still need updates without a display link (#137).
+    // A window put away in the Dock or menu bar can leave its dirty frame for the
+    // display link to pick up when it returns (#367).
     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
         let state = Arc::downgrade(&self.0);
         let (foreground, background) = {
@@ -2041,6 +2052,9 @@ impl PlatformWindow for MacWindow {
                     let mut lock = state.lock();
                     let occlusion = unsafe { lock.native_window.occlusionState() };
                     if !display_link_stopped(occlusion) {
+                        return;
+                    }
+                    if !lock.needs_offscreen_frame() {
                         return;
                     }
                     // Same as `step`: the GPUI callback draws only when the window is dirty.
@@ -2397,6 +2411,7 @@ impl PlatformWindow for MacWindow {
 
         let activation_handler = A11yActivationHandler {
             callback: callbacks.activation,
+            requested: lock.accessibility_requested.clone(),
         };
         let action_handler = A11yActionHandler(callbacks.action);
 
@@ -2429,11 +2444,13 @@ impl PlatformWindow for MacWindow {
 }
 
 struct A11yActivationHandler {
+    requested: Arc<AtomicBool>,
     callback: Box<dyn Fn() -> Option<accesskit::TreeUpdate> + Send + 'static>,
 }
 
 impl accesskit::ActivationHandler for A11yActivationHandler {
     fn request_initial_tree(&mut self) -> Option<accesskit::TreeUpdate> {
+        self.requested.store(true, Ordering::Relaxed);
         (self.callback)()
     }
 }
@@ -3328,9 +3345,16 @@ fn display_link_stopped(occlusion: NSWindowOcclusionState) -> bool {
     !occlusion.contains(NSWindowOcclusionState::NSWindowOcclusionStateVisible)
 }
 
+fn needs_fallback_frame(ordered_in: bool, minimized: bool, accessibility: bool) -> bool {
+    (ordered_in && !minimized) || accessibility
+}
+
 extern "C" fn display_layer(this: &Object, _: Sel, _: id) {
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.lock();
+    if !lock.needs_offscreen_frame() {
+        return;
+    }
     if let Some(mut callback) = lock.request_frame_callback.take() {
         lock.renderer.set_presents_with_transaction(true);
         lock.stop_display_link();
@@ -3952,6 +3976,15 @@ mod tests {
     #[test]
     fn display_id_for_screen_returns_none_for_null_screen() {
         assert_eq!(display_id_for_screen(nil), None);
+    }
+
+    #[test]
+    fn only_covered_windows_and_accessibility_need_the_fallback() {
+        assert!(!needs_fallback_frame(false, false, false));
+        assert!(!needs_fallback_frame(true, true, false));
+        assert!(needs_fallback_frame(true, false, false));
+        assert!(needs_fallback_frame(false, false, true));
+        assert!(needs_fallback_frame(false, true, true));
     }
 
     #[test]
