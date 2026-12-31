@@ -32,6 +32,19 @@ class AudioSessionTest {
         assertFalse(session.busy)
     }
 
+    @Test fun aStopWhileTheNextVoiceStillGetsReadyIsNotLost() {
+        val session = PlaybackSession()
+        val turn = session.stop()
+        // The person taps Stop while the voices are looked up, before anything plays.
+        session.stop()
+        var played = false
+        session.play(turn = turn, stop = {}) { played = true }
+        assertFalse(played)
+        assertFalse(session.busy)
+        session.play(turn = session.stop(), stop = {}) { played = true }
+        assertTrue(played)
+    }
+
     @Test fun failedPlaybackReleasesItsSlotAndStopCallback() {
         val session = PlaybackSession()
         var stops = 0

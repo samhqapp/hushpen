@@ -6,6 +6,14 @@
 
 - **History shows its search field on iPhone and iPad.** It was hidden until you
   pulled the list down.
+- **Stop works while Read Aloud still gets ready on Android.** A tap on Stop
+  right after Read Aloud was lost, and the text was read anyway.
+- **Cancel no longer blocks the next cleanup with Gemini Nano.** A cancel while
+  Hushpen still asked for the model started it anyway, and the next cleanup found
+  it busy.
+- **Long dictations no longer run out of time on a slow phone.** The cleanup model
+  gets them in short pieces, and longer ones once it shows that the phone is fast.
+- **No empty band above the keyboard on iPhone,** as on the Read Aloud screen.
 - **The numbers card on Home opens only as tall as its rings** on iPhone and
   iPad. It filled the whole screen and pushed your dictations away.
 - **Searching with 1 or 2 letters ignores accents and capitals,** the same as a

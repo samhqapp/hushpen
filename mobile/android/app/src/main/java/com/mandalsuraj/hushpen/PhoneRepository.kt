@@ -1126,10 +1126,11 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     }
 
     /** The voices cannot change while one of them speaks, and a stop takes a moment. */
-    private suspend fun endSpeaking(stopped: () -> Boolean = { false }) {
-        stopSpeaking()
+    private suspend fun endSpeaking(stopped: () -> Boolean = { false }): Long {
+        val turn = playback.stop()
         withTimeoutOrNull(5_000) { while (playback.busy && !stopped()) delay(50) }
         check(!playback.busy || stopped()) { "Read aloud is still stopping. Try again in a moment." }
+        return turn
     }
 
     suspend fun voiceChoices(modelId: String): List<VoiceChoice> = withContext(Dispatchers.IO) { speaker.voices(modelId) }
@@ -1161,12 +1162,12 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     suspend fun speak(text: String, prefs: ReadAloudPrefs = mutableReadAloud.value): Unit = withContext(Dispatchers.IO) {
         val scope = this
         // Only one voice speaks. The newest request wins, also over another app that reads with the system voice.
-        endSpeaking()
+        val turn = endSpeaking()
         // The chosen voice model can be gone, such as after a clean-up in Storage.
         val with = prefs.among(speaker.models().filter { it.ready }.map { it.id })
         val output = PcmPlayer({ mutableHeard.value = true }) { scope.isActive }
         val generation = speaker.stopGeneration()
-        playback.play(stop = {
+        playback.play(turn = turn, stop = {
             output.stop()
             if (speakerHolder.isInitialized()) speaker.stop()
         }) {
@@ -1180,7 +1181,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
-    fun stopSpeaking() = playback.stop()
+    fun stopSpeaking() {
+        playback.stop()
+    }
 
     /** The last [systemVoices], without a wait. Null before the first call. */
     @Volatile var knownVoices: SystemVoices? = null
@@ -1208,10 +1211,10 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
      */
     suspend fun synthesize(text: String, voice: SystemVoice, speed: Float, stopped: () -> Boolean, sink: SpeechSink): Unit = withContext(Dispatchers.IO) {
         if (stopped()) return@withContext
-        endSpeaking(stopped)
+        val turn = endSpeaking(stopped)
         if (stopped()) return@withContext
         val generation = speaker.stopGeneration()
-        playback.play(stop = speaker::stop) {
+        playback.play(turn = turn, stop = speaker::stop) {
             if (!stopped()) speaker.speakSince(generation, voice.model, text, voice.id, speed, sink)
         }
     }

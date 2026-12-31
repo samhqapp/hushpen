@@ -40,16 +40,20 @@ pub fn joins_next(before: &str, next: &str) -> bool {
         .ends_with(['.', '?', '!']);
     let next = next.trim_start();
     let continues = next.chars().next().is_some_and(char::is_lowercase);
-    let start: String = next
+    !ends_sentence || continues || starts_correction(next)
+}
+
+/// Whether `text` starts with words that correct what came just before it.
+pub fn starts_correction(text: &str) -> bool {
+    let start: String = text
         .split_whitespace()
         .take(2)
         .map(|word| word.trim_matches(|c| !super::word_char(c)).to_lowercase())
         .collect::<Vec<_>>()
         .join(" ");
-    let corrects = CORRECTIONS
+    CORRECTIONS
         .iter()
-        .any(|words| start == *words || start.starts_with(&format!("{words} ")));
-    !ends_sentence || continues || corrects
+        .any(|words| start == *words || start.starts_with(&format!("{words} ")))
 }
 
 /// Where the last sentence of `cleaned` (the model's text for `raw`) starts: its byte offset in
