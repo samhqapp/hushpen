@@ -12,6 +12,9 @@ html .guide .cmd.keep { display: inline-flex; } /* the command of the system thi
 .facts.stats { width: min(100%, var(--w)); margin-top: clamp(40px, 5vw, 64px); text-align: left; }
 .facts .stat > b { font-size: clamp(24px, 2.3vw, 30px); line-height: 1.2; text-wrap: balance; }
 .facts .stat > b.num { font-size: clamp(26px, 2.6vw, 34px); }
+.facts:has(.stat > b:not(.num)) .stat > b.num { font-size: clamp(24px, 2.3vw, 30px); }
+/* Three numbers get the coral mark of the home page */
+.facts:not(:has(.stat > b:not(.num))) .stat > b { width: fit-content; margin-inline: -.1em; padding-inline: .1em; border-radius: .12em; font-size: clamp(32px, 3.6vw, 46px); background: linear-gradient(color-mix(in srgb, var(--co) 26%, transparent) 0 0) 0 86% / 100% .3em no-repeat; }
 .facts .stat p { margin-top: 10px; font-size: 16px; line-height: 1.45; }
 
 /* Text between the blocks */
@@ -38,7 +41,7 @@ a.tx { text-decoration: underline; text-underline-offset: 3px; text-decoration-c
 .cp-tbl tbody a:hover { text-decoration-color: currentColor; }
 .cp-tbl.apps th:first-child { width: 15%; } .cp-tbl.apps :is(td, thead th) { font-size: 14.5px; } .cp-tbl.apps tbody tr:first-child :is(th, td) { color: var(--ink); }
 .cp-tbl.models th:first-child { width: 24%; } .cp-tbl.models td:nth-child(2) { width: 14%; } .cp-tbl.models td:nth-child(3) { width: 22%; }
-.cp-tbl.guide thead th:nth-child(1) { width: 19%; } .cp-tbl.guide thead th:nth-child(2) { width: 11%; } .cp-tbl.guide thead th:nth-child(3) { width: 17%; } .cp-tbl.guide thead th:nth-child(4) { width: 23%; }
+.cp-tbl.guide thead th:nth-child(1) { width: 19%; } .cp-tbl.guide thead th:nth-child(2) { width: 11%; } .cp-tbl.guide thead th:nth-child(3) { width: 19%; } .cp-tbl.guide thead th:nth-child(4) { width: 21%; }
 .cp-tbl.start :is(td, thead th) { font-variant-numeric: tabular-nums; }
 
 /* Hushpen against one or two apps: the Hushpen column is a raised card, as on the home page */
@@ -71,9 +74,9 @@ a.tx { text-decoration: underline; text-underline-offset: 3px; text-decoration-c
 :is(.cp-steps, .cp-plat) li { counter-increment: s; display: flex; flex-direction: column; padding: 28px; border-radius: var(--r); background: var(--raise); box-shadow: var(--sh-card); }
 .cp-steps:not(.plain) li::before { content: counter(s); display: grid; place-items: center; width: 36px; height: 36px; margin-bottom: 20px; border-radius: 10px; background: linear-gradient(#fff, #faf8f4); box-shadow: var(--sh-key); font-size: 15px; font-weight: 600; }
 :is(.cp-steps, .cp-plat) b { font-size: var(--h3); line-height: 1.3; font-weight: 600; } :is(.cp-steps, .cp-plat) li > span { margin-top: 8px; color: var(--ink-2); font-size: 16px; line-height: 1.5; }
-.cp-steps code, .fold code { overflow-wrap: anywhere; } .cp-steps span a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); }
+.cp-steps code, .fold code { overflow-wrap: anywhere; } .cp-steps code { font-size: 13px; letter-spacing: -.02em; } .cp-steps span a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); }
 @media (min-width: 1001px) { .cp-plat:has(> :nth-child(5):last-child) { grid-template-columns: repeat(6, 1fr); } .cp-plat:has(> :nth-child(5):last-child) > li { grid-column: span 2; } .cp-plat:has(> :nth-child(5):last-child) > :nth-child(n + 4) { grid-column: span 3; } }
-.cp-plat .go { align-self: flex-start; margin-top: auto; padding-top: 20px; font-size: 16px; font-weight: 560; } .cp-plat .go:hover { color: var(--co-ink); }
+.cp-plat .go { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin-top: auto; padding-top: 20px; font-size: 16px; font-weight: 560; } .cp-plat .go .ic { width: 16px; height: 16px; transition: translate .15s, color .15s; } .cp-plat .go:is(:hover, :focus-visible) .ic { translate: 3px 0; color: var(--co); }
 
 /* Rows that open another page */
 .cp-list { overflow: hidden; border-radius: var(--r); background: var(--raise); box-shadow: var(--sh-card); }
@@ -93,11 +96,11 @@ a.tx { text-decoration: underline; text-underline-offset: 3px; text-decoration-c
 .pg p { margin-top: 18px; color: var(--ink-2); font-size: 18px; line-height: 1.6; } .pg h1 + p { margin-top: 32px; } .pg .lede { color: var(--ink); font-size: 20px; line-height: 1.5; } .pg .stamp { color: var(--ink-3); font-size: 15px; }
 .pg :is(p, dd, ul.bul, .fold) a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); } .pg :is(p, dd, ul.bul, .fold) a:hover { text-decoration-color: currentColor; }
 .pg ul.bul { display: grid; gap: 14px; margin-top: 20px; padding-left: 20px; list-style: disc; color: var(--ink-2); font-size: 18px; line-height: 1.6; } .pg ul.bul li::marker { color: var(--ink-3); } .pg ul.bul strong { color: var(--ink); font-weight: 600; }
-.pg > ul:not(.bul) { margin-top: 32px; padding: 8px 28px; border-radius: var(--r); background: var(--raise); box-shadow: var(--sh-card); }
+.pg > ul:not(.bul) { margin-top: 32px; padding: 8px 32px; border-radius: var(--r); background: var(--raise); box-shadow: var(--sh-card); }
 .pg > ul:not(.bul) li + li { background: linear-gradient(var(--hair), var(--hair)) top/100% 1px no-repeat; }
 .pg > ul:not(.bul) a { display: flex; justify-content: space-between; align-items: center; gap: 4px 24px; padding: 17px 0; font-weight: 500; transition: color .15s; } .pg > ul:not(.bul) a span { color: var(--ink-3); font-size: 16px; font-weight: 400; text-align: right; } .pg > ul:not(.bul) a:hover { color: var(--co-ink); }
 .pg .faq { max-width: none; margin: 24px 0 0; } .pg .fold-b p { margin: 0; font-size: 17px; } .pg .fold-b p + p { margin-top: 12px; } .pg .fold-b ol { display: grid; gap: 8px; padding-left: 20px; list-style: decimal; }
-.pg dl.facts { margin-top: 24px; padding: 8px 28px; border-radius: var(--r); background: var(--raise); box-shadow: var(--sh-card); } .pg dl.facts div { display: flex; justify-content: space-between; gap: 24px; padding: 15px 0; } .pg dl.facts div + div { background: linear-gradient(var(--hair), var(--hair)) top/100% 1px no-repeat; } .pg dt { flex: none; color: var(--ink-3); } .pg dd { text-align: right; }
+.pg dl.facts { margin-top: 24px; padding: 8px 32px; border-radius: var(--r); background: var(--raise); box-shadow: var(--sh-card); } .pg dl.facts div { display: flex; justify-content: space-between; gap: 24px; padding: 15px 0; } .pg dl.facts div + div { background: linear-gradient(var(--hair), var(--hair)) top/100% 1px no-repeat; } .pg dt { flex: none; color: var(--ink-3); } .pg dd { text-align: right; }
 .pg .copyable { margin-top: 12px; padding: 22px 26px; border-radius: 18px; background: var(--soft); box-shadow: var(--sh-well); color: var(--ink); font-size: 17px; white-space: pre-line; user-select: all; }
 .pg .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--gap); margin-top: 24px; } .pg .shots.pad { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); } .pg :is(.shots, .cover) img { width: 100%; border-radius: 16px; box-shadow: var(--sh-win); } .pg .cover { margin-top: 36px; }
 .pg .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 24px; } .pg .swatches div { padding: 74px 14px 14px; border-radius: 16px; box-shadow: var(--edge); font-size: 15px; font-weight: 500; } .pg .swatches span { display: block; font-weight: 400; }
@@ -105,19 +108,18 @@ a.tx { text-decoration: underline; text-underline-offset: 3px; text-decoration-c
 /* The method page, laid out like a short paper */
 .paper { max-width: 960px; margin-inline: auto; padding-block: clamp(48px, 6vw, 88px) var(--sec); }
 .paper-top { text-align: center; } .paper-kick, .paper-by { color: var(--ink-3); font-size: 16px; } .paper-top h1 { max-width: 15em; margin: 12px auto 20px; font-size: clamp(36px, 4.8vw, 60px); }
-.paper section { margin-top: 72px; } .paper h2 { font-size: clamp(26px, 2.6vw, 32px); } .paper h2 span { margin-right: 14px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.paper section { margin-top: 72px; } .paper h2 { font-size: clamp(26px, 2.6vw, 32px); } .paper h2:has(> span) { display: grid; grid-template-columns: auto 1fr; column-gap: 14px; } .paper h2 span { color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .paper section > p { max-width: 720px; margin-top: 16px; color: var(--ink-2); font-size: 18px; line-height: 1.6; }
 .paper :is(section > p, .paper-by, li, td) a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); } .paper a:hover { text-decoration-color: currentColor; }
 .paper .paper-abs { margin-top: 48px; padding: 32px; border-radius: var(--r); background: var(--raise); box-shadow: var(--sh-card); } .paper .paper-abs h2 { font-size: 22px; } .paper .paper-abs p { max-width: none; }
 .paper .cp-tbl { margin-top: 28px; }
-.paper-list { display: grid; gap: 14px; max-width: 760px; margin-top: 22px; color: var(--ink-2); font-size: 17px; line-height: 1.55; } .paper-list b { color: var(--ink); font-weight: 600; }
-.paper ol:is(.paper-list, .paper-steps) { counter-reset: p; } .paper ol:is(.paper-list, .paper-steps) > li { counter-increment: p; position: relative; padding-left: 50px; } .paper ol:is(.paper-list, .paper-steps) > li::before { content: counter(p); position: absolute; left: 0; top: -2px; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: linear-gradient(#fff, #faf8f4); box-shadow: var(--sh-key); font-size: 14px; font-weight: 600; color: var(--ink); }
+.paper-list { display: grid; gap: 20px; max-width: 760px; margin-top: 22px; color: var(--ink-2); font-size: 17px; line-height: 1.55; } .paper-list b { color: var(--ink); font-weight: 600; }
+.paper ol:is(.paper-list, .paper-steps) { counter-reset: p; } .paper ol:is(.paper-list, .paper-steps) > li { min-height: 32px; counter-increment: p; position: relative; padding-left: 50px; } .paper ol:is(.paper-list, .paper-steps) > li::before { content: counter(p); position: absolute; left: 0; top: -2px; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: linear-gradient(#fff, #faf8f4); box-shadow: var(--sh-key); font-size: 14px; font-weight: 600; color: var(--ink); }
 .paper-steps { display: grid; gap: 24px; margin-top: 24px; } .paper-steps b { font-weight: 600; } .paper-steps span { display: block; margin-top: 4px; color: var(--ink-2); }
 .paper-steps code, .paper-code { display: block; margin-top: 10px; padding: 14px 18px; border-radius: 14px; background: var(--soft); box-shadow: var(--sh-well); font: 13.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; } .paper-code { margin-top: 20px; }
 .cp-tbl.num :is(th, td) { font-variant-numeric: tabular-nums; } .cp-tbl.num tbody th { width: 20%; }
 
 @media (max-width: 760px) {
-  .guide .hero .in > .facts { max-width: 100%; }
   .cp-two { grid-template-columns: minmax(0, 1fr); } .cp-card, :is(.cp-steps, .cp-plat) li { padding: 24px 22px; } .cp-list :is(a, li > div) { padding: 18px 22px; } .cp-list li + li { background-size: calc(100% - 44px) 1px; }
   .cp-shotw { margin-top: 36px; } .pg, .pg.wide { width: calc(100% - 40px); } .pg > ul:not(.bul), .pg dl.facts { padding: 4px 20px; } .pg > ul:not(.bul) a { flex-wrap: wrap; } .pg dl.facts div { flex-direction: column; gap: 2px; } .pg dd { text-align: left; } .paper .paper-abs { padding: 24px 22px; }
   /* Tables turn into stacked rows */
