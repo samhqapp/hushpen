@@ -319,7 +319,8 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         fun pack(id: String, name: String, recommended: Boolean = false) = Model(id, name, ModelKind.SPEECH, 33_500_000u, recommended, ModelStatus.MISSING)
         models.selectedModel.value = "tinyasr-en"
         models.models.value = listOf(pack("tinyasr-en", "TinyASR English", recommended = true), pack("tinyasr-fr", "TinyASR French"), model(ModelStatus.READY).copy(recommended = false))
-        show { ModelsScreen(modelsPage, SettingsViewModel(settings), actions.beforeDownload) { } }
+        val settingsPage = SettingsViewModel(settings)
+        show { ModelsScreen(modelsPage, settingsPage, actions.beforeDownload) { } }
         compose.onNodeWithTag("models.tinyasr-fr").assertDoesNotExist()
         compose.onNodeWithTag("models.packs").performScrollTo().performClick()
         compose.waitForIdle()
