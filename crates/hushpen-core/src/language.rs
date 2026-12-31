@@ -268,7 +268,8 @@ fn reads_as_another_language(sentence: &str) -> bool {
         .iter()
         .any(|word| word.starts_with(char::is_lowercase));
     // shortcut: a two-word foreign sentence such as "Bis morgen." can still pass,
-    // because English terms such as "iOS app" score as low. Retrain to tighten.
+    // because English terms such as "iOS app" score as low. Retrain the
+    // classifier if such a sentence gets rewritten.
     let limit = if words == 2 { -45 } else { -25 };
     words >= 2 && !name && evidence(&sentence).score <= limit
 }
