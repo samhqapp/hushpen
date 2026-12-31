@@ -35,7 +35,7 @@ window.PLACE = (rows, high) => {
     return String(Math.min(3, all.indexOf(s[i]) + 1));
   });
 };
-window.PLACES = '<p class="pl note"><span data-p="1">First</span><span data-p="2">Second</span><span data-p="3">Third or lower</span><span data-p="x">Behind every rival, or no result</span><span class="pl-s">Strong colors are Hushpen, soft colors are other apps.</span></p>';
+window.PLACES = '<p class="pl note"><span data-p="1">First</span><span data-p="2">Second</span><span data-p="3">Third or lower</span><span data-p="x">Behind every model on the other side, or no result</span><span class="pl-s">Strong colors are Hushpen, soft colors are other apps.</span></p>';
 // Every table with bars, column by column. In a table of one app per column, row by row.
 document.querySelectorAll('.bd table, .cp-tbl:has(.br) table').forEach((t) => {
   const across = !!t.closest('.cp-tbl'), rows = [...t.tBodies[0].rows], cells = rows.map((r) => [...r.querySelectorAll('td')]);
