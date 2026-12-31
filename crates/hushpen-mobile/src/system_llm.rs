@@ -263,7 +263,11 @@ impl SystemCleanup {
             return editor.run(rule, tuned, local_watch);
         }
         let ask = self.ask(watch, rule.clone(), tuned.prompt.clone());
-        Ok(match self.invoke(timeout, watch, ask) {
+        let answer = self.invoke(timeout, watch, ask);
+        if watch.cancelled() {
+            return Ok(result(rule, Outcome::Timeout));
+        }
+        Ok(match answer {
             Ok(Some(Ok(output))) => match guard::check(&rule, &output) {
                 Ok(text) => result(text, Outcome::Used),
                 Err(_) => result(rule, Outcome::GuardRejected),
@@ -625,6 +629,33 @@ mod tests {
         }
         assert!(!cleanup.busy.load(Ordering::Acquire));
         assert_eq!(cleanup.clean("hello there".into()).unwrap().outcome, "used");
+    }
+
+    /// The cancel and the answer of a fast check can arrive in one wait, so the answer wins it.
+    #[test]
+    fn a_cancel_during_a_fast_check_is_a_timeout() {
+        #[derive(Default)]
+        struct Cancelling(Mutex<Option<Arc<SystemCleanup>>>);
+        impl SystemLlm for Cancelling {
+            fn available(&self) -> bool {
+                // Long enough for the caller to be waiting, and well within one wait.
+                std::thread::sleep(Duration::from_millis(20));
+                if let Some(cleanup) = lock(&self.0).take() {
+                    cleanup.cancel();
+                }
+                true
+            }
+            fn cleanup(&self, _: String, _: String) -> Result<String, MobileError> {
+                unreachable!("cancelled")
+            }
+        }
+        let model = Arc::new(Cancelling::default());
+        let cleanup = SystemCleanup::new(Arc::clone(&model) as Arc<dyn SystemLlm>);
+        *lock(&model.0) = Some(Arc::clone(&cleanup));
+        assert_eq!(
+            cleanup.clean("hello there".into()).unwrap().outcome,
+            "timeout"
+        );
     }
 
     #[test]
