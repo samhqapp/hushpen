@@ -554,6 +554,8 @@ impl Scene {
     pub fn all() -> Vec<Scene> {
         let mut scenes = Self::shell_and_onboarding();
         scenes.extend(Self::views());
+        // Only the test of Home captures it.
+        scenes.push(Scene::HomeRecent);
         scenes
     }
 
