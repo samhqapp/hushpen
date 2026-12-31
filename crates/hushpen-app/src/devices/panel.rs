@@ -382,7 +382,7 @@ fn route_section(
     cx: &App,
 ) -> AnyElement {
     let (key, title, ids) = match kind {
-        ModelKind::Speech => ("speech", "Speech to Text", &state.settings.routes.speech),
+        ModelKind::Speech => ("speech", "Speech to text", &state.settings.routes.speech),
         ModelKind::Cleanup => ("cleanup", "Text cleanup", &state.settings.routes.cleanup),
     };
     let route = Route::new(ids.clone(), state.settings.no_local_models);
@@ -1115,9 +1115,9 @@ fn row_menu(
             Action::Top(_) => ("top", "Move to top"),
             Action::Up(_) => ("up", "Move up"),
             Action::Down(_) => ("down", "Move down"),
-            Action::Add(ModelKind::Speech) => ("addSpeech", "Add to Speech to Text"),
+            Action::Add(ModelKind::Speech) => ("addSpeech", "Add to Speech to text"),
             Action::Add(ModelKind::Cleanup) => ("addCleanup", "Add to Text cleanup"),
-            Action::Remove(ModelKind::Speech) => ("removeSpeech", "Remove from Speech to Text"),
+            Action::Remove(ModelKind::Speech) => ("removeSpeech", "Remove from Speech to text"),
             Action::Remove(ModelKind::Cleanup) => ("removeCleanup", "Remove from Text cleanup"),
             Action::Both => ("both", "Add to both"),
             Action::SetNoLocal(true) => ("disableLocal", "Disable models on this computer"),

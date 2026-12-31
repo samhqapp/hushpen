@@ -20,7 +20,7 @@ use hushpen_store::history::{Row, Segment};
 use std::rc::Rc;
 
 /// The width of the buttons whose label changes: Copy, Copied, Play and Pause.
-const SWAP_WIDTH: f32 = 90.0;
+const SWAP_WIDTH: f32 = 86.0;
 const VERSION_WIDTH: f32 = 72.0;
 
 /// One text of a transcript on its way from the voice to the final words.
@@ -423,12 +423,10 @@ fn buttons(
             history.toggle_export_menu(cx);
         }),
     );
-    let delete = ui::wide_button(
+    let delete = ui::button(
         palette,
         hook::id("history", "delete"),
         "Delete",
-        IconName::Trash,
-        0.0,
         Kind::Plain,
         Some(&focus.delete),
         true,
@@ -441,7 +439,8 @@ fn buttons(
         .test_support()
         .flex()
         .flex_wrap()
-        .gap(px(space::SM))
+        // They stand on one line in the window of the default size.
+        .gap(px(space::XS + space::XXS))
         .w_full()
         .child(copy)
         .children(play)

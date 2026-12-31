@@ -464,6 +464,12 @@ pub const SECONDARY: TextToken = TextToken {
     weight: 400.0,
     line_height: 1.3,
 };
+/// The second line of a dense list. No text of the app is smaller.
+pub const SMALL: TextToken = TextToken {
+    size: 11.0,
+    weight: 400.0,
+    line_height: 1.3,
+};
 
 /// The room above and below a tight line that its letters may use. At 13 px, "g" and "y" reach
 /// 1.4 px under a line as high as the type.
@@ -968,6 +974,7 @@ mod tests {
             ("body", BODY),
             ("button", BUTTON),
             ("secondary", SECONDARY),
+            ("small", SMALL),
         ] {
             let block: Vec<&str> = design
                 .lines()

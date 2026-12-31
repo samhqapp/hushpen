@@ -246,7 +246,7 @@ struct Part {
 
 impl Part {
     fn ticking(&self, now: u64) -> bool {
-        self.middle == Middle::Tick && self.tick(now) < 1.0
+        matches!(self.middle, Middle::Tick(_)) && self.tick(now) < 1.0
     }
 
     fn tick(&self, now: u64) -> f32 {
@@ -452,7 +452,7 @@ impl Motion {
         }
         self.morph = None;
         // The everyday end: the bars become the tick, so nothing fades.
-        let folds = was_wave && look.middle == Middle::Tick && wave.is_some();
+        let folds = was_wave && matches!(look.middle, Middle::Tick(_)) && wave.is_some();
         if folds {
             self.parts.pop();
         }

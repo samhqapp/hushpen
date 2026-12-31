@@ -922,7 +922,7 @@ fn seed_history(storage: &Storage) {
             kind: "dictation".into(),
             status: "completed".into(),
             duration_ms: 2_000 + index as i64 * 700,
-            model_id: Some("base".into()),
+            model_id: Some("base-q5_1".into()),
             language_detected: Some("en".into()),
             raw_text: Some(format!("{} um", text.to_lowercase())),
             rule_text: Some((*text).to_owned()),

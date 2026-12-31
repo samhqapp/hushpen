@@ -340,10 +340,18 @@ fn every_state_has_a_way_to_close_it_and_one_thing_to_do() {
 
 #[test]
 fn a_dictation_that_went_in_shows_a_tick_and_everything_else_says_what_happened() {
-    for said in ["Pasted", "Copied"] {
-        for state in [BarState::Result, BarState::Undo] {
-            assert_eq!(look(&line(state, said, 0.0)).middle, Middle::Tick);
-        }
+    for state in [BarState::Result, BarState::Undo] {
+        let pasted = line(state, "Pasted", 0.0);
+        assert_eq!(look(&pasted).middle, Middle::Tick(None));
+        // Nothing went into the app, so the person has to know.
+        let copied = line(state, "Copied", 41.0);
+        let word = Some(("Copied".to_owned(), 41.0));
+        assert_eq!(look(&copied).middle, Middle::Tick(word));
+        assert_eq!(copied.lines(), ["Copied"]);
+        assert_eq!(
+            size_of(&copied).0,
+            (2.0 * ROUND_END + TICK_WIDTH + TICK_GAP + 41.0).ceil()
+        );
     }
     for (state, tone) in [
         (BarState::Error, color::STATUS_ERROR),

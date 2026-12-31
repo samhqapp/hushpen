@@ -278,8 +278,8 @@ fn facts(
     };
     let serves = device.device.serves;
     let runs = match (serves.speech, serves.cleanup) {
-        (true, true) => "Speech to Text and Text cleanup",
-        (true, false) => "Speech to Text",
+        (true, true) => "Speech to text and Text cleanup",
+        (true, false) => "Speech to text",
         (false, true) => "Text cleanup",
         (false, false) => "Nothing yet",
     };

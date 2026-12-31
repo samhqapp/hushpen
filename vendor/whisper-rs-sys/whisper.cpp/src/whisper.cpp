@@ -6,6 +6,7 @@
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "hushpen-abort.h"
+#include "hushpen-vad.h"
 
 #ifdef WHISPER_USE_COREML
 #include "coreml/whisper-encoder.h"
@@ -4547,6 +4548,10 @@ struct whisper_vad_context {
     struct ggml_tensor * h_state;
     struct ggml_tensor * c_state;
     std::vector<float>   probs;
+
+    // Hushpen: runs in place of the graph when it knows the shapes of the model.
+    hushpen_vad fast;
+    bool        use_fast = false;
 };
 
 struct whisper_vad_context_params whisper_vad_default_context_params(void) {
@@ -5209,11 +5214,24 @@ struct whisper_vad_context * whisper_vad_init_with_params(
         return nullptr;
     }
 
+    vctx->use_fast = model.n_loaded > 0
+        && hushpen_vad::supports(model.stft_forward_basis, model.lstm_ih_weight, vctx->n_window);
+    if (vctx->use_fast) {
+        vctx->fast.set_basis(model.stft_forward_basis);
+        vctx->fast.set_conv(0, model.encoder_0_weight, model.encoder_0_bias);
+        vctx->fast.set_conv(1, model.encoder_1_weight, model.encoder_1_bias);
+        vctx->fast.set_conv(2, model.encoder_2_weight, model.encoder_2_bias);
+        vctx->fast.set_conv(3, model.encoder_3_weight, model.encoder_3_bias);
+        vctx->fast.set_lstm(model.lstm_ih_weight, model.lstm_ih_bias, model.lstm_hh_weight, model.lstm_hh_bias);
+        vctx->fast.set_final(model.final_conv_weight, model.final_conv_bias);
+    }
+
     return vctx;
 }
 
 void whisper_vad_reset_state(whisper_vad_context * vctx) {
     ggml_backend_buffer_clear(vctx->buffer, 0);
+    vctx->fast.reset();
 }
 
 static bool whisper_vad_detect_speech_with_abort(
@@ -5276,6 +5294,11 @@ static bool whisper_vad_detect_speech_with_abort(
             // Copy current frame samples to the window.
             const int samples_to_copy = std::min(idx_end - idx_start, vctx->n_window);
             std::copy(samples + idx_start, samples + idx_start + samples_to_copy, window.begin());
+        }
+
+        if (vctx->use_fast) {
+            vctx->probs[i] = vctx->fast.next(window.data());
+            continue;
         }
 
         // Set the frame tensor data with the samples.

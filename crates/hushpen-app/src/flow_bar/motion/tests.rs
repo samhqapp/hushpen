@@ -58,6 +58,7 @@ fn looks() -> Vec<(&'static str, Props)> {
         ("preparing", preparing),
         ("reading", reading),
         ("pasted", with_text(BarState::Result, "Pasted", 0.0)),
+        ("copied", with_text(BarState::Result, "Copied", 41.0)),
         ("undo", with_text(BarState::Undo, "Pasted", 0.0)),
         ("cancelled", cancelled.clone()),
         (
@@ -241,9 +242,9 @@ fn no_jump(name: &str, last: &Props, frame: &Props) {
             layers
                 .middles
                 .iter()
-                .any(|layer| layer.middle == Middle::Tick && layer.bars.is_some())
+                .any(|layer| matches!(layer.middle, Middle::Tick(_)) && layer.bars.is_some())
         };
-        if folds(&b) && matches!(layer.middle, Middle::Wave | Middle::Tick) {
+        if folds(&b) && matches!(layer.middle, Middle::Wave | Middle::Tick(_)) {
             continue;
         }
         let step = (opacity(&a, &layer.middle) - opacity(&b, &layer.middle)).abs();
@@ -375,7 +376,7 @@ fn the_wave_folds_into_the_tick() {
     let frames = run(&mut motion, now + 1, 50, &pasted, true, Mode::Full);
     let first = parts(&frames[0].1).middles;
     assert_eq!(first.len(), 1, "the tick takes the place of the wave");
-    assert_eq!(first[0].middle, Middle::Tick);
+    assert_eq!(first[0].middle, Middle::Tick(None));
     assert_eq!(first[0].alpha, 1.0);
     assert_eq!(first[0].bars.as_ref(), Some(&worked));
     let mut done = 0.0;

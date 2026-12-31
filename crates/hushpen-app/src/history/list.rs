@@ -13,7 +13,7 @@ use std::time::Instant;
 /// The height of one suggestion strip under a row: its line, and its buttons.
 pub const STRIP_HEIGHT: f32 = 80.0;
 /// The height of the day above its first row.
-pub const HEADING_HEIGHT: f32 = 34.0;
+pub const HEADING_HEIGHT: f32 = 28.0;
 
 /// What the user said to a suggestion strip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -13,12 +13,15 @@
   title with no line under it. The app icon and the version are at the top of the
   sidebar.
 - **The pill answers in the wave.** Working, done, undo and errors now show in the
-  same place as your voice, and one state fades into the next.
+  same place as your voice, and one state fades into the next. When the text is
+  only copied, the pill says "Copied" beside the green tick.
 - **Home starts with your numbers and the full year.** Below them are the quick
   settings and your last dictations.
 - **History shows the list and the text side by side**, with every stage we
   measured under the text: how long you waited, speech to text, cleanup, the
   network, the models, the kind of microphone and what ran them.
+- **The microphone of your computer is called "Built-in"** in every list, in place
+  of its long name.
 - **Save a timing report from History.** It has numbers and model names only, no
   text, sound, app names or dates. You read it first, then save it as a file or
   open a GitHub issue with it filled in. Hushpen never sends it by itself.
@@ -31,6 +34,11 @@
   take about a third of a second and settle softly. Hover fills, icons and
   notices fade instead of jumping, and a closed sheet fades out. Buttons still
   answer at once, and Reduce Motion still turns all of it off.
+
+### Faster
+
+- **Hushpen P transcribes files faster on a Mac,** with the same words and less
+  memory. A 30 minute file took 11.7 seconds instead of 18.8 in our test.
 
 ### Fixed
 

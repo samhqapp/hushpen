@@ -852,7 +852,7 @@ mod search_tests {
             shown(cx, &rig, "kokoro zebra").is_empty(),
             "every word must match"
         );
-        assert_eq!(shown(cx, &rig, "Speech to Text"), ["base", "large"]);
+        assert_eq!(shown(cx, &rig, "Speech to text"), ["base", "large"]);
         assert_eq!(
             shown(cx, &rig, "speech recognition"),
             ["base", "large"],

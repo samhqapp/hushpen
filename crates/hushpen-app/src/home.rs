@@ -643,6 +643,7 @@ impl Home {
         ui::group_frame(hook::id("home", "recent"), palette)
             .flex_1()
             .min_w_0()
+            .pb(px(ui::CARD_END))
             .child(ui::card_head(
                 palette,
                 hook::id("home", "recent.heading"),

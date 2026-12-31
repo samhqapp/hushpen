@@ -2,7 +2,8 @@
 //! each state from plain data and the live bar builds the same props from the pipeline.
 //!
 //! The wave is the answer. While all is well the pill shows no words: the wave folds into a
-//! green tick. Words come only when something needs the person. Then a cross closes the pill at
+//! green tick. Text that was copied and not pasted has the word beside the tick, since the person
+//! has to paste it. Other words come only when something needs the person. Then a cross closes the pill at
 //! the left, one round button acts at the right, and the words take the color of what happened.
 //! [`look`] says which parts a state has, and [`super::motion`] moves one look into the next.
 
@@ -20,7 +21,7 @@ use gpui_kit::{
     point, px, rgb, svg,
 };
 pub use hushpen_core::flow_bar::CANCELLED_TEXT;
-use hushpen_core::flow_bar::{Ask, BarState, bar_heights};
+use hushpen_core::flow_bar::{Ask, BarState, bar_heights, result_text};
 
 const HEIGHT: f32 = 28.0;
 pub const IDLE_SIZE: (f32, f32) = (67.0, 22.0);
@@ -51,6 +52,9 @@ const PINCH: [f32; 3] = [0.70, 0.85, 0.95];
 const TICK_SIZE: f32 = 18.0;
 const TICK_LINE: f32 = 2.6;
 const TICK: [(f32, f32); 3] = [(4.0, 12.5), (9.0, 17.5), (20.0, 6.5)];
+/// How wide the drawn tick is, and the gap to a word beside it.
+const TICK_WIDTH: f32 = (TICK[2].0 - TICK[0].0) * TICK_SIZE / 24.0;
+const TICK_GAP: f32 = 6.0;
 /// The height of the bars once they have run together into one dot.
 const FOLDED: f32 = 2.6;
 pub const UNDO_LABEL: &str = "Undo paste";
@@ -169,6 +173,11 @@ impl Props {
         }
     }
 
+    /// The words are on the clipboard and in no app, which the pill has to say.
+    fn only_copied(&self) -> bool {
+        self.message == result_text(true)
+    }
+
     /// What the button at the right does, for the states whose words name it.
     fn hover_text(&self) -> Option<&'static str> {
         match self.state {
@@ -187,6 +196,7 @@ impl Props {
         match self.state {
             BarState::Listening if !self.message.is_empty() => vec![&self.message],
             BarState::Transcribing if self.preparing() => vec![self.working_text()],
+            BarState::Result | BarState::Undo if self.only_copied() => vec![&self.message],
             BarState::Idle
             | BarState::Listening
             | BarState::Transcribing
@@ -216,8 +226,8 @@ pub enum Middle {
     Busy(String),
     /// The newest words of a dictation that shows them.
     Live(String),
-    /// All is well.
-    Tick,
+    /// All is well. The word beside it and how wide it is, for a text that was only copied.
+    Tick(Option<(String, f32)>),
     Words {
         text: String,
         tone: u32,
@@ -245,6 +255,8 @@ impl Middle {
                     && over == next_over
                     && (text == next_text || *of == Ask::RECORDING_KEY)
             }
+            // With a word beside it the tick stands in another place.
+            (Middle::Tick(word), Middle::Tick(next_word)) => word.is_some() == next_word.is_some(),
             _ => std::mem::discriminant(self) == std::mem::discriminant(next),
         }
     }
@@ -294,6 +306,12 @@ pub fn look(props: &Props) -> Look {
             over: false,
         },
     };
+    let tick = || {
+        let word = props
+            .only_copied()
+            .then(|| (props.message.clone(), props.text_width));
+        Middle::Tick(word)
+    };
     let (left, middle, right) = match props.state {
         BarState::Idle => (None, Middle::Idle, None),
         BarState::Listening => (
@@ -319,8 +337,8 @@ pub fn look(props: &Props) -> Look {
             Middle::Wave,
             (props.reading() && props.hover).then_some(Round::Stop),
         ),
-        BarState::Result => (Some(Round::Close), Middle::Tick, Some(Round::History)),
-        BarState::Undo => (Some(Round::Close), Middle::Tick, Some(Round::Undo)),
+        BarState::Result => (Some(Round::Close), tick(), Some(Round::History)),
+        BarState::Undo => (Some(Round::Close), tick(), Some(Round::Undo)),
         BarState::Cancelled => (
             Some(Round::Close),
             words(color::TEXT_PRIMARY),
@@ -483,7 +501,8 @@ pub fn size_of(props: &Props) -> (f32, f32) {
         Middle::Idle => return IDLE_SIZE,
         // Never from the words: they change on every partial, and the pill must not.
         _ if props.live && props.state == BarState::Listening => MAX_WIDTH,
-        Middle::Wave | Middle::Tick | Middle::Live(_) => 0.0,
+        Middle::Wave | Middle::Tick(None) | Middle::Live(_) => 0.0,
+        Middle::Tick(Some(_)) => 2.0 * ROUND_END + TICK_WIDTH + TICK_GAP + line,
         Middle::Busy(_) => busy_lead() + line + size::INSET,
         Middle::Words { .. } => 2.0 * ROUND_END + line,
     };
@@ -749,7 +768,7 @@ fn middle(props: &Props, layer: &Layer, stays: bool) -> Div {
                 .role(Role::Status)
                 .aria_label(text.clone()),
         ),
-        Middle::Tick => area.child(tick(&props.message, layer, stays)),
+        Middle::Tick(word) => area.child(tick(&props.message, word.clone(), layer, stays)),
         Middle::Words { text, tone, .. } => area
             .px(px(ROUND_END))
             .child(line(text, *tone, layer.room, stays)),
@@ -908,12 +927,29 @@ pub fn fold(done: f32, from_bars: bool) -> (f32, f32) {
     }
 }
 
-/// The answer that needs no words: the bars run together into one dot, and the tick grows out
-/// of it. Its label says "Pasted" or "Copied".
-fn tick(said: &str, layer: &Layer, stays: bool) -> AnyElement {
+/// The answer: the bars run together into one dot, and the tick grows out of it. Its label says
+/// "Pasted" or "Copied". With a `word` the dot moves to the left as it forms, and the word comes
+/// beside the tick, so the two stand in the middle together.
+fn tick(said: &str, word: Option<(String, f32)>, layer: &Layer, stays: bool) -> AnyElement {
     let bars = layer.bars.clone();
     let (folded, drawn) = fold(layer.done, bars.is_some());
+    let aside = word
+        .as_ref()
+        .map_or(0.0, |(_, width)| (TICK_GAP + width) / 2.0);
+    let word = word.map(|(text, width)| {
+        div()
+            .absolute()
+            .top_0()
+            .left(px((working::width() + TICK_WIDTH) / 2.0 - aside + TICK_GAP))
+            .h(px(HEIGHT))
+            .flex()
+            .items_center()
+            .opacity(drawn)
+            // One point more than measured, so rounding never cuts the word.
+            .child(line_look(&text, color::TEXT_PRIMARY, width.ceil() + 1.0))
+    });
     let area = div()
+        .relative()
         .flex_none()
         .w(px(working::width()))
         .h(px(HEIGHT))
@@ -922,16 +958,19 @@ fn tick(said: &str, layer: &Layer, stays: bool) -> AnyElement {
                 |_, _, _| (),
                 move |area, _, window, _| {
                     let green = rgb(color::STATUS_SUCCESS);
+                    let mut origin = area.origin;
+                    origin.x -= px(aside * folded);
                     if let Some(bars) = bars.filter(|_| folded < 0.97) {
-                        paint_fold(area.origin, &bars, folded, window);
+                        paint_fold(origin, &bars, folded, window);
                     }
-                    if let Some(path) = tick_path(area.origin, drawn) {
+                    if let Some(path) = tick_path(origin, drawn) {
                         window.paint_path(path, green);
                     }
                 },
             )
             .size_full(),
-        );
+        )
+        .children(word);
     if !stays {
         return area.into_any_element();
     }
