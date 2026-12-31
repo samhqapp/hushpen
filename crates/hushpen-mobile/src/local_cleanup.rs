@@ -2,7 +2,7 @@ use crate::cancels::{Cancels, Watch};
 use crate::clean_pieces::{PART_CHARS, PIECE_CHARS, clean_pieces, in_pieces};
 use crate::system_llm::{edit_max_tokens, edited, result, rule_text, tuned};
 use crate::{CleanupOptions, CleanupResult, MobileError, lock};
-use hushpen_core::catalog::{self, LLM_EDIT, ModelKind};
+use hushpen_core::catalog::{self, LLM_CLEANUP, LLM_EDIT, ModelKind};
 use hushpen_core::cleanup::{guard, outcome::Outcome};
 use hushpen_core::error::LLM_PROMPT_TOO_LONG;
 use hushpen_core::idle::Idle;
@@ -127,7 +127,7 @@ impl LocalCleanup {
         let tuned = Tuned::built_in(options.profile()?);
         let _loaded = self.stay_loaded();
         let watch = self.watch();
-        let english = self.english_text(&raw, options.selected_text);
+        let english = options.english(&raw, Some(self));
         clean_pieces(&raw, &options, |piece| {
             self.run(piece.to_owned(), &tuned, watch, english)
         })
@@ -141,10 +141,11 @@ impl LocalCleanup {
             && catalog::plain_correction(&tuned, "en"))
     }
 
-    /// Whether the chosen model is the English-only editor and `text` reads as another language,
+    /// Whether the chosen model only reads English and `text` reads as another language,
     /// so that a selected text that was not cleaned can say why.
     pub fn other_language(&self, text: String) -> bool {
-        lock(&self.model).as_deref() == Some(LLM_EDIT) && !language::reads_as_english(&text)
+        let english_only = matches!(lock(&self.model).as_deref(), Some(LLM_EDIT | LLM_CLEANUP));
+        english_only && !language::reads_as_english(&text)
     }
 
     /// Ends the cleanup that runs now, with the outcome `timeout`. It also ends one that still
@@ -336,6 +337,9 @@ impl LocalCleanup {
     /// can do the job.
     fn model_for(&self, cleanup: Option<(&Tuned, bool)>) -> Option<String> {
         let id = lock(&self.model).clone()?;
+        if id == LLM_CLEANUP {
+            return cleanup?.1.then_some(id);
+        }
         if id != LLM_EDIT {
             return Some(id);
         }
@@ -640,6 +644,7 @@ mod tests {
             spoken_punctuation: false,
             profile: "general".into(),
             selected_text: false,
+            language: String::new(),
         }
     }
 
@@ -873,6 +878,54 @@ mod tests {
     }
 
     #[test]
+    fn language_belongs_to_one_recording_and_never_to_a_selection() {
+        let mut request = options();
+        request.language = "de".into();
+        assert!(!request.english("Sounds good.", None));
+        request.selected_text = true;
+        assert!(request.english("Sounds good.", None));
+        request.language = "en".into();
+        assert!(!request.english("Er will so was.", None));
+        request.selected_text = false;
+        assert!(request.english("Let me in.", None));
+    }
+
+    #[test]
+    fn direct_s1_mini_checks_dictation_and_selection_before_running() {
+        let (_folder, local, jobs) = phone(Duration::ZERO);
+        let german = "Er will so was.";
+        assert!(local.other_language(german.into()));
+        for selected_text in [true, false] {
+            let options = CleanupOptions {
+                selected_text,
+                ..options()
+            };
+            let done = local.clean_with(german.into(), options).unwrap();
+            assert_ne!(done.outcome, "used");
+        }
+        local.set_english(false);
+        assert_eq!(
+            local
+                .clean_with("Sounds good.".into(), options())
+                .unwrap()
+                .outcome,
+            "unavailable"
+        );
+        assert_eq!(jobs.load(Ordering::Acquire), 0);
+        let text = "Please send me teh report before noon.";
+        assert!(!local.other_language(text.into()));
+        let selected = CleanupOptions {
+            selected_text: true,
+            ..options()
+        };
+        assert_eq!(
+            local.clean_with(text.into(), selected).unwrap().outcome,
+            "used"
+        );
+        assert_eq!(jobs.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
     fn kirinki_reads_the_language_from_the_words() {
         let (_folder, local, _) = kirinki_phone();
         let general = Tuned::built_in(Profile::General);
@@ -957,6 +1010,20 @@ mod tests {
         }
         let beside = system.clean_with("er ist am see".into(), options());
         assert_eq!(beside.unwrap().text, "Ist am see.!");
+        // Ambiguous raw input becomes unmistakably English after dropping "er".
+        // Both paths would run the local model if they tested the rule text.
+        let raw = "er sounds good";
+        let ruled = options().rule_text(raw).unwrap();
+        assert!(!language::reads_as_english(raw));
+        assert!(language::reads_as_english(&ruled), "{ruled}");
+        assert_eq!(
+            local.clean_with(raw.into(), options()).unwrap().outcome,
+            "unavailable"
+        );
+        assert_eq!(
+            system.clean_with(raw.into(), options()).unwrap().text,
+            format!("{ruled}!")
+        );
         // A filler changes nothing for English.
         let said = local.clean_with("um, we should meet".into(), options());
         assert_eq!(said.unwrap().outcome, "used");
@@ -1021,6 +1088,7 @@ mod tests {
                     spoken_punctuation: false,
                     profile: "email".into(),
                     selected_text: false,
+                    language: String::new(),
                 },
             )
             .unwrap();

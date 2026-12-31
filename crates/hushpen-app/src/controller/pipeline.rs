@@ -67,7 +67,10 @@ pub(super) fn text_language(
     heard
         .into_iter()
         .chain([setting.to_owned()])
-        .find(|code| !matches!(code.as_str(), "" | "auto" | "und"))
+        .find(|code| {
+            !matches!(code.as_str(), "" | "auto" | "und")
+                && hushpen_core::language::auto_preferences(code).is_none()
+        })
         .or_else(|| {
             let entry = hushpen_core::catalog::embedded().whisper(speech_model);
             (entry.is_some_and(|entry| entry.languages == Languages::English)
@@ -1075,6 +1078,12 @@ mod tests {
         // A named language wins over the words.
         assert_eq!(text_language(Some("de".into()), "auto", "", "hello"), "de");
         assert_eq!(text_language(None, "fr", "", "hello"), "fr");
+        assert_eq!(text_language(None, "auto:de,en", "", "Call me back."), "en");
+        assert_eq!(
+            text_language(Some("en".into()), "de", "", "Let me in."),
+            "en"
+        );
+        assert_eq!(text_language(None, "en", "", "Let me in."), "en");
     }
 
     #[test]

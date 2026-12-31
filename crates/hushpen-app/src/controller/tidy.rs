@@ -139,14 +139,10 @@ impl Controller {
             return;
         }
         // A selection is written text: it gets a proofread, never the dictation profile's style.
-        // Nothing detects the language of written text: a fixed dictation language says it, but
-        // English only when the words do too, or an English model would rewrite another one.
-        let language = match pipeline::text_language(None, &self.language(), "", &text) {
-            code if code == "en" && !reads_as_english(&text) => String::new(),
-            code => code,
-        };
+        // The dictation setting says nothing about text selected in another app.
+        let language = if reads_as_english(&text) { "en" } else { "" };
         let cleaner = self.cleanup_cleaner(None).map(|mut cleaner| {
-            cleaner.set_language(&language);
+            cleaner.set_language(language);
             cleaner.set_profile(Tuned::selection());
             cleaner
         });

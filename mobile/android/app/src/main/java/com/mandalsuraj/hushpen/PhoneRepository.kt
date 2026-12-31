@@ -14,6 +14,7 @@ import com.mandalsuraj.hushpen.core.Dictionary
 import com.mandalsuraj.hushpen.core.DictionaryEntry
 import com.mandalsuraj.hushpen.core.DownloadProgress
 import com.mandalsuraj.hushpen.core.Engine
+import com.mandalsuraj.hushpen.core.Transcript
 import com.mandalsuraj.hushpen.core.History
 import com.mandalsuraj.hushpen.core.HistoryEntry
 import com.mandalsuraj.hushpen.core.ModelDetails
@@ -478,7 +479,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
-    suspend fun transcribe(wav: File): String = withContext(Dispatchers.IO) {
+    suspend fun transcribe(wav: File): String = transcript(wav).text
+
+    suspend fun transcript(wav: File): Transcript = withContext(Dispatchers.IO) {
         initialize()
         val model = mutableSelected.value
         val prompt = dictionary.prompt(model)
@@ -486,18 +489,18 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         val endpoint = mutableOnline.value.speechEndpoint()
         if (desktop != null) {
             lastModel = model
-            return@withContext turns.first { remoteClient.transcribe(desktop, wav.absolutePath, model, language(), prompt).text }
+            return@withContext turns.first { remoteClient.transcribe(desktop, wav.absolutePath, model, language(), prompt) }
         }
         if (endpoint != null) {
             lastModel = endpoint.model
-            return@withContext onlineTranscribe(endpoint, wav.absolutePath, language(), prompt).text
+            return@withContext onlineTranscribe(endpoint, wav.absolutePath, language(), prompt)
         }
         turns.use {
             currentCoroutineContext().ensureActive()
             loadSpeech(model)
             lastModel = model
             currentCoroutineContext().ensureActive()
-            engine.transcribeWith(wav.absolutePath, language(), prompt).text
+            engine.transcribeWith(wav.absolutePath, language(), prompt)
         }
     }
 
@@ -550,15 +553,15 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
-    suspend fun finishLive(job: ULong): String = withContext(Dispatchers.IO) {
+    suspend fun finishLive(job: ULong): Transcript = withContext(Dispatchers.IO) {
         try {
-            engine.finishLive(job).text
+            engine.finishLive(job)
         } finally {
             turns.live(false)
         }
     }
 
-    suspend fun cleanup(raw: String): String = withContext(Dispatchers.IO) {
+    suspend fun cleanup(raw: String, heard: String = ""): String = withContext(Dispatchers.IO) {
         initialize()
         dictionary.snippet(raw)?.let {
             lastOutcome = "off"
@@ -566,7 +569,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
         val prefs = mutableDictation.value
         val plan = presetStore.plan(prefs.profile)
-        val options = CleanupOptions(prefs.rules, prefs.spokenPunctuation, plan.profile)
+        val code = heard.takeUnless { it.isBlank() || it == "und" || it == DictationPrefs.AUTO }
+            ?: prefs.language
+        val options = CleanupOptions(prefs.rules, prefs.spokenPunctuation, plan.profile, language = code)
         val rules = { cleanTextPrompted(raw, null, options, "") }
         val desktop = mutableRemote.value.cleanupDesktop()
         val endpoint = mutableOnline.value.cleanupEndpoint()

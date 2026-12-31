@@ -441,15 +441,17 @@ final class PhoneRepository: @unchecked Sendable {
 
     /// One part of a longer recording. The model stays loaded for the next one, until `releaseSpeech`.
     func text(of part: Note.Part, in recording: URL, clean: Bool) async throws -> String {
-        let raw = try await Task.detached { [self] in
+        let transcript = try await Task.detached { [self] () throws -> Transcript? in
             let wav = FileManager.default.temporaryDirectory.appendingPathComponent("part-\(UUID().uuidString).wav")
             defer { try? FileManager.default.removeItem(at: wav) }
-            guard try Recording.cut(recording, part, to: wav) else { return "" }
-            return try heard(wav, keepLoaded: true).text
-        }.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard try Recording.cut(recording, part, to: wav) else { return nil }
+            return try heard(wav, keepLoaded: true)
+        }.value
+        guard let transcript else { return "" }
+        let raw = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return raw }
         guard clean else { return words.apply(text: raw) }
-        return (try? await cleanup(text: raw).text) ?? raw
+        return (try? await cleanup(text: raw, language: transcript.language).text) ?? raw
     }
 
     /// Frees a model that was loaded early for a dictation that ended without text.
@@ -471,7 +473,7 @@ final class PhoneRepository: @unchecked Sendable {
 
     /// Rules, then the chosen preset on the paired computer, the person's server or the phone, then their words.
     /// A computer or server that fails leaves the text of the rules.
-    func cleanup(text: String, keyboard: Bool = false) async throws -> CleanupResult {
+    func cleanup(text: String, keyboard: Bool = false, language: String = "") async throws -> CleanupResult {
         try await Task.detached { [self] in
             if let snippet = words.snippet(text: text) {
                 return CleanupResult(text: snippet, outcome: "off")
@@ -482,7 +484,7 @@ final class PhoneRepository: @unchecked Sendable {
                 chosen.preset = id
             }
             let plan = chosen.plan(builtIns: builtInPresets)
-            let options = CleanupOptions(rules: true, spokenPunctuation: true, profile: plan.profile)
+            let options = CleanupOptions(rules: true, spokenPunctuation: true, profile: plan.profile, language: language)
             func rules(_ outcome: String? = nil) throws -> CleanupResult {
                 var result = try cleanTextPrompted(raw: text, system: nil, options: options, prompt: "")
                 if let outcome { result.outcome = outcome }

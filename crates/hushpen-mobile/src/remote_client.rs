@@ -296,9 +296,10 @@ impl RemoteClient {
         prompt: String,
     ) -> Result<CleanupResult, MobileError> {
         let tuned = tuned(&options, prompt)?;
+        let english = options.english(&raw, None);
         let watch = self.cleanups.watch();
         clean_pieces(&raw, &options, |piece| {
-            Ok(self.clean_piece(&id, piece, &tuned, watch))
+            Ok(self.clean_piece(&id, piece, &tuned, watch, english))
         })
     }
 
@@ -312,10 +313,11 @@ impl RemoteClient {
         parts: Arc<dyn CleanupParts>,
     ) -> Result<CleanupResult, MobileError> {
         let tuned = tuned(&options, prompt)?;
+        let english = hushpen_core::language::reads_as_english(&raw);
         let watch = self.cleanups.watch();
         clean_parts(
             &raw,
-            |piece| Ok(self.clean_piece(&id, piece, &tuned, watch)),
+            |piece| Ok(self.clean_piece(&id, piece, &tuned, watch, english)),
             || watch.cancelled(),
             parts.as_ref(),
         )
@@ -466,9 +468,17 @@ impl RemoteClient {
         outcome
     }
 
-    fn clean_piece(&self, id: &str, piece: &str, tuned: &Tuned, watch: Watch<'_>) -> CleanupResult {
+    fn clean_piece(
+        &self,
+        id: &str,
+        piece: &str,
+        tuned: &Tuned,
+        watch: Watch<'_>,
+        english: bool,
+    ) -> CleanupResult {
         let rule = piece.to_owned();
-        let Some((file, family)) = model(false) else {
+        // Only the instruction-following model on the computer is multilingual.
+        let Some((file, family)) = model(!english) else {
             return result(rule, Outcome::Unavailable);
         };
         let work = LlmWork::Cleanup {
@@ -737,6 +747,7 @@ mod tests {
             spoken_punctuation: false,
             profile: "general".into(),
             selected_text: false,
+            language: String::new(),
         }
     }
 

@@ -55,9 +55,22 @@ pub struct CleanupOptions {
     /// text is `guard_rejected`. `off` means that no line needed a model, such as in a short list.
     #[uniffi(default = false)]
     pub selected_text: bool,
+    /// Language reported for this recording, or the fixed dictation language.
+    #[uniffi(default = "")]
+    pub language: String,
 }
 
 impl CleanupOptions {
+    pub(crate) fn english(&self, raw: &str, local: Option<&LocalCleanup>) -> bool {
+        if !self.selected_text && !matches!(self.language.as_str(), "" | "auto" | "und") {
+            return self.language == "en";
+        }
+        local.map_or_else(
+            || hushpen_core::language::reads_as_english(raw),
+            |model| model.english_text(raw, self.selected_text),
+        )
+    }
+
     pub(crate) fn profile(&self) -> Result<Profile, MobileError> {
         Profile::parse(&self.profile).ok_or_else(|| MobileError::invalid("unknown cleanup profile"))
     }
@@ -163,7 +176,7 @@ impl SystemCleanup {
         let local = lock(&self.local).clone();
         let _loaded = local.as_deref().map(LocalCleanup::stay_loaded);
         let local = local.as_deref().map(|local| {
-            let english = local.english_text(&raw, options.selected_text);
+            let english = options.english(&raw, Some(local));
             (local, local.watch(), english)
         });
         let watch = self.cancels.watch();
@@ -526,6 +539,7 @@ mod tests {
             spoken_punctuation: false,
             profile: "general".into(),
             selected_text: true,
+            language: String::new(),
         };
         let model = Arc::new(Loud(Mutex::new(None)));
         let system = SystemCleanup::new(Arc::clone(&model) as Arc<dyn SystemLlm>);
@@ -562,6 +576,7 @@ mod tests {
             spoken_punctuation,
             profile: profile.into(),
             selected_text: false,
+            language: String::new(),
         };
         let raw = " um hello comma there ";
         let text = |options| clean_text_with(raw.into(), None, options).unwrap().text;
@@ -715,6 +730,7 @@ mod tests {
             spoken_punctuation: false,
             profile: "general".into(),
             selected_text: false,
+            language: String::new(),
         };
         let running = Arc::clone(&cleanup);
         let job = std::thread::spawn(move || running.clean_with("hello there".into(), options));
@@ -744,6 +760,7 @@ mod tests {
             spoken_punctuation: true,
             profile: "email".into(),
             selected_text: false,
+            language: String::new(),
         };
         for prompt in [
             "Write like a pirate.".to_owned(),

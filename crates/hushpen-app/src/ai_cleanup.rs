@@ -114,8 +114,7 @@ pub trait Cleaner: Send + Sync {
     /// Auto resolves the destination once, before any pieces go to a worker.
     fn set_profile(&mut self, _profile: Tuned) {}
 
-    /// The language of the text, or an empty string when nothing says which. Kirinki Edit only
-    /// gets text that is known to be English.
+    /// The language of the text, or an empty string when nothing says which.
     fn set_language(&mut self, _language: &str) {}
 
     /// Whether the text may be cleaned in parts while the user talks.
@@ -650,7 +649,7 @@ pub struct HostCleaner {
     spec: LlmSpec,
     profile: Tuned,
     language: String,
-    /// Kirinki Edit is the choice, so each job picks its model from the files on this disk.
+    /// An English-only choice can switch models between jobs.
     routed: bool,
 }
 
@@ -659,6 +658,25 @@ fn corrects_only(spec: &LlmSpec) -> bool {
     spec.path
         .file_name()
         .is_some_and(|name| name.to_string_lossy() == llm_file(LLM_EDIT))
+}
+
+fn english_only(spec: &LlmSpec) -> bool {
+    corrects_only(spec)
+        || loaded_name(spec).is_some_and(|name| family_of(&name) == PromptFamily::S1Mini)
+}
+
+// A directly selected S1-mini stays selected for English, even if Kirinki
+// is installed. For other languages both choices need a multilingual model.
+fn cleanup_target(
+    spec: &LlmSpec,
+    profile: &Tuned,
+    language: &str,
+    has: impl Fn(&str) -> bool,
+) -> Option<LlmSpec> {
+    if !corrects_only(spec) && (language == "en" || !english_only(spec)) {
+        return Some(spec.clone());
+    }
+    correction_model(profile, language, has).map(|id| with_model(spec, id))
 }
 
 /// The name the worker reports for the model of `spec`: its file without the extension.
@@ -755,7 +773,7 @@ impl RoutedCleaner {
         });
         Some(HostCleaner {
             client,
-            routed: corrects_only(&spec),
+            routed: english_only(&spec),
             spec,
             profile: self.profile.clone(),
             language: self.language.clone(),
@@ -764,11 +782,8 @@ impl RoutedCleaner {
 
     /// The load another device gets for a cleanup. It picks from its own files.
     fn cleanup_spec(&self) -> LlmSpec {
-        if !corrects_only(&self.spec) {
-            return self.spec.clone();
-        }
-        let id = correction_model(&self.profile, &self.language, |_| true);
-        with_model(&self.spec, id.unwrap_or(LLM_GENERAL))
+        cleanup_target(&self.spec, &self.profile, &self.language, |_| true)
+            .unwrap_or_else(|| with_model(&self.spec, LLM_GENERAL))
     }
 
     fn work(
@@ -885,7 +900,7 @@ impl Cleaner for RoutedCleaner {
     }
 
     fn eager(&self) -> bool {
-        !corrects_only(&self.spec)
+        !english_only(&self.spec)
     }
 
     fn notice(&self) -> Option<String> {
@@ -922,7 +937,7 @@ impl Cleaner for RoutedCleaner {
         timeout: Duration,
         token: &CancelToken,
     ) -> Attempt {
-        let spec = if corrects_only(&self.spec) {
+        let spec = if english_only(&self.spec) {
             with_model(&self.spec, LLM_GENERAL)
         } else {
             self.spec.clone()
@@ -948,7 +963,7 @@ impl HostCleaner {
         let (client, spec) = host.running()?;
         Some(Self {
             client,
-            routed: corrects_only(&spec),
+            routed: english_only(&spec),
             spec,
             profile,
             language: String::new(),
@@ -960,10 +975,9 @@ impl HostCleaner {
         if !self.routed {
             return Some(self.spec.clone());
         }
-        let id = correction_model(&self.profile, &self.language, |id| {
+        cleanup_target(&self.spec, &self.profile, &self.language, |id| {
             model_files::is_verified(&self.spec.path.with_file_name(llm_file(id)))
-        })?;
-        Some(with_model(&self.spec, id))
+        })
     }
 
     fn load(&self, spec: LlmSpec) -> Result<LlmLoaded, String> {
@@ -1558,6 +1572,28 @@ mod tests {
         stamp(LLM_GENERAL);
         assert_eq!(target(&cleaner).as_deref(), Some(LLM_GENERAL));
         assert!(!cleaner.eager());
+        client.shutdown();
+    }
+
+    #[test]
+    fn direct_s1_mini_waits_for_english_and_falls_back_for_other_languages() {
+        use hushpen_core::catalog::LLM_CLEANUP;
+        let (client, mut cleaner) =
+            idle_cleaner(&llm_file(LLM_CLEANUP), Tuned::built_in(Profile::General));
+        cleaner.routed = english_only(&cleaner.spec);
+        assert!(!cleaner.eager());
+        for language in ["", "de"] {
+            cleaner.set_language(language);
+            assert!(cleaner.target().is_none());
+            let remote =
+                cleanup_target(&cleaner.spec, &cleaner.profile, language, |_| true).unwrap();
+            assert_eq!(loaded_name(&remote).as_deref(), Some(LLM_GENERAL));
+        }
+        cleaner.set_language("en");
+        assert_eq!(
+            loaded_name(&cleaner.target().unwrap()).as_deref(),
+            Some(LLM_CLEANUP)
+        );
         client.shutdown();
     }
 

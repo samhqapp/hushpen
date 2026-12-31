@@ -355,6 +355,7 @@ mod tests {
             spoken_punctuation: false,
             profile: "general".into(),
             selected_text,
+            language: String::new(),
         }
     }
 
