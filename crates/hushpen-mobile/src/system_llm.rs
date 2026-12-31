@@ -165,7 +165,15 @@ impl SystemCleanup {
         let local = local.as_deref().map(|local| (local, local.watch()));
         let watch = self.cancels.watch();
         clean_pieces(&raw, &options, |piece| {
-            self.run(piece.to_owned(), CLEANUP_TIMEOUT, &tuned, watch, local)
+            let whole = options.selected_text;
+            self.run(
+                piece.to_owned(),
+                CLEANUP_TIMEOUT,
+                &tuned,
+                watch,
+                local,
+                whole,
+            )
         })
     }
 
@@ -186,7 +194,17 @@ impl SystemCleanup {
         let watch = self.cancels.watch();
         clean_parts(
             &raw,
-            |piece| self.run(piece.to_owned(), CLEANUP_TIMEOUT, &tuned, watch, local),
+            // A part is selected text too: it is cleaned whole or keeps its words.
+            |piece| {
+                self.run(
+                    piece.to_owned(),
+                    CLEANUP_TIMEOUT,
+                    &tuned,
+                    watch,
+                    local,
+                    true,
+                )
+            },
             || watch.cancelled() || local.is_some_and(|(_, watch)| watch.cancelled()),
             parts.as_ref(),
         )
@@ -243,6 +261,7 @@ impl SystemCleanup {
             &Tuned::built_in(Profile::General),
             self.cancels.watch(),
             local.as_deref().map(|local| (local, local.watch())),
+            false,
         )
     }
 
@@ -253,6 +272,7 @@ impl SystemCleanup {
         tuned: &Tuned,
         watch: Watch<'_>,
         local: Option<(&LocalCleanup, Watch<'_>)>,
+        whole: bool,
     ) -> Result<CleanupResult, MobileError> {
         if rule.len() > 1024 * 1024 {
             return Err(MobileError::invalid("cleanup text exceeds 1 MiB"));
@@ -260,7 +280,7 @@ impl SystemCleanup {
         if let Some((editor, local_watch)) = local
             && editor.prefers_editor(&rule, tuned)
         {
-            return editor.run(rule, tuned, local_watch);
+            return editor.run(rule, tuned, local_watch, whole);
         }
         let ask = self.ask(watch, rule.clone(), tuned.prompt.clone());
         Ok(match self.invoke(timeout, watch, ask) {
@@ -269,7 +289,7 @@ impl SystemCleanup {
                 Err(_) => result(rule, Outcome::GuardRejected),
             },
             Ok(None) => match local {
-                Some((local, watch)) => local.run(rule, tuned, watch)?,
+                Some((local, watch)) => local.run(rule, tuned, watch, whole)?,
                 None => result(rule, Outcome::Unavailable),
             },
             Ok(Some(Err(_))) => result(rule, Outcome::Error),

@@ -114,7 +114,7 @@ impl LocalCleanup {
         let rule = rule_text(&raw)?;
         let profile = Profile::parse(&profile)
             .ok_or_else(|| MobileError::invalid("unknown cleanup profile"))?;
-        self.run(rule, &Tuned::built_in(profile), self.watch())
+        self.run(rule, &Tuned::built_in(profile), self.watch(), false)
     }
 
     pub fn clean_with(
@@ -126,7 +126,7 @@ impl LocalCleanup {
         let _loaded = self.stay_loaded();
         let watch = self.watch();
         clean_pieces(&raw, &options, |piece| {
-            self.run(piece.to_owned(), &tuned, watch)
+            self.run(piece.to_owned(), &tuned, watch, options.selected_text)
         })
     }
 
@@ -282,11 +282,13 @@ impl LocalCleanup {
             && self.available()
     }
 
+    /// `whole` is for selected text: it is cleaned whole or not at all, also when it takes several jobs.
     pub(crate) fn run(
         &self,
         rule: String,
         tuned: &Tuned,
         watch: Watch<'_>,
+        whole: bool,
     ) -> Result<CleanupResult, MobileError> {
         if rule.len() > 1024 * 1024 {
             return Err(MobileError::invalid("cleanup text exceeds 1 MiB"));
@@ -308,7 +310,7 @@ impl LocalCleanup {
             return job(&rule);
         }
         let _loaded = self.stay_loaded();
-        in_pieces(&rule, max, job)
+        in_pieces(&rule, max, whole, job)
     }
 
     /// The model of a job: the chosen one, or with Kirinki Edit the one that can clean `text` as
@@ -705,6 +707,21 @@ mod tests {
     }
 
     #[test]
+    fn a_long_selected_line_is_cleaned_whole_or_not_at_all() {
+        let (_folder, local, jobs) = phone(Duration::ZERO);
+        // One line, longer than a first job takes. The model refuses only its second piece.
+        let text = "We meet at ten. ".repeat(20) + "Then we meet again.";
+        let selected = CleanupOptions {
+            selected_text: true,
+            ..options()
+        };
+        let done = local.clean_with(text.clone(), selected).unwrap();
+        assert_eq!(jobs.load(Ordering::Acquire), 2);
+        assert_eq!((done.text, done.outcome.as_str()), (text, "guard_rejected"));
+        local.shutdown();
+    }
+
+    #[test]
     fn a_long_dictation_gets_short_pieces_until_the_phone_shows_it_is_fast() {
         let (_folder, local, _) = phone(Duration::ZERO);
         let text = "We meet at ten. ".repeat(90);
@@ -755,7 +772,7 @@ mod tests {
         let text = "We meet at ten. ".repeat(300);
         let watch = local.watch();
         let done = clean_pieces(&text, &options(), |piece| {
-            let done = local.run(piece.to_owned(), &tuned, watch);
+            let done = local.run(piece.to_owned(), &tuned, watch, false);
             local.cancel();
             done
         })

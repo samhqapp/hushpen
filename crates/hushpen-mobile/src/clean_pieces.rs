@@ -40,14 +40,19 @@ pub(crate) fn clean_pieces(
 }
 
 /// A dictated `rule` in pieces of at most `max` characters, for a model that takes no more in the time
-/// it has. It counts like [`clean_pieces`].
+/// it has. It counts like [`clean_pieces`]. With `whole`, as for selected text, one piece that fails
+/// gives all of `rule` back as it was.
 pub(crate) fn in_pieces(
     rule: &str,
     max: usize,
+    whole: bool,
     model: impl FnMut(&str) -> Result<CleanupResult, MobileError>,
 ) -> Result<CleanupResult, MobileError> {
-    let mut run = Run::new(model, false);
+    let mut run = Run::new(model, whole);
     let (text, used) = run.each(with_corrections(rule, max))?;
+    if whole && run.stopped {
+        return Ok(run.done(rule.to_owned(), false));
+    }
     Ok(run.done(text, used))
 }
 
@@ -412,7 +417,7 @@ mod tests {
     fn a_spoken_correction_stays_with_the_piece_it_corrects() {
         let raw = "We meet at ten in the hall. No wait, at eleven. Then we go for lunch.";
         let mut seen = Vec::new();
-        let done = in_pieces(raw, 30, |piece| {
+        let done = in_pieces(raw, 30, false, |piece| {
             seen.push(piece.to_owned());
             Ok(result(piece.to_uppercase(), Outcome::Used))
         })
