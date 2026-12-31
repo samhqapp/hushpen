@@ -898,15 +898,15 @@ fn offered(cx: &TestAppContext, ai: &AiRig) -> Vec<String> {
 }
 
 #[gpui_kit::test]
-fn every_computer_is_offered_kirinki_first_then_s1_mini_and_qwen(cx: &mut TestAppContext) {
+fn every_computer_is_offered_s1_mini_first_then_kirinki_and_qwen(cx: &mut TestAppContext) {
     let ai = ai_rig(cx);
     assert_eq!(
         offered(cx, &ai),
-        ["kirinki-edit-14m", "s1-mini", "qwen3.5-2b"]
+        ["s1-mini", "kirinki-edit-14m", "qwen3.5-2b"]
     );
     assert_eq!(
         read(cx, &ai.rig, |me| me.ai_model().unwrap().id),
-        "kirinki-edit-14m"
+        "s1-mini"
     );
 }
 
@@ -952,11 +952,11 @@ fn ai_cleanup_is_off_by_default_and_turning_it_on_picks_and_downloads_the_model(
     assert_eq!(value(&ai.rig, "cleanup.llm.enabled"), json!(true));
     assert_eq!(
         value(&ai.rig, "cleanup.llm.modelId"),
-        json!("kirinki-edit-14m")
+        json!("s1-mini")
     );
     let urls = ai.started.lock().unwrap().clone();
     assert_eq!(urls.len(), 1);
-    assert!(urls[0].contains("Kirinki"), "{urls:?}");
+    assert!(urls[0].contains("s1-mini"), "{urls:?}");
 }
 
 #[gpui_kit::test]
@@ -974,7 +974,7 @@ fn turning_it_off_keeps_the_model_and_starts_no_download(cx: &mut TestAppContext
     assert_eq!(value(&ai.rig, "cleanup.llm.enabled"), json!(false));
     assert_eq!(
         value(&ai.rig, "cleanup.llm.modelId"),
-        json!("kirinki-edit-14m")
+        json!("s1-mini")
     );
     assert_eq!(ai.started.lock().unwrap().len(), 1);
 }
@@ -1019,7 +1019,7 @@ fn a_missing_file_offers_the_download_again(cx: &mut TestAppContext) {
         .storage
         .data
         .llm_models_dir()
-        .join("kirinki-edit-14m.safetensors");
+        .join("s1-mini.gguf");
     hushpen_store::model_files::remove(&path).unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(1_100));
@@ -1045,9 +1045,9 @@ fn the_ai_rows_show_the_model_and_its_status_in_the_tree_state(cx: &mut TestAppC
     let state = cx.read(|app| ai.rig.settings.read(app).hook_state_json(app));
     assert_eq!(
         state["ai"]["offered"],
-        json!(["kirinki-edit-14m", "s1-mini", "qwen3.5-2b"])
+        json!(["s1-mini", "kirinki-edit-14m", "qwen3.5-2b"])
     );
-    assert_eq!(state["ai"]["model"], "kirinki-edit-14m");
+    assert_eq!(state["ai"]["model"], "s1-mini");
     assert_eq!(state["ai"]["enabled"], false);
 }
 

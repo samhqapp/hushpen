@@ -319,10 +319,10 @@ pub struct Catalog {
     pub speakers: Vec<ModelEntry>,
 }
 
-/// The suggested cleanup model: Kirinki Edit corrects plain English and nothing else. It is a
+/// Kirinki Edit corrects plain English and nothing else. It is a
 /// word-edit tagger with a runtime of its own, not a llama.cpp model.
 pub const LLM_EDIT: &str = "kirinki-edit-14m";
-/// The generative cleanup model for English: small and fast, cleanup only.
+/// The suggested cleanup model, a generative one for English: small and fast, cleanup only.
 pub const LLM_CLEANUP: &str = "s1-mini";
 /// The cleanup model that also does Command Mode and other languages.
 pub const LLM_GENERAL: &str = "qwen3.5-2b";
@@ -613,10 +613,10 @@ impl Catalog {
         self.voice_extras.iter().find(|entry| entry.id == id)
     }
 
-    /// The AI cleanup models, best first: [`LLM_EDIT`], [`LLM_CLEANUP`], then [`LLM_GENERAL`].
+    /// The AI cleanup models, best first: [`LLM_CLEANUP`], [`LLM_EDIT`], then [`LLM_GENERAL`].
     /// Every machine gets all; none is over 1.5 GB.
     pub fn offered_llm(&self) -> Vec<&ModelEntry> {
-        [LLM_EDIT, LLM_CLEANUP, LLM_GENERAL]
+        [LLM_CLEANUP, LLM_EDIT, LLM_GENERAL]
             .into_iter()
             .filter_map(|id| self.llm(id))
             .collect()

@@ -48,6 +48,11 @@
 - **Hushpen P transcribes files faster on a Mac,** with the same words and less
   memory. A 30 minute file took 11.7 seconds instead of 18.8 in our test.
 
+### Changed
+
+- **S1-mini is the suggested AI cleanup model on computers.** A model you already
+  chose stays, and AI cleanup is still off until you turn it on.
+
 ### Fixed
 
 - **Quiet recordings play at a normal loudness in History.** The file on disk
