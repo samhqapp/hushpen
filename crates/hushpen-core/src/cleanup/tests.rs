@@ -133,3 +133,50 @@ fn odd_input_never_panics() {
         let _ = without_spoken_punctuation(raw);
     }
 }
+
+#[test]
+fn a_microphone_test_keeps_the_word_mic() {
+    for (heard, want) in [
+        ("Mike testing one two three", "Mic testing one two three."),
+        (
+            "Hello, Mike Testing 321, 123321.",
+            "Hello, mic Testing 321, 123321.",
+        ),
+        (
+            "Hello, this is testing Mike Mike.",
+            "Hello, this is testing mic.",
+        ),
+        ("Hello, like testing 321.", "Hello, mic testing 321."),
+        ("My testing one two three", "Mic testing one two three."),
+        ("mic testing one two three", "Mic testing one two three."),
+    ] {
+        assert_eq!(on(heard), want);
+    }
+}
+
+#[test]
+fn a_person_named_mike_keeps_the_name() {
+    for text in [
+        "I saw Mike testing the new build.",
+        "Hello Mike, just testing.",
+        "Hello, this is Mike testing one two three.",
+        "Hello, Mike.",
+        "Mike tests one build a day.",
+        "My testing is done.",
+        "I like testing.",
+    ] {
+        assert_eq!(on(text), text);
+    }
+}
+
+#[test]
+fn a_name_after_the_same_word_and_a_kind_of_period_stay() {
+    assert_eq!(on("will Will be there"), "Will Will be there.");
+    assert_eq!(on("I hope Hope gets the job"), "I hope Hope gets the job.");
+    assert_eq!(on("the the cat"), "The cat.");
+    assert_eq!(
+        on("grace period ends on Monday"),
+        "Grace period ends on Monday."
+    );
+    assert_eq!(on("we have time period"), "We have time.");
+}

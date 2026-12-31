@@ -959,6 +959,12 @@ fn kirinki_corrects_plain_english_and_the_rest_goes_to_a_generative_model() {
     }
     assert_eq!(correction_model(&custom, "en", all), Some(LLM_GENERAL));
     assert_eq!(correction_model(&custom, "en", without_qwen), None);
+    // S1-mini follows a changed style, so a style alone never leaves the cleanup without a model.
+    let mut casual = general.clone();
+    casual.controls.styling = crate::llm_prompt::Styling::Casual;
+    assert_eq!(correction_model(&casual, "en", all), Some(LLM_CLEANUP));
+    assert_eq!(correction_model(&casual, "en", only_edit), None);
+    assert_eq!(correction_model(&casual, "de", without_qwen), None);
     assert_eq!(
         correction_model(&Tuned::selection(), "en", all),
         Some(LLM_CLEANUP)

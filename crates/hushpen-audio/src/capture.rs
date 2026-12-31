@@ -31,9 +31,6 @@ const END_GAP_MS: u64 = 100;
 const TAIL_DRAIN_MAX: Duration = Duration::from_millis(250);
 /// The most a boost may raise the microphone: 200%.
 pub(crate) const MAX_GAIN: f32 = 2.0;
-/// Below this a boosted sample passes unchanged; above it a soft knee bends it toward full
-/// scale, so a loud word under a strong boost is rounded instead of cut flat.
-const KNEE: f32 = 0.8;
 
 /// Multiplies microphone samples by `gain` (1.0 to [`MAX_GAIN`]) and keeps them inside -1.0 to
 /// 1.0 with a soft knee. A gain of 1.0 changes nothing.
@@ -47,13 +44,7 @@ pub(crate) fn boost(samples: &mut [f32], gain: f32) {
         return;
     }
     for sample in samples {
-        let raised = *sample * gain;
-        let size = raised.abs();
-        *sample = if size <= KNEE {
-            raised
-        } else {
-            raised.signum() * (KNEE + (1.0 - KNEE) * ((size - KNEE) / (1.0 - KNEE)).tanh())
-        };
+        *sample = crate::loudness::soft_knee(*sample * gain);
     }
 }
 

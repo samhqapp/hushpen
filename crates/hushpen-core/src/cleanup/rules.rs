@@ -39,6 +39,18 @@ const DETERMINERS: [&str; 18] = [
     "each", "every", "any", "same", "no",
 ];
 
+/// "Period" after one of these is the time itself ("the grace period ends on Monday").
+const KINDS_OF_PERIOD: [&str; 8] = [
+    "grace",
+    "trial",
+    "notice",
+    "time",
+    "waiting",
+    "cooling",
+    "holding",
+    "probation",
+];
+
 /// Before "scratch that" these make it an ordinary phrase ("I need to scratch that").
 const NOT_BEFORE_SCRATCH: [&str; 20] = [
     "to", "i", "you", "we", "they", "he", "she", "it", "can", "will", "would", "could", "should",
@@ -56,8 +68,8 @@ pub fn clean(raw: &str, options: &Options) -> String {
     let tokens = remove_fillers(normalize(tokens));
     let tokens = apply_corrections(normalize(tokens));
     let tokens = scratch_that(tokens);
-    let tokens = collapse_repeats(normalize(tokens));
-    render(tokens)
+    let tokens = super::mic_test::restore_mic(normalize(tokens));
+    render(collapse_repeats(tokens))
 }
 
 enum Spoken {
@@ -92,6 +104,7 @@ fn spoken_punctuation(tokens: Vec<Tok>) -> Vec<Tok> {
     while at < tokens.len() {
         if let Some((len, command)) = spoken_command(&tokens, at)
             && command_applies(&command, out.last())
+            && !names_a_period(&tokens, at, out.last())
         {
             out.push(match command {
                 Spoken::Mark(mark) => Tok::Punct(mark.to_owned()),
@@ -104,6 +117,25 @@ fn spoken_punctuation(tokens: Vec<Tok>) -> Vec<Tok> {
         }
     }
     out
+}
+
+/// True for "period" as a noun: after a word such as "grace", with more words behind it.
+fn names_a_period(tokens: &[Tok], at: usize, previous: Option<&Tok>) -> bool {
+    tokens[at].key().as_deref() == Some("period")
+        && matches!(tokens.get(at + 1), Some(Tok::Word(_)))
+        && previous
+            .and_then(Tok::key)
+            .is_some_and(|key| KINDS_OF_PERIOD.contains(&key.as_str()))
+}
+
+/// "will Will" and "hope Hope": the second is a name, not the word said twice.
+fn is_name_after_its_word(word: &Tok, last: Option<&Tok>) -> bool {
+    let capital = |token: &Tok| {
+        token
+            .word()
+            .is_some_and(|word| word.starts_with(char::is_uppercase))
+    };
+    capital(word) && last.is_some_and(|last| !capital(last))
 }
 
 fn command_applies(command: &Spoken, previous: Option<&Tok>) -> bool {
@@ -276,6 +308,7 @@ fn collapse_repeats(tokens: Vec<Tok>) -> Vec<Tok> {
     for token in tokens {
         if let (Some(key), Some(last)) = (token.key(), out.last().and_then(Tok::key))
             && key == last
+            && !is_name_after_its_word(&token, out.last())
             && key.chars().all(|c| c.is_alphabetic() || c == '\'')
             && !key.is_empty()
             && !ALLOWED_DOUBLES.contains(&key.as_str())
