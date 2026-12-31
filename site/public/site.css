@@ -377,7 +377,7 @@ main > .sec:last-child { margin-bottom: 32px; }
   .cx, .cx :is(thead, tbody) { display: block; width: max-content; } .cx tr { display: grid; grid-template: auto 1fr / var(--us) repeat(var(--n), var(--col)); }
   .cx tr > :nth-child(n) { width: auto; font-size: 15px; } .cx tr > :nth-child(n + 3) { grid-row: 1 / 3; padding: 14px 12px 16px 18px; }
   .cx tr > :nth-child(n) :is(span) { overflow-wrap: anywhere; }
-  .cx tbody tr > :first-child { grid-area: 1/1; z-index: 4; left: 0; padding: 14px 14px 0 16px; background-color: var(--us-bg); box-shadow: var(--cx-sh); clip-path: inset(0 -60px); color: var(--ink-3); font-size: 13px; line-height: 1.35; font-weight: 400; }
+  .cx tbody tr > :first-child { grid-area: 1/1; z-index: 4; left: 0; padding: 14px 14px 0 16px; background-color: var(--raise); box-shadow: var(--cx-sh); clip-path: inset(0 -60px); color: var(--ink-3); font-size: 13px; line-height: 1.35; font-weight: 400; }
   .cx tr > .us { grid-area: 2/1; left: 0; padding: 2px 14px 16px 16px; } .cx thead tr > :first-child { display: none; } .cx thead tr > .us { grid-row: 1 / 3; padding: 18px 14px 14px 16px; } .cx thead tr > :nth-child(n + 3) { align-self: end; } .cx thead .us span { font-size: 18px; }
   .cx tbody tr:not(.cx-g) > td:nth-child(n + 3)::before { content: attr(data-l); display: block; margin-bottom: 2px; font-size: 13px; line-height: 1.35; color: var(--ink-3); }
   .cx tbody tr:not(.cx-g) > .us { background-image: none; } .cx tbody tr:not(.cx-g) > :first-child { background-size: calc(100% - 32px) 1px; background-position: 16px 0; }
@@ -465,26 +465,24 @@ main > .sec:last-child { margin-bottom: 32px; }
 .demo-pareto { min-height: 829px; } @media (max-width: 760px) { .demo-pareto { min-height: 853px; } } @media (max-width: 500px) { .demo-pareto { min-height: 907px; } } @media (max-width: 430px) { .demo-pareto { min-height: 928px; } } @media (max-width: 390px) { .demo-pareto { min-height: 999px; } } @media (max-width: 375px) { .demo-pareto { min-height: 1020px; } }
 
 /* ---------- Color, in about every second section: coral is speed, amber is sound, teal is where it runs. --c is the color of a section, --c-ink its text shade. ---------- */
-:root { --us-bg: #fff4f1; --us-e: rgb(224 90 70 / .26); --us-s: 0 24px 44px -20px rgb(190 70 50 / .32); --co: #ff5c4d; --co-ink: #b23a28; --am: #dc9427; --am-ink: #83540e; --te: #3f7f8c; --te-ink: #2c6270; }
+:root { --co: #ff5c4d; --co-ink: #b23a28; --am: #dc9427; --am-ink: #83540e; --te: #3f7f8c; --te-ink: #2c6270; }
 :is(#speed, #b-numbers) { --c: var(--co); } #read-aloud, .demo-mix { --c: var(--am); --c-ink: var(--am-ink); } :is(#platforms, #setup, #devices, #picks, #model-list) { --c: var(--te); --c-ink: var(--te-ink); }
 /* A pen mark behind a key number */
 :is(#speed, #read-aloud, #b-numbers) .stat > b { width: fit-content; margin-inline: -.1em; padding-inline: .1em; border-radius: .12em; background: linear-gradient(color-mix(in srgb, var(--c) 26%, transparent) 0 0) 0 86% / 100% .3em no-repeat; }
 /* The other apps: each has one color, the same in every chart and table, a little quieter than Hushpen's coral and ink.
    The five and the coral stay apart for color-blind readers too. --r-ink is the shade for text. An app with no color here gets the slate. */
 [data-r] { --r: #5d6b7a; --r-ink: color-mix(in srgb, var(--r) 72%, var(--ink)); }
-[data-r="MacWhisper"] { --r: #2266a4; } [data-r="VoiceInk"] { --r: #8f81d3; } [data-r="Buzz"] { --r: #815c0a; } [data-r="FluidVoice"] { --r: #1f9a94; } [data-r="Handy"] { --r: #94436d; } [data-r="Echophrase"] { --r: #2266a4; }
+[data-r="MacWhisper"] { --r: #2266a4; } [data-r="VoiceInk"] { --r: #8f81d3; } [data-r="Buzz"] { --r: #815c0a; } [data-r="FluidVoice"] { --r: #1f9a94; } [data-r="Handy"] { --r: #94436d; }
 .bench .bar[data-r] u, .bd tr[data-r] u { background: var(--r); } .bench .bar[data-r] b, .ht thead button[data-r] { color: var(--ink); } .bd .us th { font-weight: 600; }
 .ht button[data-r]::before, .seg button[data-r]::before, .vz-tip b[data-r]::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--r); vertical-align: 1px; }
 .ht button[data-r] { white-space: nowrap; } .ht button[data-r]::before { display: block; margin: 0 auto 5px; }
 /* "Lower is better." as a soft tinted label */
 :is(#speed, #b-lengths) .coral { padding: 3px 10px; border-radius: 99px; background: color-mix(in srgb, var(--co) 11%, transparent); color: var(--co-ink); }
-/* Published results of other teams: models you can choose in Hushpen are coral, the rest have the quieter colors above. */
+/* Published results of other teams: the Hushpen default is coral, other models you can choose in Hushpen are ink, the rest have the quieter colors above. */
 [data-r="Whisper"] { --r: #2266a4; } [data-r="Qwen"] { --r: #8f81d3; } :is([data-r="Google"], [data-r="Rumble"]) { --r: #815c0a; } [data-r="Moonshine"] { --r: #1f9a94; } :is([data-r="Kirinki"], [data-r="whisper.blood"]) { --r: #94436d; }
 .bd .def u { background: var(--co); } .bd .def small { color: var(--co-ink); }
 .pub .panel + .panel { margin-top: var(--gap); } .pub .panel > p { max-width: 720px; margin: 8px 0 28px; color: var(--ink-2); } .pub .panel > .note { margin: 20px 0 0; color: var(--ink-3); } .pub td b:first-child { width: auto; margin: 0; text-align: left; }
-/* Hushpen is coral in every chart, and its column in the comparison has a light coral tint. */
-.bench .bar.us u, .bd .us u { background: var(--co); }
-.cx-w { --cx-e: var(--us-e); --cx-sh: inset 1px 0 0 var(--cx-e), inset -1px 0 0 var(--cx-e), var(--us-s); } .cx .us { background-color: var(--us-bg); } .cx thead .us span { color: var(--co-ink); }
+/* Hushpen C Nano leads its chart; the other Hushpen bars stay ink. */
 #speed .bench .bar.us:first-child u, #eager :is(.pr-b span + span i, .prs-k span + span::before) { background: var(--co); }
 .more .ic { transition: translate .15s, color .15s; } :is(#speed, #read-aloud) .more:is(:hover, :focus-visible) .ic { color: var(--co); }
 /* The voice player: tinted wave, a colored dot in the thumb, a soft light around it that grows while it plays. */
