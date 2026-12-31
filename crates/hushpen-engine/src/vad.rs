@@ -141,6 +141,37 @@ mod tests {
         pcm.iter().fold(0.0, |max, s| max.max(s.abs()))
     }
 
+    /// `hushpen-vad.h` replaces whisper.cpp's graph. The expected values come from that graph.
+    #[test]
+    fn the_detector_gives_the_probabilities_of_the_original_graph() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let pcm = crate::wav::read_mono_16k(&root.join("tests/fixtures/speech-short.wav")).unwrap();
+        let model = root.join("../../assets").join(MODEL);
+        let mut detector = whisper_rs::WhisperVadContext::new(
+            model.to_str().unwrap(),
+            whisper_rs::WhisperVadContextParams::default(),
+        )
+        .unwrap();
+        // Twice, because a new recording must not start with the state of the last one.
+        for _ in 0..2 {
+            detector.detect_speech(&pcm).unwrap();
+            let found = detector.probabilities();
+            assert_eq!(found.len(), 159);
+            for (frame, expected) in [
+                (0, 0.012),
+                (24, 0.769),
+                (40, 1.0),
+                (80, 1.0),
+                (90, 0.444),
+                (120, 1.0),
+                (153, 0.725),
+            ] {
+                let got = found[frame];
+                assert!((got - expected).abs() < 0.01, "frame {frame}: {got}");
+            }
+        }
+    }
+
     #[test]
     fn repeated_detector_windows_reuse_storage_and_forget_the_previous_level() {
         let mut leveler = Leveler::default();

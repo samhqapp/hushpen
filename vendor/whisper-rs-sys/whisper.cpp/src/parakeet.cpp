@@ -6,6 +6,7 @@
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "hushpen-abort.h"
+#include "hushpen-parakeet-decoder.h"
 
 #include <atomic>
 #include <algorithm>
@@ -384,6 +385,12 @@ struct parakeet_model {
 
     std::vector<uint32_t> tdt_durations;
 
+    // Hushpen: the predictor and the joint run on the CPU, from `decoder`.
+    bool cpu_decoder = false;
+#ifdef HUSHPEN_CPU_DECODER
+    hushpen_decoder_model decoder;
+#endif
+
     std::vector<ggml_context *> ctxs;
 
     std::vector<ggml_backend_buffer_t> buffers;
@@ -461,6 +468,11 @@ struct parakeet_state {
     int32_t sched_encode_n_audio_ctx = 0;
 
     parakeet_lstm_state lstm_state;
+
+#ifdef HUSHPEN_CPU_DECODER
+    hushpen_decoder_state decoder;
+    std::vector<float> enc_host; // the projected encoder frames
+#endif
 };
 
 // FFT cache for mel spectrogram computation
@@ -1222,30 +1234,10 @@ static bool parakeet_model_load(struct parakeet_model_loader * loader, parakeet_
 
     // Create a list of available bufts, in priority order
     buft_list_t buft_list = make_buft_list(wctx.params);
-    // With decode_on_cpu the predictor and the joint live in CPU memory. The joint's encoder
-    // projection stays with the encoder, which runs it on all frames at once.
-    parakeet_context_params cpu_params = wctx.params;
-    cpu_params.use_gpu = false;
-    const buft_list_t cpu_buft_list = make_buft_list(cpu_params);
-    const auto on_cpu = [&](parakeet_tensor type) {
-        switch (type) {
-            case PARAKEET_TENSOR_PRED_EMBED_WEIGHT:
-            case PARAKEET_TENSOR_PRED_LSTM_WEIGHT_IH:
-            case PARAKEET_TENSOR_PRED_LSTM_WEIGHT_HH:
-            case PARAKEET_TENSOR_PRED_LSTM_BIAS_H:
-            case PARAKEET_TENSOR_JOINT_PRED_WEIGHT:
-            case PARAKEET_TENSOR_JOINT_PRED_BIAS:
-            case PARAKEET_TENSOR_JOINT_NET_WEIGHT:
-            case PARAKEET_TENSOR_JOINT_NET_BIAS:
-                return wctx.params.decode_on_cpu;
-            default:
-                return false;
-        }
-    };
 
-    auto create_tensor = [&](parakeet_tensor type, ggml_tensor * meta, int layer = -1) -> ggml_tensor * {
+    auto create_tensor = [&](parakeet_tensor type, ggml_tensor * meta, int layer = -1, bool on_cpu = false) -> ggml_tensor * {
         ggml_op op = PARAKEET_TENSOR_INFO.at(type);
-        ggml_backend_buffer_type_t buft = select_weight_buft(hparams, meta, op, on_cpu(type) ? cpu_buft_list : buft_list);
+        ggml_backend_buffer_type_t buft = on_cpu ? ggml_backend_cpu_buffer_type() : select_weight_buft(hparams, meta, op, buft_list);
         if (!buft) {
             throw std::runtime_error(format("failed to find a compatible buffer type for parakeet tensor %s",
                         PARAKEET_TENSOR_NAMES.at(type)));
@@ -1377,38 +1369,41 @@ static bool parakeet_model_load(struct parakeet_model_loader * loader, parakeet_
     // The prediction/joint hidden dimension is 640, which is not a multiple of the
     // K-quant block size (256). For K-quant models, we keep these tensors at F32.
     const int blck         = ggml_blck_size(wtype);
-    ggml_type pred_wtype = (blck > 1 && dec_hidden % blck != 0) ? GGML_TYPE_F32 : wtype;
-    if (wctx.params.decode_on_cpu && pred_wtype == GGML_TYPE_F32) {
-        pred_wtype = GGML_TYPE_Q8_0; // a quarter of the memory to read at each step
-    }
+    const ggml_type pred_wtype = (blck > 1 && dec_hidden % blck != 0) ? GGML_TYPE_F32 : wtype;
     const ggml_type join_wtype = pred_wtype;
+#ifdef HUSHPEN_CPU_DECODER
+    model.cpu_decoder = pred_wtype == GGML_TYPE_F32
+        && ggml_backend_dev_type(buft_list.front().first) != GGML_BACKEND_DEVICE_TYPE_CPU;
+#endif
+    // The joint's encoder projection stays with the encoder, which runs it on all frames at once.
+    const bool on_cpu = model.cpu_decoder || wctx.params.decode_on_cpu;
 
-    model.prediction.embed_w = create_tensor(PARAKEET_TENSOR_PRED_EMBED_WEIGHT, ggml_new_tensor_2d(ctx, pred_wtype, dec_hidden, n_pred_embed));
+    model.prediction.embed_w = create_tensor(PARAKEET_TENSOR_PRED_EMBED_WEIGHT, ggml_new_tensor_2d(ctx, pred_wtype, dec_hidden, n_pred_embed), -1, on_cpu);
     model.prediction.lstm_layer.resize(hparams.n_pred_layers);
     for (int i = 0; i < hparams.n_pred_layers; ++i) {
         auto & layer = model.prediction.lstm_layer[i];
-        layer.ih_w = create_tensor(PARAKEET_TENSOR_PRED_LSTM_WEIGHT_IH, ggml_new_tensor_2d(ctx, pred_wtype, dec_hidden, n_lstm_gates), i);
+        layer.ih_w = create_tensor(PARAKEET_TENSOR_PRED_LSTM_WEIGHT_IH, ggml_new_tensor_2d(ctx, pred_wtype, dec_hidden, n_lstm_gates), i, on_cpu);
         ggml_format_name(layer.ih_w, "pred_%d_ih_w", i);
 
-        layer.hh_w = create_tensor(PARAKEET_TENSOR_PRED_LSTM_WEIGHT_HH, ggml_new_tensor_2d(ctx, pred_wtype, dec_hidden, n_lstm_gates), i);
+        layer.hh_w = create_tensor(PARAKEET_TENSOR_PRED_LSTM_WEIGHT_HH, ggml_new_tensor_2d(ctx, pred_wtype, dec_hidden, n_lstm_gates), i, on_cpu);
         ggml_format_name(layer.hh_w, "pred_%d_hh_w", i);
 
-        layer.b_h = create_tensor(PARAKEET_TENSOR_PRED_LSTM_BIAS_H, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_lstm_gates), i);
+        layer.b_h = create_tensor(PARAKEET_TENSOR_PRED_LSTM_BIAS_H, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_lstm_gates), i, on_cpu);
         ggml_format_name(layer.b_h, "pred_%d_b_h", i);
     }
 
     // Joint network
-    model.joint.pred_w = create_tensor(PARAKEET_TENSOR_JOINT_PRED_WEIGHT, ggml_new_tensor_2d(ctx, join_wtype, dec_hidden, dec_hidden));
+    model.joint.pred_w = create_tensor(PARAKEET_TENSOR_JOINT_PRED_WEIGHT, ggml_new_tensor_2d(ctx, join_wtype, dec_hidden, dec_hidden), -1, on_cpu);
     ggml_set_name(model.joint.pred_w, "pred_w");
-    model.joint.pred_b = create_tensor(PARAKEET_TENSOR_JOINT_PRED_BIAS, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, dec_hidden));
+    model.joint.pred_b = create_tensor(PARAKEET_TENSOR_JOINT_PRED_BIAS, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, dec_hidden), -1, on_cpu);
     ggml_set_name(model.joint.pred_b, "pred_b");
     model.joint.enc_w  = create_tensor(PARAKEET_TENSOR_JOINT_ENC_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, dec_hidden));
     ggml_set_name(model.joint.enc_w, "enc_w");
     model.joint.enc_b  = create_tensor(PARAKEET_TENSOR_JOINT_ENC_BIAS, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, dec_hidden));
     ggml_set_name(model.joint.enc_b, "enc_b");
-    model.joint.net_w  = create_tensor(PARAKEET_TENSOR_JOINT_NET_WEIGHT, ggml_new_tensor_2d(ctx, join_wtype, dec_hidden, n_joint_out));
+    model.joint.net_w  = create_tensor(PARAKEET_TENSOR_JOINT_NET_WEIGHT, ggml_new_tensor_2d(ctx, join_wtype, dec_hidden, n_joint_out), -1, on_cpu);
     ggml_set_name(model.joint.net_w, "net_w");
-    model.joint.net_b  = create_tensor(PARAKEET_TENSOR_JOINT_NET_BIAS, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_joint_out));
+    model.joint.net_b  = create_tensor(PARAKEET_TENSOR_JOINT_NET_BIAS, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_joint_out), -1, on_cpu);
     ggml_set_name(model.joint.net_b, "net_b");
 
     ggml_free(ctx);
@@ -1487,18 +1482,6 @@ static bool parakeet_model_load(struct parakeet_model_loader * loader, parakeet_
                 return false;
             }
 
-            // A decoder weight kept smaller in memory than in the file (see pred_wtype).
-            if (ttype == GGML_TYPE_F32 && tensor->type == GGML_TYPE_Q8_0) {
-                std::vector<float> values(nelements);
-                loader->read(loader->context, values.data(), values.size() * sizeof(float));
-                read_buf.resize(ggml_nbytes(tensor));
-                ggml_quantize_chunk(tensor->type, values.data(), read_buf.data(), 0, ne[1], ne[0], nullptr);
-                ggml_backend_tensor_set(tensor, read_buf.data(), 0, read_buf.size());
-                total_size += read_buf.size();
-                n_loaded++;
-                continue;
-            }
-
             const size_t bpe = ggml_type_size(ggml_type(ttype));
 
             if ((nelements*bpe)/ggml_blck_size(tensor->type) != ggml_nbytes(tensor)) {
@@ -1535,6 +1518,23 @@ static bool parakeet_model_load(struct parakeet_model_loader * loader, parakeet_
     }
 
     auto & buffers = wctx.model.buffers;
+#ifdef HUSHPEN_CPU_DECODER
+    if (model.cpu_decoder) {
+        const auto floats = [](const ggml_tensor * t) { return (const float *) t->data; };
+        const auto matrix = [&](const ggml_tensor * t) {
+            return hushpen_matrix { floats(t), (int) t->ne[1], (int) t->ne[0] };
+        };
+        auto & decoder = model.decoder;
+        decoder.embed = matrix(model.prediction.embed_w);
+        for (const auto & layer : model.prediction.lstm_layer) {
+            decoder.layers.push_back({ matrix(layer.ih_w), matrix(layer.hh_w), floats(layer.b_h) });
+        }
+        decoder.pred      = matrix(model.joint.pred_w);
+        decoder.pred_bias = floats(model.joint.pred_b);
+        decoder.net       = matrix(model.joint.net_w);
+        decoder.net_bias  = floats(model.joint.net_b);
+    }
+#endif
     for (auto & buf : buffers) {
         ggml_backend_buffer_set_usage(buf, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
     }
@@ -1986,12 +1986,12 @@ static struct ggml_cgraph * parakeet_build_graph_encode(parakeet_context & pctx,
     ggml_set_name(cur, "encoder_out");
     pstate.n_frames = cur->ne[1];
 
-    if (pctx.params.decode_on_cpu) {
-        // The joint's projection of every frame, so the CPU gets 640 numbers a frame, once.
+    if (model.cpu_decoder || pctx.params.decode_on_cpu) {
+        // All frames at once, where the step graph projects one frame per step.
         cur = ggml_add(ctx0, ggml_mul_mat(ctx0, model.joint.enc_w, cur), model.joint.enc_b);
     }
 
-    struct ggml_tensor * enc_out_view = ggml_view_2d(ctx0, pstate.enc_out, pstate.enc_out->ne[0], pstate.n_frames, pstate.enc_out->nb[1], 0);
+    struct ggml_tensor * enc_out_view = ggml_view_2d(ctx0, pstate.enc_out, cur->ne[0], pstate.n_frames, pstate.enc_out->nb[1], 0);
     ggml_build_forward_expand(gf, ggml_cpy(ctx0, cur, enc_out_view));
 
     ggml_free(ctx0);
@@ -2121,6 +2121,13 @@ static bool parakeet_encode_internal(
         return false;
     }
 
+#ifdef HUSHPEN_CPU_DECODER
+    if (pctx.model.cpu_decoder) {
+        pstate.enc_host.resize(pstate.enc_out->ne[0] * pstate.n_frames);
+        ggml_backend_tensor_get(pstate.enc_out, pstate.enc_host.data(), 0, pstate.enc_host.size() * sizeof(float));
+    }
+#endif
+
     pstate.t_encode_us += ggml_time_us() - t_start_us;
     pstate.n_encode++;
 
@@ -2130,10 +2137,6 @@ static bool parakeet_encode_internal(
 // The backend that holds the encoder output and runs the decoder.
 static ggml_backend_t parakeet_decode_backend(const parakeet_context & pctx, const parakeet_state & pstate) {
     return pctx.params.decode_on_cpu ? pstate.backends.back() : pstate.backends.front();
-}
-
-static int parakeet_enc_out_size(const parakeet_context & pctx) {
-    return pctx.params.decode_on_cpu ? pctx.model.hparams.n_pred_dim : pctx.model.hparams.n_audio_state;
 }
 
 static bool parakeet_ensure_encode_sched(
@@ -2157,11 +2160,12 @@ static bool parakeet_ensure_encode_sched(
     const int subsampl_factor = pctx.model.hparams.subsampling_factor;
     const int n_frames_max = (n_audio_ctx + subsampl_factor - 1) / subsampl_factor;
     if (n_frames_max > pstate.enc_out->ne[1]) {
+        const int n_state = pstate.enc_out->ne[0];
         ggml_backend_buffer_free(pstate.enc_out_buffer);
         pstate.enc_out_buffer = nullptr;
         pstate.enc_out = nullptr;
 
-        if (!parakeet_enc_state_init(pstate, parakeet_decode_backend(pctx, pstate), parakeet_enc_out_size(pctx), n_frames_max)) {
+        if (!parakeet_enc_state_init(pstate, parakeet_decode_backend(pctx, pstate), n_state, n_frames_max)) {
             pstate.sched_encode_n_audio_ctx = 0;
             pstate.n_audio_ctx = prev_n_audio_ctx;
             return false;
@@ -2481,8 +2485,9 @@ static bool parakeet_decode(
     const int step_threads = pctx.params.decode_on_cpu ? 1 : n_threads;
     parakeet_step step_pred;
     parakeet_step step_joint;
-    if (!step_pred.init(pctx, pstate, pstate.sched_decode, true, step_threads) ||
-        !step_joint.init(pctx, pstate, pstate.sched_joint, false, step_threads)) {
+    if (!pctx.model.cpu_decoder &&
+        (!step_pred.init(pctx, pstate, pstate.sched_decode, true, step_threads) ||
+         !step_joint.init(pctx, pstate, pstate.sched_joint, false, step_threads))) {
         PARAKEET_LOG_ERROR("%s: failed to allocate the decoder step graphs\n", __func__);
         return false;
     }
@@ -2498,9 +2503,20 @@ static bool parakeet_decode(
     // Each step gives the best token and duration at frame t: the joint of the encoder frame t
     // and the prediction. The first step feeds the predictor the blank token (8192), which
     // initializes the LSTM state.
-    const auto run = [&](parakeet_step & step, parakeet_token token, int32_t frame) {
+    const auto run = [&](bool predict, parakeet_token token, int32_t frame) {
         const int64_t t_start_us = ggml_time_us();
-        const bool ok = step.run(token, frame, logits);
+        bool ok = true;
+        if (!pctx.model.cpu_decoder) {
+            ok = (predict ? step_pred : step_joint).run(token, frame, logits);
+        }
+#ifdef HUSHPEN_CPU_DECODER
+        else {
+            if (predict) {
+                pstate.decoder.predict(pctx.model.decoder, token);
+            }
+            pstate.decoder.joint(pctx.model.decoder, pstate.enc_host.data() + (size_t) frame * pstate.enc_out->ne[0], logits);
+        }
+#endif
         if (ok) {
             best_token = std::max_element(logits.begin(), logits.begin() + n_vocab_logits) - logits.begin();
             best_duration_idx = std::max_element(logits.begin() + n_vocab_logits, logits.end()) - (logits.begin() + n_vocab_logits);
@@ -2508,14 +2524,14 @@ static bool parakeet_decode(
         const int64_t t_us = ggml_time_us() - t_start_us;
         pstate.t_decode_us += t_us;
         pstate.n_decode++;
-        if (step.token_inp) {
+        if (predict) {
             pstate.t_predict_us += t_us;
             pstate.n_predict++;
         }
         return ok && !(abort_callback && abort_callback(abort_data));
     };
 
-    if (!run(step_pred, blank_id, 0)) {
+    if (!run(true, blank_id, 0)) {
         return false;
     }
 
@@ -2534,7 +2550,7 @@ static bool parakeet_decode(
             // reset symbols emitted counter
             tokens_emitted = 0;
             // continue without predicting.
-            if (t < n_frames && !run(step_joint, blank_id, t)) {
+            if (t < n_frames && !run(false, blank_id, t)) {
                 return false;
             }
             continue;
@@ -2576,7 +2592,7 @@ static bool parakeet_decode(
 
         // advance the predictor for the non-blank token, then the joint at the new frame. Past the
         // last frame the joint result is unused, but the predictor state still advances.
-        if (!run(step_pred, last_token, std::min(t, n_frames - 1))) {
+        if (!run(true, last_token, std::min(t, n_frames - 1))) {
             return false;
         }
     }
@@ -2907,10 +2923,11 @@ struct parakeet_state * parakeet_init_state(parakeet_context * ctx) {
     state->batch = parakeet_batch_init(batch_size);
 
     {
+        const int n_audio_state    = ctx->model.cpu_decoder || ctx->params.decode_on_cpu ? ctx->model.hparams.n_pred_dim : ctx->model.hparams.n_audio_state;
         const int subsampl_factor  = ctx->model.hparams.subsampling_factor;
         const int n_frames_max     = (batch_size + subsampl_factor - 1) / subsampl_factor;
 
-        if (!parakeet_enc_state_init(*state, parakeet_decode_backend(*ctx, *state), parakeet_enc_out_size(*ctx), n_frames_max)) {
+        if (!parakeet_enc_state_init(*state, parakeet_decode_backend(*ctx, *state), n_audio_state, n_frames_max)) {
             PARAKEET_LOG_ERROR("%s: parakeet_enc_state_init() failed\n", __func__);
             parakeet_free_state(state);
             return nullptr;
@@ -2934,6 +2951,13 @@ struct parakeet_state * parakeet_init_state(parakeet_context * ctx) {
         return nullptr;
     }
     state->sched_encode_n_audio_ctx = state->n_audio_ctx > 0 ? state->n_audio_ctx : ctx->model.hparams.n_audio_ctx;
+
+#ifdef HUSHPEN_CPU_DECODER
+    if (ctx->model.cpu_decoder) {
+        state->decoder.init(ctx->model.decoder);
+        return state;
+    }
+#endif
 
     if (!parakeet_lstm_state_init(*state, parakeet_decode_backend(*ctx, *state), ctx->model.hparams.n_pred_layers, ctx->model.hparams.n_pred_dim)) {
         PARAKEET_LOG_ERROR("%s: parakeet_lstm_states_init () failed\n", __func__);
@@ -3502,7 +3526,9 @@ static void parakeet_reset_state(struct parakeet_state * state) {
     if (state->lstm_state.buffer) {
         ggml_backend_buffer_clear(state->lstm_state.buffer, 0);
     }
-
+#ifdef HUSHPEN_CPU_DECODER
+    state->decoder.reset();
+#endif
 }
 
 // Encode and decode the mel spectrogram already in state, without recomputing it.

@@ -6,6 +6,7 @@
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "hushpen-abort.h"
+#include "hushpen-vad.h"
 
 #ifdef WHISPER_USE_COREML
 #include "coreml/whisper-encoder.h"
@@ -4548,11 +4549,9 @@ struct whisper_vad_context {
     struct ggml_tensor * c_state;
     std::vector<float>   probs;
 
-    // Hushpen: the LSTM step runs outside ggml, see whisper_vad_lstm_step.
-    std::vector<float>   lstm_w;  // [512, 256]: for each of the 128 inputs, then the 128 hidden values, its 512 gate weights
-    std::vector<float>   lstm_b;  // [512]: ih + hh bias
-    std::vector<float>   final_w; // [128]
-    float                final_b = 0.0f;
+    // Hushpen: runs in place of the graph when it knows the shapes of the model.
+    hushpen_vad fast;
+    bool        use_fast = false;
 };
 
 struct whisper_vad_context_params whisper_vad_default_context_params(void) {
@@ -4645,36 +4644,20 @@ static ggml_backend_buffer_type_t select_weight_buft(const whisper_vad_hparams &
     return nullptr;
 }
 
-// Hushpen: chunks that go through the graph at once. A graph for each 32 ms chunk cost more in
-// setup than in work. Only the LSTM after the graph needs the chunks one by one.
-static constexpr int WHISPER_VAD_BATCH = 32;
-
-// ggml_conv_1d gives its batch in the wrong order, so this puts it back: [OL, OC, batch].
-static ggml_tensor * whisper_vad_conv_1d(ggml_context * ctx0, ggml_tensor * a, ggml_tensor * b, int stride, int pad) {
-    // The weights are fp16 in the file. Widened once a batch, they multiply faster on x86.
-    a = ggml_cast(ctx0, a, GGML_TYPE_F32);
-    ggml_tensor * cols = ggml_im2col(ctx0, a, b, stride, 0, pad, 0, 1, 0, false, GGML_TYPE_F32); // [IC * K, OL, batch]
-    ggml_tensor * out = ggml_mul_mat(ctx0,
-            ggml_reshape_2d(ctx0, cols, cols->ne[0], cols->ne[1] * cols->ne[2]),
-            ggml_reshape_2d(ctx0, a, a->ne[0] * a->ne[1], a->ne[2]));
-    out = ggml_reshape_3d(ctx0, out, cols->ne[1], cols->ne[2], a->ne[2]);
-    return ggml_cont(ctx0, ggml_permute(ctx0, out, 0, 2, 1, 3));
-}
-
 static ggml_tensor * whisper_vad_build_stft_layer(ggml_context * ctx0,
         const whisper_vad_model & model, ggml_tensor * cur) {
     // Apply reflective padding to the input tensor
     ggml_tensor * padded = ggml_pad_reflect_1d(ctx0, cur, 64, 64);
 
-    struct ggml_tensor * stft = whisper_vad_conv_1d(ctx0, model.stft_forward_basis, padded, model.hparams.lstm_input_size, 0);
+    struct ggml_tensor * stft = ggml_conv_1d(ctx0, model.stft_forward_basis, padded, model.hparams.lstm_input_size, 0, 1);
 
     // Calculate cutoff for real/imaginary parts
     int cutoff = model.stft_forward_basis->ne[2] / 2;
 
     // Extract real part (first half of the STFT output).
-    struct ggml_tensor * real_part = ggml_view_3d(ctx0, stft, 4, cutoff, stft->ne[2], stft->nb[1], stft->nb[2], 0);
+    struct ggml_tensor * real_part = ggml_view_2d(ctx0, stft, 4, cutoff, stft->nb[1], 0);
     // Extract imaginary part (second half of the STFT output).
-    struct ggml_tensor * img_part = ggml_view_3d(ctx0, stft, 4, cutoff, stft->ne[2], stft->nb[1], stft->nb[2], cutoff * stft->nb[1]);
+    struct ggml_tensor * img_part = ggml_view_2d(ctx0, stft, 4, cutoff, stft->nb[1], cutoff * stft->nb[1]);
 
     // Calculate magnitude: sqrt(real^2 + imag^2)
     struct ggml_tensor * real_squared = ggml_mul(ctx0, real_part, real_part);
@@ -4687,91 +4670,74 @@ static ggml_tensor * whisper_vad_build_stft_layer(ggml_context * ctx0,
 static ggml_tensor * whisper_vad_build_encoder_layer(ggml_context * ctx0,
         const whisper_vad_model & model, ggml_tensor * cur) {
     // First Conv1D: expands to 128 channels.
-    cur = whisper_vad_conv_1d(ctx0, model.encoder_0_weight, cur, 1, 1);
+    cur = ggml_conv_1d(ctx0, model.encoder_0_weight, cur, 1, 1, 1);
     cur = ggml_add(ctx0, cur, ggml_reshape_3d(ctx0, model.encoder_0_bias, 1, 128, 1));
     cur = ggml_relu(ctx0, cur);
 
     // Second Conv1D: reduces to 64 channels.
-    cur = whisper_vad_conv_1d(ctx0, model.encoder_1_weight, cur, 2, 1);
+    cur = ggml_conv_1d(ctx0, model.encoder_1_weight, cur, 2, 1, 1);
     cur = ggml_add(ctx0, cur, ggml_reshape_3d(ctx0, model.encoder_1_bias, 1, 64, 1));
     cur = ggml_relu(ctx0, cur);
 
     // Third Conv1D: maintains 64 channels
-    cur = whisper_vad_conv_1d(ctx0, model.encoder_2_weight, cur, 2, 1);
+    cur = ggml_conv_1d(ctx0, model.encoder_2_weight, cur, 2, 1, 1);
     cur = ggml_add(ctx0, cur, ggml_reshape_3d(ctx0, model.encoder_2_bias, 1, 64, 1));
     cur = ggml_relu(ctx0, cur);
 
     // Fourth Conv1D: expands to 128 channels
-    cur = whisper_vad_conv_1d(ctx0, model.encoder_3_weight, cur, 1, 1);
+    cur = ggml_conv_1d(ctx0, model.encoder_3_weight, cur, 1, 1, 1);
     cur = ggml_add(ctx0, cur, ggml_reshape_3d(ctx0, model.encoder_3_bias, 1, 128, 1));
     cur = ggml_relu(ctx0, cur);
 
     return cur;
 }
 
-// The weights of the LSTM and of the last layer as plain floats, the LSTM's by input.
-static void whisper_vad_read_lstm(whisper_vad_context & vctx) {
-    const auto & model = vctx.model;
-    const auto floats = [](const ggml_tensor * t) {
-        std::vector<uint8_t> raw(ggml_nbytes(t));
-        ggml_backend_tensor_get(t, raw.data(), 0, raw.size());
-        std::vector<float> out(ggml_nelements(t));
-        if (t->type == GGML_TYPE_F16) {
-            ggml_fp16_to_fp32_row((const ggml_fp16_t *) raw.data(), out.data(), out.size());
-        } else {
-            GGML_ASSERT(t->type == GGML_TYPE_F32);
-            memcpy(out.data(), raw.data(), raw.size());
-        }
-        return out;
-    };
-    const int n_in  = model.lstm_ih_weight->ne[0];
-    const int n_out = model.lstm_ih_weight->ne[1];
-    vctx.lstm_w.resize(2 * n_in * n_out);
-    int row = 0;
-    for (const auto * t : { model.lstm_ih_weight, model.lstm_hh_weight }) {
-        const auto w = floats(t);
-        for (int i = 0; i < n_in; ++i, ++row) {
-            for (int o = 0; o < n_out; ++o) {
-                vctx.lstm_w[row * n_out + o] = w[o * n_in + i];
-            }
-        }
-    }
-    vctx.lstm_b = floats(model.lstm_ih_bias);
-    const auto hh_b = floats(model.lstm_hh_bias);
-    for (int o = 0; o < n_out; ++o) {
-        vctx.lstm_b[o] += hh_b[o];
-    }
-    vctx.final_w = floats(model.final_conv_weight);
-    vctx.final_b = floats(model.final_conv_bias)[0];
+static ggml_tensor * whisper_vad_build_lstm_layer(ggml_context * ctx0,
+        const whisper_vad_context & vctx, ggml_tensor * cur, ggml_cgraph * gf) {
+    const whisper_vad_model & model = vctx.model;
+    const int hdim = model.hparams.lstm_hidden_size;
+
+    struct ggml_tensor * x_t = ggml_transpose(ctx0, cur);
+
+    // Create operations using the input-to-hidden weights.
+    struct ggml_tensor * inp_gate = ggml_mul_mat(ctx0, model.lstm_ih_weight, x_t);
+    inp_gate = ggml_add(ctx0, inp_gate, model.lstm_ih_bias);
+
+    // Create operations using the hidden-to-hidden weights.
+    struct ggml_tensor * hid_gate = ggml_mul_mat(ctx0, model.lstm_hh_weight, vctx.h_state);
+    hid_gate = ggml_add(ctx0, hid_gate, model.lstm_hh_bias);
+
+    // Create add operation to get preactivations for all gates.
+    struct ggml_tensor * out_gate = ggml_add(ctx0, inp_gate, hid_gate);
+
+    const size_t hdim_size = ggml_row_size(out_gate->type, hdim);
+
+    // Create sigmoid for input gate (using the first 128 bytes from the preactivations).
+    struct ggml_tensor * i_t = ggml_sigmoid(ctx0, ggml_view_1d(ctx0, out_gate, hdim, 0 * hdim_size));
+
+    // Create sigmoid for the forget gate (using the second 128 bytes from the preactivations).
+    struct ggml_tensor * f_t = ggml_sigmoid(ctx0, ggml_view_1d(ctx0, out_gate, hdim, 1 * hdim_size));
+
+    // Create sigmoid for the cell gate (using the third 128 bytes from the preactivations).
+    struct ggml_tensor * g_t = ggml_tanh(ctx0, ggml_view_1d(ctx0, out_gate, hdim, 2 * hdim_size));
+
+    // Create sigmoid for the output gate (using the fourth 128 bytes from the preactivations).
+    struct ggml_tensor * o_t = ggml_sigmoid(ctx0, ggml_view_1d(ctx0, out_gate, hdim, 3 * hdim_size));
+
+    // Update cell state
+    struct ggml_tensor * c_out = ggml_add(ctx0,
+        ggml_mul(ctx0, f_t, vctx.c_state),
+        ggml_mul(ctx0, i_t, g_t));
+    ggml_build_forward_expand(gf, ggml_cpy(ctx0, c_out, vctx.c_state));
+
+    // Update hidden state
+    struct ggml_tensor * out = ggml_mul(ctx0, o_t, ggml_tanh(ctx0, c_out));
+    ggml_build_forward_expand(gf, ggml_cpy(ctx0, out,   vctx.h_state));
+
+    return out;
 }
 
-// One LSTM step on the features x of a chunk. Advances h and c and returns the speech probability.
-static float whisper_vad_lstm_step(const whisper_vad_context & vctx, const float * x, float * h, float * c) {
-    const int n = vctx.final_w.size();
-    const int n_gates = 4 * n;
-    std::vector<float> gates(vctx.lstm_b);
-    float * g = gates.data();
-    const float * w = vctx.lstm_w.data();
-    for (int i = 0; i < 2 * n; ++i, w += n_gates) {
-        const float v = i < n ? x[i] : h[i - n];
-        if (v == 0.0f) {
-            continue; // many features are zero after the last relu
-        }
-        for (int o = 0; o < n_gates; ++o) {
-            g[o] += v * w[o];
-        }
-    }
-    const auto sigmoid = [](float v) { return 1.0f / (1.0f + std::exp(-v)); };
-    float sum = vctx.final_b;
-    for (int i = 0; i < n; ++i) { // the gates are input, forget, cell, output
-        c[i] = sigmoid(g[n + i]) * c[i] + sigmoid(g[i]) * std::tanh(g[2 * n + i]);
-        h[i] = sigmoid(g[3 * n + i]) * std::tanh(c[i]);
-        sum += std::max(h[i], 0.0f) * vctx.final_w[i];
-    }
-    return sigmoid(sum);
-}
-
-static struct ggml_cgraph * whisper_vad_build_graph(whisper_vad_context & vctx, int n_batch) {
+static struct ggml_cgraph * whisper_vad_build_graph(whisper_vad_context & vctx) {
     const auto & model = vctx.model;
 
     struct ggml_init_params params = {
@@ -4784,7 +4750,7 @@ static struct ggml_cgraph * whisper_vad_build_graph(whisper_vad_context & vctx, 
 
     ggml_cgraph * gf = ggml_new_graph(ctx0);
 
-    struct ggml_tensor * frame = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, vctx.n_window, 1, n_batch);
+    struct ggml_tensor * frame = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, vctx.n_window, 1);
     ggml_set_name(frame, "frame");
     ggml_set_input(frame);
 
@@ -4796,8 +4762,14 @@ static struct ggml_cgraph * whisper_vad_build_graph(whisper_vad_context & vctx, 
 
         // Extract the first element of the first dimension
         // (equivalent to pytorch's [:, :, 0])
-        cur = ggml_cont(ctx0, ggml_view_3d(ctx0, cur, 1, 128, n_batch, cur->nb[1], cur->nb[2], 0));
-        ggml_set_name(cur, "features");
+        cur = ggml_view_2d(ctx0, cur, 1, 128, cur->nb[1], 0);
+
+        cur = whisper_vad_build_lstm_layer(ctx0, vctx, cur, gf);
+        cur = ggml_relu(ctx0, cur);
+        cur = ggml_conv_1d(ctx0, model.final_conv_weight, cur, 1, 0, 1);
+        cur = ggml_add(ctx0, cur, model.final_conv_bias);
+        cur = ggml_sigmoid(ctx0, cur);
+        ggml_set_name(cur, "prob");
         ggml_set_output(cur);
     }
 
@@ -4821,8 +4793,6 @@ static bool whisper_vad_init_context(whisper_vad_context * vctx) {
         WHISPER_LOG_ERROR("%s: whisper_backend_init() failed\n", __func__);
         return false;
     }
-
-    whisper_vad_read_lstm(*vctx);
 
     const int32_t lstm_hidden_size = vctx->model.hparams.lstm_hidden_size;
 
@@ -4858,7 +4828,7 @@ static bool whisper_vad_init_context(whisper_vad_context * vctx) {
     {
         bool ok = whisper_sched_graph_init(vctx->sched, vctx->backends,
                 [&]() {
-                    return whisper_vad_build_graph(*vctx, WHISPER_VAD_BATCH);
+                    return whisper_vad_build_graph(*vctx);
                 });
 
         if (!ok) {
@@ -5244,11 +5214,24 @@ struct whisper_vad_context * whisper_vad_init_with_params(
         return nullptr;
     }
 
+    vctx->use_fast = model.n_loaded > 0
+        && hushpen_vad::supports(model.stft_forward_basis, model.lstm_ih_weight, vctx->n_window);
+    if (vctx->use_fast) {
+        vctx->fast.set_basis(model.stft_forward_basis);
+        vctx->fast.set_conv(0, model.encoder_0_weight, model.encoder_0_bias);
+        vctx->fast.set_conv(1, model.encoder_1_weight, model.encoder_1_bias);
+        vctx->fast.set_conv(2, model.encoder_2_weight, model.encoder_2_bias);
+        vctx->fast.set_conv(3, model.encoder_3_weight, model.encoder_3_bias);
+        vctx->fast.set_lstm(model.lstm_ih_weight, model.lstm_ih_bias, model.lstm_hh_weight, model.lstm_hh_bias);
+        vctx->fast.set_final(model.final_conv_weight, model.final_conv_bias);
+    }
+
     return vctx;
 }
 
 void whisper_vad_reset_state(whisper_vad_context * vctx) {
     ggml_backend_buffer_clear(vctx->buffer, 0);
+    vctx->fast.reset();
 }
 
 static bool whisper_vad_detect_speech_with_abort(
@@ -5268,17 +5251,11 @@ static bool whisper_vad_detect_speech_with_abort(
     vctx->probs.resize(n_chunks);
     WHISPER_LOG_INFO("%s: props size: %u\n", __func__, n_chunks);
 
-    if (n_chunks == 0) {
-        return true;
-    }
-
-    // Live dictation sends a few chunks at a time, so a small call gets a small graph.
-    const int n_batch = std::min(n_chunks, WHISPER_VAD_BATCH);
-    std::vector<float> window(vctx->n_window * n_batch);
+    std::vector<float> window(vctx->n_window, 0.0f);
 
     auto & sched = vctx->sched.sched;
 
-    ggml_cgraph * gf = whisper_vad_build_graph(*vctx, n_batch);
+    ggml_cgraph * gf = whisper_vad_build_graph(*vctx);
 
     if (!ggml_backend_sched_alloc_graph(sched, gf)) {
         WHISPER_LOG_ERROR("%s: failed to allocate the compute buffer\n", __func__);
@@ -5286,43 +5263,58 @@ static bool whisper_vad_detect_speech_with_abort(
     }
 
     struct ggml_tensor * frame = ggml_graph_get_tensor(gf, "frame");
-    struct ggml_tensor * features = ggml_graph_get_tensor(gf, "features");
-    const int n_features = ggml_nelements(features) / n_batch;
-    std::vector<float> feats(ggml_nelements(features));
-    std::vector<float> h(ggml_nelements(vctx->h_state));
-    std::vector<float> c(ggml_nelements(vctx->c_state));
-    ggml_backend_tensor_get(vctx->h_state, h.data(), 0, ggml_nbytes(vctx->h_state));
-    ggml_backend_tensor_get(vctx->c_state, c.data(), 0, ggml_nbytes(vctx->c_state));
+    struct ggml_tensor * prob  = ggml_graph_get_tensor(gf, "prob");
 
-    // we are going to reuse the graph for every batch of chunks
+    // we are going to reuse the graph multiple times for each chunk
     const int64_t t_start_vad_us = ggml_time_us();
 
-    for (int i = 0; i < n_chunks; i += n_batch) {
+    for (int i = 0; i < n_chunks; i++) {
         if (abort_callback && abort_callback(abort_callback_user_data)) {
             ggml_backend_sched_reset(sched);
             return false;
         }
-        // The last batch is padded with zeros.
         const int idx_start = i * vctx->n_window;
-        const int n_copy = std::min((int) window.size(), n_samples - idx_start);
-        std::copy(samples + idx_start, samples + idx_start + n_copy, window.begin());
-        std::fill(window.begin() + n_copy, window.end(), 0.0f);
-        ggml_backend_tensor_set(frame, window.data(), 0, window.size() * sizeof(float));
+        const int idx_end = std::min(idx_start + vctx->n_window, n_samples);
 
-        // do not reset the scheduler - we will reuse the graph in the next batch
+        const int chunk_len = idx_end - idx_start;
+
+        if (chunk_len < vctx->n_window) {
+            WHISPER_LOG_INFO("%s: chunk_len: %d < n_window: %d\n", __func__, chunk_len, vctx->n_window);
+            std::vector<float> partial_chunk(vctx->n_window, 0.0f);
+            std::copy(samples + idx_start, samples + idx_end, partial_chunk.begin());
+
+            // Copy the zero-padded chunk to the window.
+            const int samples_to_copy_max = vctx->n_window;
+            const int samples_to_copy_cur = std::min(samples_to_copy_max, (int)partial_chunk.size());
+            std::copy(partial_chunk.begin(), partial_chunk.begin() + samples_to_copy_cur, window.begin());
+            if (samples_to_copy_cur < samples_to_copy_max) {
+                std::fill(window.begin() + samples_to_copy_cur, window.end(), 0.0f);
+            }
+        } else {
+            // Copy current frame samples to the window.
+            const int samples_to_copy = std::min(idx_end - idx_start, vctx->n_window);
+            std::copy(samples + idx_start, samples + idx_start + samples_to_copy, window.begin());
+        }
+
+        if (vctx->use_fast) {
+            vctx->probs[i] = vctx->fast.next(window.data());
+            continue;
+        }
+
+        // Set the frame tensor data with the samples.
+        ggml_backend_tensor_set(frame, window.data(), 0, ggml_nelements(frame) * sizeof(float));
+
+        // do not reset the scheduler - we will reuse the graph in the next chunk
         if (!ggml_graph_compute_helper(sched, gf, vctx->n_threads, false)) {
             WHISPER_LOG_ERROR("%s: failed to compute VAD graph\n", __func__);
             break;
         }
 
-        ggml_backend_tensor_get(features, feats.data(), 0, feats.size() * sizeof(float));
-        for (int k = 0; k < n_batch && i + k < n_chunks; ++k) {
-            vctx->probs[i + k] = whisper_vad_lstm_step(*vctx, feats.data() + k * n_features, h.data(), c.data());
-        }
-    }
+        // Get the probability for this chunk.
+        ggml_backend_tensor_get(prob, &vctx->probs[i], 0, sizeof(float));
 
-    ggml_backend_tensor_set(vctx->h_state, h.data(), 0, ggml_nbytes(vctx->h_state));
-    ggml_backend_tensor_set(vctx->c_state, c.data(), 0, ggml_nbytes(vctx->c_state));
+        //WHISPER_LOG_DEBUG("chunk %d: p = %7.3f\n", i, probs[i]);
+    }
 
     vctx->t_vad_us += ggml_time_us() - t_start_vad_us;
     WHISPER_LOG_INFO("%s: vad time = %.2f ms processing %d samples\n", __func__, 1e-3f * vctx->t_vad_us, n_samples);
