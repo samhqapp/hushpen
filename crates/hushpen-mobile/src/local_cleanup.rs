@@ -717,7 +717,10 @@ mod tests {
             local.timings().iter().map(|one| one.characters).collect()
         };
         let first = lengths(&local);
-        assert!(first.len() >= 5 && first.iter().all(|&size| size <= 300), "{first:?}");
+        assert!(
+            first.len() >= 5 && first.iter().all(|&size| size <= 300),
+            "{first:?}"
+        );
         // The model answered at once, so the next dictation goes in one piece.
         assert_eq!(lengths(&local).len(), 1);
         local.shutdown();

@@ -263,20 +263,18 @@ impl SystemCleanup {
             return editor.run(rule, tuned, local_watch);
         }
         let ask = self.ask(watch, rule.clone(), tuned.prompt.clone());
-        Ok(
-            match self.invoke(timeout, watch, ask) {
-                Ok(Some(Ok(output))) => match guard::check(&rule, &output) {
-                    Ok(text) => result(text, Outcome::Used),
-                    Err(_) => result(rule, Outcome::GuardRejected),
-                },
-                Ok(None) => match local {
-                    Some((local, watch)) => local.run(rule, tuned, watch)?,
-                    None => result(rule, Outcome::Unavailable),
-                },
-                Ok(Some(Err(_))) => result(rule, Outcome::Error),
-                Err(outcome) => result(rule, outcome),
+        Ok(match self.invoke(timeout, watch, ask) {
+            Ok(Some(Ok(output))) => match guard::check(&rule, &output) {
+                Ok(text) => result(text, Outcome::Used),
+                Err(_) => result(rule, Outcome::GuardRejected),
             },
-        )
+            Ok(None) => match local {
+                Some((local, watch)) => local.run(rule, tuned, watch)?,
+                None => result(rule, Outcome::Unavailable),
+            },
+            Ok(Some(Err(_))) => result(rule, Outcome::Error),
+            Err(outcome) => result(rule, outcome),
+        })
     }
 
     /// Asks the system model, unless it is not there or a cancel came since `watch` began: nobody
