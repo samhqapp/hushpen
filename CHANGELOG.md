@@ -4,10 +4,10 @@
 
 ### Improved
 
-- **The main window has twice the space.** It is 1330 x 850 instead of 940 x 600,
-  with wider margins and a full year in the words-per-day map. On a smaller
-  screen it takes the size that fits. It has one size now, so the bottom edge no
-  longer drags.
+- **The main window is one and a half times as wide and as tall.** It is 1410 x
+  900 instead of 940 x 600, with wider margins and a full year in the
+  words-per-day map. On a smaller screen it takes the size that fits. It has one
+  size now, so the bottom edge no longer drags.
 - **Calmer motion.** The Settings sidebar, page changes, sheets and setup steps
   take about a third of a second and settle softly. Hover fills, icons and
   notices fade instead of jumping, and a closed sheet fades out. Buttons still

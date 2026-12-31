@@ -472,7 +472,7 @@ mod tests {
     #[test]
     fn the_window_opens_at_its_design_size_and_does_not_resize() {
         let options = options(bounds(), true, true);
-        assert_eq!((space::WINDOW_WIDTH, space::WINDOW_HEIGHT), (1330.0, 850.0));
+        assert_eq!((space::WINDOW_WIDTH, space::WINDOW_HEIGHT), (1410.0, 900.0));
         assert!(!options.is_resizable);
         assert!(options.is_minimizable);
         assert_eq!(
@@ -488,11 +488,17 @@ mod tests {
             (f32::from(fit.width), f32::from(fit.height))
         };
         let free = SCREEN_MARGIN;
-        assert_eq!(on(1920.0, 1080.0), (1330.0, 850.0));
+        assert_eq!(on(1920.0, 1080.0), (1410.0, 900.0));
+        // What the menu bar and the Dock leave of two MacBook screens.
         assert_eq!(
-            on(1440.0, 815.0),
-            (1330.0, 815.0 - free),
-            "a 13 inch MacBook"
+            on(1512.0, 875.0),
+            (1410.0, 875.0 - free),
+            "1512 x 982 points"
+        );
+        assert_eq!(
+            on(1440.0, 806.0),
+            (f32::min(1410.0, 1440.0 - free), 806.0 - free),
+            "1440 x 900 points"
         );
         assert_eq!(on(1280.0, 720.0), (1280.0 - free, 720.0 - free));
         assert_eq!(on(800.0, 500.0), (940.0, 600.0), "every page still fits");
@@ -502,7 +508,7 @@ mod tests {
     fn a_smaller_window_gives_its_margin_to_the_page() {
         assert_eq!(margin_at(px(space::WINDOW_WIDTH)), px(space::PAGE_MARGIN));
         assert_eq!(margin_at(LEAST.width), px(space::XXL));
-        assert_eq!(margin_at(px(1135.0)), px(43.0), "half way");
+        assert_eq!(margin_at(px(1175.0)), px(37.0), "half way");
         assert_eq!(margin_at(px(500.0)), px(space::XXL));
         assert_eq!(margin_at(px(2000.0)), px(space::PAGE_MARGIN));
     }
@@ -510,7 +516,7 @@ mod tests {
     #[test]
     fn the_window_is_resized_only_when_its_screen_or_a_drag_asks_for_it() {
         let of = |width: f32, height: f32| size(px(width), px(height));
-        let (design, small) = (of(1330.0, 850.0), of(1256.0, 696.0));
+        let (design, small) = (of(1410.0, 900.0), of(1256.0, 696.0));
         // macOS and Windows hold the size themselves, so only another screen counts.
         let mut held = Fitted::new(design);
         assert!(!held.needs(design, None));
@@ -520,7 +526,7 @@ mod tests {
         // Wayland lets a person drag the edge.
         let mut dragged = Fitted::new(design);
         assert!(!dragged.needs(design, Some(design)));
-        assert!(dragged.needs(design, Some(of(1400.0, 850.0))));
+        assert!(dragged.needs(design, Some(of(1480.0, 900.0))));
         assert!(!dragged.needs(design, Some(design)), "it is back");
         assert!(dragged.needs(small, Some(design)), "a smaller screen");
         // A compositor that insists on its own size is asked once.
@@ -537,10 +543,10 @@ mod tests {
             assert_eq!(limits.min_height, limits.max_height);
             (limits.width, limits.max_height)
         };
-        assert_eq!(held(0.0, 1.0), (1330, 850));
-        assert_eq!(held(40.0, 1.0), (1370, 890));
-        // An X11 screen at scale 2 reads the hints in device pixels: the window stays 1330 points.
-        assert_eq!(held(40.0, 2.0), (2740, 1780));
+        assert_eq!(held(0.0, 1.0), (1410, 900));
+        assert_eq!(held(40.0, 1.0), (1450, 940));
+        // An X11 screen at scale 2 reads the hints in device pixels: the window stays 1410 points.
+        assert_eq!(held(40.0, 2.0), (2900, 1880));
     }
 
     #[test]

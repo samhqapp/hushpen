@@ -30,6 +30,7 @@ const RECENT: usize = 5;
 /// How many weeks the map shows, the current one last: a year, which fills the page width. A
 /// smaller window shows as many whole weeks as fit (see [`weeks`]).
 const WEEKS: i64 = 52;
+/// The least side of a map cell (see [`weeks`]).
 const CELL: f32 = 15.0;
 const CELL_GAP: f32 = 3.0;
 const CELL_RADIUS: f32 = 3.0;
@@ -322,7 +323,7 @@ impl Render for Home {
         let palette = theme::palette(cx);
         let stats = stats(&self.days, self.today);
         let count = motion::enter("home.count", COUNT_UP, window, cx);
-        let weeks = weeks(crate::window_chrome::page_width(window));
+        let (weeks, cell) = weeks(crate::window_chrome::page_width(window));
         let map_length = Duration::from_millis((CELL_IN + CELL_STEP * (weeks - 1) as f32) as u64);
         let map_time = motion::enter_even("home.map", map_length, window, cx);
         // The list fades when a search starts or ends, not again with each letter.
@@ -336,16 +337,24 @@ impl Render for Home {
             .gap(px(space::XXXL))
             .w_full()
             .child(self.tiles(palette, &stats, count))
-            .child(self.map(palette, weeks, map_time * map_length.as_millis() as f32))
+            .child(self.map(
+                palette,
+                weeks,
+                cell,
+                map_time * map_length.as_millis() as f32,
+            ))
             .child(self.recent_list(palette, fade, cx))
     }
 }
 
-/// How many whole weeks fit on a page this wide. The hairlines of the group can take a pixel or
-/// two, which the last column may reach into the padding for.
-fn weeks(page: Pixels) -> i64 {
-    let room = f32::from(page) - 2.0 * space::XL;
-    (((room + CELL_GAP) / (CELL + CELL_GAP)) as i64).clamp(1, WEEKS)
+/// How many weeks the map shows on a page this wide, and the side of one cell. The cells grow
+/// until a year fills the width; under the least cell size as many whole weeks show as fit. The
+/// hairlines of the group can take a pixel or two, which the last column may reach into the
+/// padding for.
+fn weeks(page: Pixels) -> (i64, f32) {
+    let room = f32::from(page) - 2.0 * space::XL + CELL_GAP;
+    let cell = (room / WEEKS as f32 - CELL_GAP).floor().max(CELL);
+    (((room / (cell + CELL_GAP)) as i64).clamp(1, WEEKS), cell)
 }
 
 impl Home {
@@ -454,9 +463,9 @@ impl Home {
             )
     }
 
-    /// One column a week, Monday on top, this week last of `weeks`. `elapsed` is how far the
-    /// draw-in has come, in milliseconds.
-    fn map(&self, palette: Palette, weeks: i64, elapsed: f32) -> impl IntoElement {
+    /// One column a week, Monday on top, this week last of `weeks`, in cells of `side` pixels.
+    /// `elapsed` is how far the draw-in has come, in milliseconds.
+    fn map(&self, palette: Palette, weeks: i64, side: f32, elapsed: f32) -> impl IntoElement {
         let empty = palette.control;
         let dark = palette.appearance.is_dark();
         let level = |words: i64| -> Rgba {
@@ -503,7 +512,7 @@ impl Home {
                 .children((0..7).map(move |weekday| {
                     let day = start + week * 7 + weekday;
                     let words = words_on(day);
-                    let cell = div().size(px(CELL)).rounded(px(CELL_RADIUS));
+                    let cell = div().size(px(side)).rounded(px(CELL_RADIUS));
                     if day > self.today {
                         return cell;
                     }
@@ -770,12 +779,16 @@ mod tests {
     #[test]
     fn the_map_shows_a_year_or_the_whole_weeks_that_fit() {
         let page = |window: f32, margin: f32| px(window - space::SIDEBAR_WIDTH - 2.0 * margin);
-        assert_eq!(weeks(page(space::WINDOW_WIDTH, space::PAGE_MARGIN)), 52);
-        assert_eq!(weeks(px(5000.0)), 52);
+        let design = page(space::WINDOW_WIDTH, space::PAGE_MARGIN);
+        assert_eq!(weeks(design), (52, 17.0));
+        assert_eq!(weeks(px(2000.0)).0, 52);
         let least = page(940.0, space::XXL);
-        assert_eq!(weeks(least), 34);
-        let map = 34.0 * (CELL + CELL_GAP) - CELL_GAP;
-        assert!(map <= f32::from(least) - 2.0 * space::XL, "no cut column");
+        assert_eq!(weeks(least), (34, CELL));
+        for page in [design, least] {
+            let (count, cell) = weeks(page);
+            let map = count as f32 * (cell + CELL_GAP) - CELL_GAP;
+            assert!(map <= f32::from(page) - 2.0 * space::XL, "no cut column");
+        }
     }
 
     #[test]

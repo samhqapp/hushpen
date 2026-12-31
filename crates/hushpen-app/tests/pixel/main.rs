@@ -1,9 +1,9 @@
-//! Offscreen pixel tests: the real window at 1330x850 rendered by GPUI's wgpu
+//! Offscreen pixel tests: the real window at 1410x900 rendered by GPUI's wgpu
 //! headless renderer (Mesa lavapipe), with no X server and no display.
 //!
 //! Linux containers only: `cargo test -p hushpen-app --features pixel-tests
 //! -- --test-threads=2` (services.yaml `test-pixel`). Captures are at scale 2,
-//! so a 1330x850 window is 2660x1700 pixels.
+//! so a 1410x900 window is 2820x1800 pixels.
 //!
 //! Environment:
 //! - `HUSHPEN_PIXEL_BASELINES`: folder with the approved PNGs. Default:

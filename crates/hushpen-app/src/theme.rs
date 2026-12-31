@@ -239,9 +239,9 @@ pub mod space {
         SIDEBAR_TOP = 48.0, "sidebar-top";
         TOOLBAR_HEIGHT = 52.0, "toolbar-height";
         ONBOARDING_WIDTH = 640.0, "onboarding-width";
-        WINDOW_WIDTH = 1330.0, "window-width";
-        WINDOW_HEIGHT = 850.0, "window-height";
-        PAGE_MARGIN = 62.0, "page-margin";
+        WINDOW_WIDTH = 1410.0, "window-width";
+        WINDOW_HEIGHT = 900.0, "window-height";
+        PAGE_MARGIN = 50.0, "page-margin";
         SHEET_WIDTH = 460.0, "sheet-width";
     });
 }
