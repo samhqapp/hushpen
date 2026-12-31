@@ -6,7 +6,6 @@
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "hushpen-abort.h"
-#include "hushpen-parakeet-decoder.h"
 
 #include <atomic>
 #include <algorithm>
@@ -14,6 +13,7 @@
 #include <cfloat>
 #define _USE_MATH_DEFINES
 #include <cmath>
+#include "hushpen-parakeet-decoder.h"
 #include <climits>
 #include <cstdarg>
 #include <cstdio>
@@ -1373,6 +1373,9 @@ static bool parakeet_model_load(struct parakeet_model_loader * loader, parakeet_
     const ggml_type join_wtype = pred_wtype;
 #ifdef HUSHPEN_CPU_DECODER
     model.cpu_decoder = pred_wtype == GGML_TYPE_F32
+#if !defined(__APPLE__)
+        && wctx.params.decode_on_cpu && hushpen_has_avx_fma()
+#endif
         && ggml_backend_dev_type(buft_list.front().first) != GGML_BACKEND_DEVICE_TYPE_CPU;
 #endif
     // The joint's encoder projection stays with the encoder, which runs it on all frames at once.
