@@ -717,6 +717,20 @@ mod view {
         click(cx, handle, "settings.shortcut.pasteLast.open");
     }
 
+    /// "I want another key" on General: Settings, the field, then the new key.
+    #[gpui_kit::test]
+    fn the_hold_key_can_be_changed_on_general(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        let (handle, shell) = open(cx, &rig);
+        shell.update(cx, |shell, cx| shell.select(crate::views::View::Home, cx));
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        for id in ["sidebar.settings", "settings.shortcut.hold"] {
+            crate::controller::testkit::click_scrolled(cx, handle, id);
+        }
+        assert_eq!(state(cx, &rig)["recording"], "hold");
+    }
+
     #[gpui_kit::test]
     fn the_reset_button_restores_the_defaults(cx: &mut TestAppContext) {
         let rig = rig(cx);

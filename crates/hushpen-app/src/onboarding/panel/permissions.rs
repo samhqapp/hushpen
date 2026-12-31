@@ -52,7 +52,7 @@ pub(crate) fn rows(
                     .flex_col()
                     .child(line)
                     .child(
-                        help(palette)
+                        help(palette, scope)
                             .id(hook::id(scope, &format!("permissions.hint.{key}")))
                             .test_support()
                             .px(px(size::ROW_PADDING))
@@ -66,8 +66,12 @@ pub(crate) fn rows(
         .collect()
 }
 
-/// Small text that takes a second line where it has to, since a card can be narrow.
-fn help(palette: Palette) -> gpui_kit::Div {
+/// Small text under a row. A card of Settings can be narrow, so there it takes a second line where
+/// it has to; the steps of setup keep one line.
+fn help(palette: Palette, scope: &str) -> gpui_kit::Div {
+    if scope != "settings" {
+        return ui::secondary(palette);
+    }
     div()
         .text_token(SECONDARY)
         .text_color(palette.label_secondary)
@@ -120,7 +124,7 @@ fn permission_row(
             .child(state_text)
             .into_any_element()
     };
-    let detail = help(palette)
+    let detail = help(palette, scope)
         .id(hook::id(scope, &format!("permissions.detail.{key}")))
         .test_support()
         .child(row.detail);

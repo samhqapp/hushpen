@@ -139,26 +139,27 @@ The tables show the order in this branch now. "None" means the page has no Advan
 
 | Page | Most used | Less used | Advanced |
 |---|---|---|---|
-| Sidebar | Home, History, Dictionary | Models, Devices, Settings | None |
+| Sidebar | Home, History, Dictionary | Settings | None |
 | Home | Record. Quick settings: Language, Speech model, AI cleanup, then Microphone, Sounds, Mute other audio while dictating. Recent with a search | Four numbers, Words per day | None |
 | Home > Transcribe | Drop zone with Choose Files | Options (Model, Language, Translate to English), Queue | None |
 | Home > Read aloud | Text, Play, Export Audio | Voice model, Voice, Speed | Mix voices, Format |
 | History | Search, the list, the open transcript with Copy, Play, Transcribe again, Export, Delete | Select, Clear all, Details | Save timing report |
 | Dictionary | Add a word | Add a word from a correction, your words, Word lists | None |
-| Models | The speech model and the cleanup model in use, Speech to text with Language packs | Text cleanup, Text to speech, Speaker labels | Speech model in use now (folded), Models on this computer |
-| Devices | Use models on other devices, Do not load models on this computer | Speech to text, Text cleanup, Your devices, Cleanup options, AI cleanup | None |
-| Settings > General | Launch at login, Start hidden, Window size, Show the dictation bar, Position | Check for updates, Install updates automatically, Check now, Share anonymous usage | Show between dictations |
-| Settings > Dictation | Record, the last text, Language | Keep dictation audio, Record calls and Never record calls in (Windows, macOS 14.6, and Linux with PipeWire) | Maximum length |
-| Settings > Shortcuts | Hold to dictate, Dictate without holding a key, Paste last transcript | Read aloud, Clean up selection, Edit by voice | Default shortcuts |
-| Settings > Audio | Microphone | Mute other audio while dictating, Sounds, Sound volume, Microphone boost | Clearer speech |
-| Settings > Read aloud | Voice model, Voice | Speed, Preview | Mix voices |
-| Settings > Cleanup | Clean up text, AI cleanup, AI model | Spoken punctuation, Device for AI cleanup, Profile and the profile list | None |
+| Settings > General | The path (Key, Microphone, Speech model, AI cleanup, Your app), then the settings people change most, under the problem each one solves | The search and the way to the ten pages below | None |
+| Settings > Shortcuts | Hold to dictate, Dictate without holding a key, Paste last transcript | Edit by voice, Read aloud, Clean up selection | Default shortcuts |
+| Settings > Microphone & sounds | Microphone, Microphone boost | Sounds, Sound volume, Mute other audio while dictating | Clearer speech |
+| Settings > Dictation | Record, the last text, Language | Show the dictation bar and its place on the small screen, Show between dictations | Maximum length |
+| Settings > Cleanup | Clean up text, AI cleanup, AI model | Spoken punctuation, Device for AI cleanup, the profiles with an example | None |
+| Settings > Models | The speech model and the cleanup model in use, Speech to text with Language packs | Text cleanup, Text to speech, Speaker labels | Speech model in use now (folded), Models on this computer with GPU and threads (folded) |
+| Settings > Devices | Use models on other devices, Do not load models on this computer | Speech to text, Text cleanup, Your devices, Cleanup options, AI cleanup | None |
+| Settings > Read aloud | Voice model, Voice | Speed, Preview, the shortcut | Mix voices |
+| Settings > Calls & privacy | Record calls and Never record calls in (Windows, macOS 14.6, and Linux with PipeWire), Keep dictation audio | Share anonymous usage | Data folder |
 | Settings > Permissions | Every permission with its button | None | None |
-| Settings > Advanced | Use the GPU (macOS), Threads | Data folder | The whole page is for few people |
+| Settings > App & updates | Launch at login, Start hidden, Window size | Check for updates, Install updates automatically, Check now | About Hushpen |
 | Tray menu | Start dictation, Paste last transcript, Record a meeting | Show Hushpen, Settings, About Hushpen, Quit | None |
 
-Mix voices shows for Kokoro only. Position shows only while the dictation bar is on, and Sound
-volume only while Sounds is on.
+Mix voices shows for Kokoro only. Sound volume shows only while Sounds is on. The small screen of
+the dictation bar also works while the bar is off, where it draws the bar with a dashed line.
 
 Still to change: nothing in the order.
 
@@ -230,13 +231,15 @@ computer the count starts at the main window on Home, on a phone at the Home tab
 | Dictate in another app | 0: hold the shortcut. 2: tray, Start dictation. | 1, then a swipe back. With "Keep microphone ready": 1. | 1: the microphone in the keyboard. 0 with "Start Dictating When the Keyboard Opens". |
 | Change the speech model | 2: Speech model on Home, the model | 3: Settings, Models, the model. 4 from the keyboard. | 3: Settings, Models, the model. 2 from Home. From the keyboard **5 → 3**: gear, Speech Model, the model. |
 | Change the dictation language | **4 → 2**: Language on Home, the language | No such setting | **4 → 3**: Settings, Language, the language |
-| Download a voice | 2 and a scroll: Models, download. 3 from Read aloud. | **Not possible → 3**: Settings, Read Aloud, download | 3: Settings, Read Aloud, download |
+| Download a voice | 3 and a scroll: Settings, Models, download. 3 from Read aloud. | **Not possible → 3**: Settings, Read Aloud, download | 3: Settings, Read Aloud, download |
 | Read a text aloud | 2: Read aloud, Play. 0 with the shortcut on selected text. | **Not possible → 3**: Settings, Read Aloud, Play | 3: Settings, Read Aloud, Speak. 2 from the keyboard on selected text. |
 | Add a dictionary word or spoken snippet | 2 clicks. Dictionary, Add | 4 taps. Settings, Dictionary, Add a Word, Done | 3 taps. Dictionary on Home, plus, Done |
 | Copy the last dictation | 1: Copy on Home | 2: the first card, Copy. **New**: 1 on the page that shows the finished text. | **2 → 1**: the copy icon on Home |
 | Turn on AI cleanup | **3 → 1**: the switch on Home | 2: Settings, Use Text Cleanup | 1: the switch on Home |
 | Choose the AI cleanup model after that | 4: Settings, Cleanup, AI model, the model | 2 more: Models, the model | 2 more: Models, the model |
-| Change a shortcut | 3 and the keys: Settings, Shortcuts, the field | Does not apply | Does not apply |
+| Move the dictation bar | **4 → 2**: Settings, the top or bottom edge of the small screen | Does not apply | Does not apply |
+| Change the cleanup profile | 3: Settings, Profile, the profile | See Models and Cleanup Preset | See Models and Cleanup Preset |
+| Change a shortcut | **3 → 2** and the keys for the hold key: Settings, the field. 3 for the others: Settings, Shortcuts, the field | Does not apply | Does not apply |
 | Change the microphone | **4 → 2**: Microphone on Home, the device | Does not apply | Does not apply |
 | Pair a phone with a computer | Run `hushpen-host pair` to show the code. | 5 taps for QR, excluding camera permission. Settings, Advanced, Paired Computer, Scan QR Code, tap the code. Typed pairing also works. | 4 taps for QR. Settings, Advanced, Remote Devices, Scan QR Code. Typed pairing takes 6 taps. |
 | Open the page for a missing permission | 2: Settings, Permissions. From a notice **2 → 1**: Open Permissions. | 1 from Home. During a dictation **not possible → 1**: Open Settings. | 1 from Home. 2 from the keyboard, the button stays for 12 seconds. |
@@ -287,7 +290,7 @@ macOS, Windows and Linux have the same screens. A row names the system where it 
 
 | Screen | How to get there | What is on it |
 |---|---|---|
-| Main window | Start Hushpen, or tray > Show Hushpen | Sidebar: Home, History, Dictionary, Models, Devices, Settings. Title. Search on History, Settings and Models. The close button hides the window to the tray, or minimizes it when there is no tray. |
+| Main window | Start Hushpen, or tray > Show Hushpen | Sidebar: Home, History, Dictionary, Settings. Title. Search on History, Settings and Models. The close button hides the window to the tray, or minimizes it when there is no tray. |
 | Home | Sidebar > Home | Record, notices, four numbers, Words per day for the last 52 weeks, Quick settings (Language, Speech model, AI cleanup, Microphone, Sounds, Mute other audio while dictating), Recent with a Copy button on each row, Show all and a search |
 | Transcribe | Home > Transcribe tab, or drop an audio file on the window | Drop zone with Choose Files, notices, Options (Model, Language, Translate to English), Queue with Copy, Export, Show in History, Retry, Remove |
 | Read aloud | Home > Read aloud tab, or drop a text file on the window | Status, Export Audio, Play, the text, Open Text File, Voice model, Voice, Speed, notices, Advanced (Mix voices, Format) |
@@ -297,29 +300,29 @@ macOS, Windows and Linux have the same screens. A row names the system where it 
 | Timing report | History > Save timing report | The exact text of the report, Close, Save file, Open GitHub issue |
 | Dictionary | Sidebar > Dictionary | Write as, Heard as, Add, Add a word from a correction (Use copied text, Edit last dictation), your words, Word lists |
 | Word list preview | Dictionary > Word lists > Preview | Name, number of words, the words, Done |
-| Models | Sidebar > Models | Device menu, Benchmarks (web page), Search, the two models in use, a table for each kind of model that sorts by name, accuracy, speed or size, Speech model in use now, Models on this computer |
+| Models | Settings > Models | Device menu, Benchmarks (web page), Search, the two models in use, a table for each kind of model that sorts by name, accuracy, speed or size, Speech model in use now, Models on this computer |
 | Language packs | Models > Speech to text > Language packs | Search, a row for each TinyASR pack with Get, Use or In use, Done |
 | Model details | Models > a row | Description, languages, accuracy, speed, compression, memory, size, license, status, source, folder, checksum, Delete, Done |
-| Devices | Sidebar > Devices | Use models on other devices, Do not load models on this computer, the order for speech and for cleanup, Your devices with Add API Service and Add Device, Cleanup options, AI cleanup (where it runs) |
+| Devices | Settings > Devices | Use models on other devices, Do not load models on this computer, the order for speech and for cleanup, Your devices with Add API Service and Add Device, Cleanup options, AI cleanup (where it runs) |
 | Right-click menus in Devices | Right-click a row | Move, add to or remove from a list, Details, Share, Forget |
 | Add a Device > Remote | Devices > Add Device, or Models > Device > Add Device | Search, machines with Set Up, a field for another machine, six setup steps |
 | Add a Device > Online cleanup | The same sheet, second tab | Service, Address, Model, API key, free models, Cancel, Add |
 | Add or Edit API Service | Devices > Add API Service, or Details of a service | Provider, Name, Base URL, API key, Load Model List, Speech-to-text, Text cleanup, Remove, Cancel, Save |
 | Device details | Devices > the (i) button of a device | In memory, Run on, Threads, Keep the speech model loaded, When the model is not used, Status with Check Now, Name, Remove Device, Share |
 | Share a server | Devices > Share on a server | Share this server, Local network, Tailscale, addresses with Copy, new key, people with a key, Revoke, Generate key |
-| Settings sidebar | Sidebar > Settings, tray > Settings, macOS menu > Settings | Back and eight pages. The last page opens again. |
-| Settings search | The search field in Settings | Matching settings of every page, with a link to the page |
-| Settings > General | Settings > General | Launch at login, Start hidden, Dictation bar, Updates, Advanced |
-| Settings > Dictation | Settings > Dictation | Record, the last text, Language, Keep dictation audio, Advanced |
-| Settings > Shortcuts | Settings > Shortcuts | Six shortcuts, each with a field, a switch and a reset button, Advanced |
-| Settings > Audio | Settings > Audio | Microphone with Test, Mute other audio while dictating, Sounds, Sound volume, Microphone boost, Advanced |
-| Clearer speech | Settings > Audio > Advanced > Clearer speech > Adjust | Sample, Remove low rumble, Bass, Treble, Noise reduction, Reset to Auto, Find best settings, Done |
+| Settings > General | Sidebar > Settings, tray > Settings, macOS menu > Settings. Settings always opens here. | The path of a dictation: five steps with their values now, each opens its page or its fix. Five cards: It does not hear me, It writes the wrong words, I want another key, It is in my way, It is slow. The search and the ten pages. |
+| Settings search | The search field in Settings | Matching settings of every page under their headings, each with a link to the page |
+| Settings > Shortcuts | Settings > Shortcuts | Six shortcuts, each with a field, a switch and a reset button, Default shortcuts |
+| Settings > Microphone & sounds | Settings > Microphone & sounds | Microphone with Test, Microphone boost, Clearer speech, Sounds, Sound volume, Mute other audio while dictating |
+| Settings > Dictation | Settings > Dictation | Record, the last text, Language, Maximum length, the dictation bar with a small screen that shows and moves it, Show between dictations |
+| Clearer speech | Settings > Microphone & sounds > Clearer speech > Adjust | Sample, Remove low rumble, Bass, Treble, Noise reduction, Reset to Auto, Find best settings, Done |
 | Find best settings | Clearer speech > Find best settings | Three lines to read, Record, progress, up to five results with play and Use |
-| Settings > Read aloud | Settings > Read aloud | Voice model, Voice, Speed, Preview, Advanced |
-| Settings > Cleanup | Settings > Cleanup | Clean up text, AI cleanup, AI model with its download, Spoken punctuation, Device for AI cleanup, Profile, the profiles |
-| Prompt | Settings > Cleanup > Edit or View on a profile | The prompt, Tone and Format for one model, what is sent, Reset to Default, Done |
+| Settings > Read aloud | Settings > Read aloud | Voice model, Voice, Speed, Preview, Mix voices, the shortcut |
+| Settings > Cleanup | Settings > Cleanup | Clean up text, Spoken punctuation, AI cleanup, AI model with its download, Device for AI cleanup, the profiles, an example sentence before and after |
+| Prompt | Settings > Cleanup > View on a profile | The prompt, Tone and Format for one model, what is sent, Reset to Default, Done |
 | Settings > Permissions | Settings > Permissions | macOS: Microphone, Accessibility, Input Monitoring. Windows: Microphone, Admin apps, Shortcuts in other apps. Linux: display system, Microphone, tray icon. |
-| Settings > Advanced | Settings > Advanced | Use the GPU (macOS), Threads, Data folder |
+| Settings > Calls & privacy | Settings > Calls & privacy | Where Hushpen can notice a call: Record calls and Never record calls in. Keep dictation audio, Share anonymous usage, Data folder |
+| Settings > App & updates | Settings > App & updates | Launch at login, Start hidden, Window size, Check for updates, Install updates automatically, Check now, About Hushpen |
 | Setup 1: Permissions | First start | The same rows as Settings > Permissions, Skip, Continue, Skip Setup at the top right |
 | Setup 2: Microphone test | After step 1 | Microphone menu, Test, level, the text Hushpen heard, Back, Skip, Continue, Skip Setup |
 | Setup 3: Speech model | After step 2 | TinyASR in your languages and eight other models, each with download, Back, Skip, Continue, Skip Setup |
@@ -327,18 +330,20 @@ macOS, Windows and Linux have the same screens. A row names the system where it 
 | Setup 5: Updates | After step 4 | Check for updates, Back, Finish, Skip Setup. Skip shows on steps 1 to 4 only while Continue waits. |
 | Repair page | Opens at start when a permission is gone | The Permissions rows, Continue, Skip |
 | Update banner | Above every page while an update waits | Version, Not now, Download and install, Restart to update, or Open release page |
-| About page | Settings > About | Version, Check for Updates, links, licenses, log folder, Animation, This copy of Hushpen |
+| About page | Settings > App & updates > About Hushpen | Version, Check for Updates, links, licenses, log folder, Animation, This copy of Hushpen |
 | About window | Tray > About Hushpen, macOS menu > About Hushpen | Version, Check for Updates, Website, Licenses, Forum, Support |
 | Tray menu | The tray icon | Start or Stop dictation, Paste last transcript, Record a meeting, Show Hushpen, Settings, About Hushpen, Quit |
 | Menu bar (macOS) | The top of the screen | Hushpen, Edit, Window, Help (Ask on the forum, Email support) |
 | Dictation bar | Shows during a dictation, or always with "Show between dictations" | Start, Cancel, Finish, Stop reading, Undo paste, Recover, Add to Dictionary, Open history, or a message |
 | Notification: transcripts are ready | After files are transcribed | Copy |
 | Meeting | History > a meeting | Back, Copy, Delete, Title, status with its button (Stop recording, Open Models or Try again), speakers with a name field, the text by speaker |
-| Rows for calls | Settings > Dictation | Where Hushpen can notice a call, Record calls and Never record calls in. |
 | Tray entry for meetings | Tray menu | Record a meeting, Record this call, or Stop recording |
 | Dictation bar for calls | When a call starts | Record, Not now, Stop recording, Keep recording |
 
 ### 7b. Dead ends
+
+The places are named as they were when each one was found. Settings > Audio is Microphone & sounds
+now, and what was on Settings > Advanced is in Models and in Calls & privacy.
 
 Two pairs were the same problem and are one row each: the shortcut notice on Settings > Dictation
 (row 5), and the wrong page name in the Text cleanup help (row 40).

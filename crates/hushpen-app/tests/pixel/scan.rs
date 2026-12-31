@@ -351,17 +351,6 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
             return Some("the page under the scrim of a sheet");
         }
     }
-    // The Cleanup profile list draws one rounded outline around its stacked card frames.
-    if !line.horizontal
-        && visible().any(|node| {
-            node.id.starts_with("settings.cleanup.card.")
-                && node.id.ends_with(".frame")
-                && ((line.at - node.rect.x).abs() <= TOLERANCE + 1.0
-                    || (line.at - node.rect.right()).abs() <= TOLERANCE + 1.0)
-        })
-    {
-        return Some("outline of the profile list");
-    }
     for group in visible().filter(|node| node.is("Group")) {
         let rect = group.rect;
         if line.horizontal {
@@ -672,7 +661,7 @@ mod tests {
         };
         for id in [
             "settings.shortcut.hold.text",
-            "settings.flowbar.position.current",
+            "settings.general.profile.current",
         ] {
             assert_eq!(found(id, 13.0), 1, "{id}: as high as the type");
             assert_eq!(found(id, 17.0), 0, "{id}: one whole line");

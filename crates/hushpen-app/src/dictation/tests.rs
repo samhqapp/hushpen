@@ -429,7 +429,7 @@ fn detail(cx: &mut TestAppContext, handle: gpui_kit::AnyWindowHandle) -> Option<
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window
-            .find("home.language.detail")
+            .find("home.language.row.detail")
             .label()
             .map(str::to_owned)
     })

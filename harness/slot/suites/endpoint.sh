@@ -133,10 +133,10 @@ ai_dictate() {
 
 open_settings_cleanup() {
   focus "$(app_window)"
-  $HC action open-view '{"view":"settings"}' >/dev/null
-  wait_until 10 view_is settings || return 1
-  $HC action settings-search '{"query":"cleanup"}' >/dev/null
-  wait_until 10 tree_has settings.cleanup.ai
+  # Where AI cleanup runs is set on Devices.
+  $HC action open-view '{"view":"devices"}' >/dev/null
+  wait_until 10 view_is devices || return 1
+  wait_until 10 tree_has settings.cleanup.provider
 }
 # type_into <id> <text> [enter]: replaces what the field holds
 type_into() {

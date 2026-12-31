@@ -56,8 +56,11 @@ start_app() {
   show_dictation
 }
 
-# The Dictation and Microphone test groups (home.* ids) live at the top of Settings.
-show_dictation() { "$HC" click sidebar.settings >/dev/null 2>&1 || true; }
+# open_page <page>: a page of Settings, such as sound, cleanup or calls.
+open_page() { "$HC" action open-view "{\"view\":\"settings\",\"page\":\"$1\"}" >/dev/null; }
+
+# Try it here (home.* ids) leads the Dictation page of Settings.
+show_dictation() { open_page dictation 2>&1 || true; }
 
 # fresh [models...]: empties /data, copies the models from /assets, starts the app
 fresh() {

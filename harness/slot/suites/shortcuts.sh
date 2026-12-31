@@ -55,10 +55,7 @@ error_is() { [ "$(slot_error "$1")" = "$2" ]; }
 live_is() { [ "$(sc ".slots.$1.live")" = "$2" ]; }
 tree_has() { $HC tree | jq -e --arg id "$1" '.[] | select(.id == $id)' >/dev/null; }
 open_settings() {
-  $HC action open-view '{"view":"settings"}' >/dev/null
-  wait_until 10 test "$($HC state | jq -r .view)" = settings
-  # The search keeps only the Shortcuts rows, so every recorder field is on screen.
-  $HC action settings-search '{"query":"shortcut"}' >/dev/null
+  $HC action open-view '{"view":"settings","page":"shortcuts"}' >/dev/null
   wait_until 10 tree_has settings.shortcut.hold
 }
 record_open() { # <slot>

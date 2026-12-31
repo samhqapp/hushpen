@@ -33,7 +33,15 @@ FLAC=$FIX/speech-short.flac
 MODEL_ID=qwen3.5-2b
 MODEL_FILE=/data/models/llm/$MODEL_ID.gguf
 FIXTURE_GGUF=/fixtures/llm/Qwen3.5-2B-Q4_K_M.gguf
-SECTION_KEYS="general shortcuts audio cleanup engine flowbar storage updates"
+# A page of Settings and a card on it.
+PAGES="shortcuts dictate
+sound microphone
+dictation flowbar
+cleanup cleanup
+readAloud readAloud
+calls data
+permissions permissions
+app updates"
 
 pstate() { $HC state | jq -r .pipeline.state; }
 pstate_is() { [ "$(pstate)" = "$1" ]; }
@@ -196,15 +204,18 @@ session() {
   # Every Settings section, then About. On a run with checks on the Updates section also gets a Check now.
   $HC click sidebar.settings >/dev/null
   wait_until 10 view_is settings || fail "Settings did not open"
-  for key in $SECTION_KEYS; do
-    wait_until 10 tree_has "settings.$key.heading" || fail "no section $key"
-  done
+  # Each page by one of its cards; App & updates comes last, for Check now.
+  local page card
+  while read -r page card; do
+    open_page "$page" || fail "the page $page did not open"
+    wait_until 10 tree_has "settings.$card.heading" || fail "no card $card on the page $page"
+  done <<<"$PAGES"
   if [ "$updates" = on ]; then
     hclick settings.updates.checkNow || fail "Check now could not be clicked"
     sleep 3
   fi
   step "every Settings section"
-  $HC click sidebar.about >/dev/null
+  hclick settings.app.about
   wait_until 10 view_is about || fail "About did not open"
   step "About"
   $HC events >"$RUN_OUT/$label-events.json"

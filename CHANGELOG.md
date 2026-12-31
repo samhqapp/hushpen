@@ -5,7 +5,7 @@
 ### Improved
 
 - **A larger main window, and you pick its size.** It opens at 1175 x 750 instead
-  of 940 x 600. Settings, General, Window size has Auto, 110%, 125% and 150%.
+  of 940 x 600. Settings, App & updates, Window size has Auto, 110%, 125% and 150%.
   Auto is 125%, or what fits on a smaller screen. Text and buttons keep their
   size.
 - **A new look for the main window.** White cards with round corners on a light
@@ -30,7 +30,15 @@
   choice stays after a restart. A click on a row opens its details.
 - **The TinyASR language packs have their own sheet with a search.** Use on a
   pack for another language also changes the dictation language, and says so.
-- **Calmer motion.** The Settings sidebar, page changes, sheets and setup steps
+- **Settings starts from the problem.** It opens on the settings people change
+  most, under "It does not hear me", "It writes the wrong words", "I want another
+  key", "It is in my way" and "It is slow". On top is the way your words take,
+  from the key to your app, with the value of each step now. A step that is off
+  has a dashed line, and one that needs a fix is red and opens it. Models, Devices
+  and About are in Settings now, and the search finds every setting.
+- **Move the dictation bar on a small screen.** Click its top or bottom edge in
+  Settings. Cleanup shows an example sentence before and after for each profile.
+- **Calmer motion.** Page changes, sheets and setup steps
   take about a third of a second and settle softly. Hover fills, icons and
   notices fade instead of jumping, and a closed sheet fades out. Buttons still
   answer at once, and Reduce Motion still turns all of it off.
