@@ -8,8 +8,8 @@ use crate::theme::{self, BODY, Palette, SECONDARY, StyledType, size, space};
 use crate::ui;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
-    AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
-    Window, div, px,
+    AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 use hushpen_core::llm_prompt::Profile;
 
@@ -21,9 +21,7 @@ const CLEANUP_OFF: &str =
 /// The sentence as `profile` would write it. A profile of the person starts from General.
 fn written(profile: Profile) -> &'static str {
     match profile {
-        Profile::Auto => {
-            "Could you send me the report by Thursday, and also the invoice? Thanks."
-        }
+        Profile::Auto => "Could you send me the report by Thursday, and also the invoice? Thanks.",
         Profile::General | Profile::Custom(_) => {
             "Can you send me the report by Thursday, and also the invoice? Thanks."
         }
@@ -53,7 +51,11 @@ pub(super) fn example(page: &Page, window: &mut Window, cx: &mut App) -> AnyElem
         Some(profile) => {
             let name = ai_cleanup::profile_label(&me.storage, profile);
             // Auto follows the app, so the example names one.
-            let place = if profile == Profile::Auto { " in Mail" } else { "" };
+            let place = if profile == Profile::Auto {
+                " in Mail"
+            } else {
+                ""
+            };
             (format!("After, with {name}{place}"), written(profile))
         }
     };

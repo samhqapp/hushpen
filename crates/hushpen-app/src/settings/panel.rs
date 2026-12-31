@@ -30,7 +30,7 @@ use crate::views::View;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    Role, SharedString, Styled, TestSupportExt as _, Window, div, px,
+    Role, SharedString, StatefulInteractiveElement, Styled, TestSupportExt as _, Window, div, px,
 };
 use hushpen_core::os::Os;
 use hushpen_core::shortcut::Slot;
@@ -417,7 +417,10 @@ fn lines_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
     } else {
         div().relative().w_full().child(first)
     };
-    lines.insert(0, line.children(flash(page.palette, tint)).into_any_element());
+    lines.insert(
+        0,
+        line.children(flash(page.palette, tint)).into_any_element(),
+    );
     lines
 }
 
@@ -554,7 +557,10 @@ fn under_the_picture(mut rows: Vec<AnyElement>) -> Vec<AnyElement> {
 }
 
 /// The cards that exist, each with its place in the one column of a narrow page.
-fn put<const N: usize>(cards: [Option<AnyElement>; N], order: [usize; N]) -> Vec<(usize, AnyElement)> {
+fn put<const N: usize>(
+    cards: [Option<AnyElement>; N],
+    order: [usize; N],
+) -> Vec<(usize, AnyElement)> {
     order
         .into_iter()
         .zip(cards)
@@ -563,7 +569,13 @@ fn put<const N: usize>(cards: [Option<AnyElement>; N], order: [usize; N]) -> Vec
 }
 
 /// The cards of one page other than General.
-fn cards(at: SettingsPage, around: &Around, page: &Page, window: &mut Window, cx: &mut App) -> AnyElement {
+fn cards(
+    at: SettingsPage,
+    around: &Around,
+    page: &Page,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let (left, right) = match at {
         SettingsPage::General => (Vec::new(), Vec::new()),
         SettingsPage::Shortcuts => (
@@ -686,7 +698,10 @@ fn general(page: &Page, cx: &mut App) -> AnyElement {
     let key = rows(&[RowId::HoldKey], cx);
     let mut way = vec![flow_bar::place(&short, cx)];
     way.extend(rows(&[RowId::Sounds, RowId::MuteOutput], cx));
-    if ROWS.iter().any(|meta| meta.id == RowId::Meetings && meta.here()) {
+    if ROWS
+        .iter()
+        .any(|meta| meta.id == RowId::Meetings && meta.here())
+    {
         // What happens to a recording is part of the choice, so this row keeps its help.
         way.push(notes::meetings(page, cx));
     }
@@ -766,12 +781,10 @@ fn all_other(page: &Page, cx: &App) -> AnyElement {
             // Enter and Esc work here as they do in the toolbar.
             div()
                 .on_key_down(move |event, window, cx| {
-                    let taken = settings.update(cx, |me, cx| {
-                        match event.keystroke.key.as_str() {
-                            "enter" => me.open_first_hit(window, cx),
-                            "escape" => me.clear_search(window, cx),
-                            _ => false,
-                        }
+                    let taken = settings.update(cx, |me, cx| match event.keystroke.key.as_str() {
+                        "enter" => me.open_first_hit(window, cx),
+                        "escape" => me.clear_search(window, cx),
+                        _ => false,
                     });
                     if taken {
                         cx.stop_propagation();

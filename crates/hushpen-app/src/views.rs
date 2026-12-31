@@ -34,12 +34,7 @@ impl View {
     /// The rows of the sidebar. Manual has none: it opens from the Transcribe and Read aloud
     /// tabs on Home, and its title stays Home. Notes has none: a meeting opens from History.
     /// Models, Devices and About open from Settings.
-    pub const SIDEBAR: [View; 4] = [
-        View::Home,
-        View::History,
-        View::Dictionary,
-        View::Settings,
-    ];
+    pub const SIDEBAR: [View; 4] = [View::Home, View::History, View::Dictionary, View::Settings];
 
     /// Whether the view is part of Settings: its own pages, and the three views that open from
     /// them. The Settings row of the sidebar is lit for all of them.

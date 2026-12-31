@@ -352,8 +352,10 @@ fn header(
                     .child(view.status.clone()),
             ),
         )
-    .children((!view.transcript.is_empty()).then(|| copy_button(palette, dictation, copy_focus)))
-    .child(record_button(palette, dictation, view, record_focus))
+        .children(
+            (!view.transcript.is_empty()).then(|| copy_button(palette, dictation, copy_focus)),
+        )
+        .child(record_button(palette, dictation, view, record_focus))
 }
 
 /// The button of a notice whose fix is in Models.

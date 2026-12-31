@@ -183,13 +183,12 @@ fn facts(page: &Page, cx: &App) -> Facts {
         facts.key_taken = slot.is_some_and(|slot| !shortcuts.is_live(slot));
         facts.key = slot.map(|slot| shortcuts.display(slot));
     }
-    facts.mic_blocked = me.permissions.as_ref().is_some_and(|permissions| {
-        permissions
-            .read(cx)
-            .rows(cx)
-            .iter()
-            .any(|check| check.id == CheckId::Microphone && check.status == Status::NeedsAttention)
-    });
+    facts.mic_blocked =
+        me.permissions.as_ref().is_some_and(|permissions| {
+            permissions.read(cx).rows(cx).iter().any(|check| {
+                check.id == CheckId::Microphone && check.status == Status::NeedsAttention
+            })
+        });
     let mic = me.mic.read(cx);
     facts.mic_blocked |= mic
         .notice()
@@ -363,7 +362,11 @@ fn tile(palette: Palette, step: Step, state: State, at: f32) -> Div {
 /// the cell to the tile, `before` it or after it. The half that arrives has the arrow head.
 fn half_line(palette: Palette, dashed: bool, before: bool) -> Div {
     let tone = palette.label_tertiary;
-    let line = div().flex_1().h(px(0.0)).border_t(px(LINE)).border_color(tone);
+    let line = div()
+        .flex_1()
+        .h(px(0.0))
+        .border_t(px(LINE))
+        .border_color(tone);
     let line = if dashed { line.border_dashed() } else { line };
     let half = div()
         .absolute()

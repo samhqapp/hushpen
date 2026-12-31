@@ -659,7 +659,9 @@ pub static ROWS: &[RowMeta] = &[
         Section::About,
         "app.about",
         "About Hushpen",
-        &["version", "website", "license", "support", "help", "contact"],
+        &[
+            "version", "website", "license", "support", "help", "contact",
+        ],
     ),
 ];
 

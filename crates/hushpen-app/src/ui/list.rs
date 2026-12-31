@@ -41,8 +41,7 @@ impl RenderOnce for List {
         let mut list = div().flex().flex_col().w_full().flex_none();
         let mut above = None;
         for row in self.rows {
-            let (at, follow) =
-                motion::pointed(&row.id, Some(&row.focus), motion::FAST, window, cx);
+            let (at, follow) = motion::pointed(&row.id, Some(&row.focus), motion::FAST, window, cx);
             if let Some(above) = above {
                 list = list.child(super::line(palette).opacity(1.0 - at.max(above)));
             }
@@ -97,9 +96,11 @@ fn draw(palette: Palette, row: ListRow, at: f32) -> gpui_kit::Stateful<gpui_kit:
         .on_click(move |_: &ClickEvent, window, cx| press(window, cx))
         .child(content);
     match picked {
-        Some(picked) => element
-            .role(Role::RadioButton)
-            .aria_toggled(if picked { Toggled::True } else { Toggled::False }),
+        Some(picked) => element.role(Role::RadioButton).aria_toggled(if picked {
+            Toggled::True
+        } else {
+            Toggled::False
+        }),
         None => element.role(Role::Button),
     }
 }

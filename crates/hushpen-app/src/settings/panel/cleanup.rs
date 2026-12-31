@@ -220,14 +220,7 @@ pub fn profile_menu(page: &Page, cx: &mut App) -> AnyElement {
             Settings::set_cleanup_profile,
         )
     });
-    page.menu(
-        "general.profile",
-        "Profile",
-        "",
-        name,
-        slots::PROFILE,
-        menu,
-    )
+    page.menu("general.profile", "Profile", "", name, slots::PROFILE, menu)
 }
 
 /// What the profile is for, or the first words of a prompt the person changed.
@@ -357,7 +350,10 @@ fn profile_line(
     let remove = matches!(profile, Profile::Custom(_))
         .then(|| crate::settings::prompt::remove_profile_button(page, profile, cx));
     div()
-        .id(super::settings_id(&format!("cleanup.card.{}.line", profile.key())))
+        .id(super::settings_id(&format!(
+            "cleanup.card.{}.line",
+            profile.key()
+        )))
         .test_support()
         .flex()
         .items_center()

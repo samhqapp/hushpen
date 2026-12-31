@@ -169,7 +169,11 @@ impl Screen {
             .test_support()
             .role(Role::RadioButton)
             .aria_label(label)
-            .aria_toggled(if chosen { Toggled::True } else { Toggled::False })
+            .aria_toggled(if chosen {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
             .track_focus(focus)
             .absolute()
             .left_0()
@@ -246,9 +250,8 @@ fn pill(paint: &Paint, shown: bool, top: f32) -> Div {
         .h(px(PILL.1))
         .rounded(px(radius::FULL));
     let pill = if shown {
-        pill.bg(paint.pill).children(
-            WAVE.map(|high| div().w(px(2.0)).h(px(high)).rounded(px(1.0)).bg(paint.wave)),
-        )
+        pill.bg(paint.pill)
+            .children(WAVE.map(|high| div().w(px(2.0)).h(px(high)).rounded(px(1.0)).bg(paint.wave)))
     } else {
         pill.bg(paint.ghost)
             .border(px(1.5))

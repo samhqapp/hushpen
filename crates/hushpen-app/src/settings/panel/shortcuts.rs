@@ -24,9 +24,7 @@ pub fn slot(page: &Page, slot: Slot, cx: &mut App) -> Vec<AnyElement> {
         },
         help: page.look == Look::Full,
     };
-    page.shortcuts
-        .as_ref()
-        .map_or_else(Vec::new, |shortcuts| {
-            panel::slot_rows(shortcuts, slot, look, cx)
-        })
+    page.shortcuts.as_ref().map_or_else(Vec::new, |shortcuts| {
+        panel::slot_rows(shortcuts, slot, look, cx)
+    })
 }

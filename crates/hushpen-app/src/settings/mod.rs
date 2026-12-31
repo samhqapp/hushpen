@@ -15,6 +15,7 @@ pub mod search;
 use crate::enhance::Tuning;
 use crate::hook;
 use crate::mic::Mic;
+use crate::motion;
 use crate::read_aloud::ReadAloud;
 use crate::storage::Storage;
 use crate::updater::Updater;
@@ -119,6 +120,8 @@ pub struct Settings {
     /// What the search field holds. It is never saved.
     pub(crate) query: String,
     pub(crate) search: Option<Entity<InputState>>,
+    /// The query was dropped without a window, so the field still shows it.
+    empty_field: bool,
     /// The page on screen. A search lists the matching rows of every page.
     pub(crate) page: SettingsPage,
     /// The row a search hit opened, which the next frame scrolls into view.
@@ -215,6 +218,7 @@ impl Settings {
                 .collect(),
             query: String::new(),
             search: None,
+            empty_field: false,
             scroll: None,
             ai: None,
             ai_loading: false,
@@ -363,8 +367,27 @@ impl Settings {
     pub(crate) fn drop_query(&mut self, cx: &mut Context<Self>) {
         if !self.query.is_empty() {
             self.query.clear();
+            self.empty_field = true;
             cx.notify();
         }
+    }
+
+    /// What each frame of the window needs before it draws: the field without a dropped query,
+    /// and how strong the tint of the row a search opened still is.
+    pub(crate) fn before_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        /// The part of its time the tint stays full, before it fades.
+        const HOLD: f32 = 0.8;
+        if std::mem::take(&mut self.empty_field)
+            && let Some(search) = &self.search
+        {
+            search.update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        }
+        let id = hook::id("settings", "flash");
+        let at = motion::change(id, self.flash, motion::FLASH, window, cx);
+        self.flash_at = match self.flash {
+            Some(_) => ((1.0 - at) / (1.0 - HOLD)).min(1.0),
+            None => 0.0,
+        };
     }
 
     /// Opens a page of Settings, or the view that opens from it, from any view.
