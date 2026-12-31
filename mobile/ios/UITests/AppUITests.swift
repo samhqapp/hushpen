@@ -58,6 +58,21 @@ final class AppUITests: XCTestCase {
         XCTAssertFalse(phone.buttons["Notes"].exists)
     }
 
+    func testHistoryOpensWithItsSearchField() {
+        phone.launchEnvironment["HUSHPEN_TEST_HISTORY"] = "demo"
+        open()
+        XCTAssertTrue(element("home.words").waitForExistence(timeout: 30))
+        phone.tab("History").tap()
+        XCTAssertTrue(element("history.card").waitForExistence(timeout: 10))
+        let search = phone.searchFields.firstMatch
+        XCTAssertTrue(search.exists && search.isHittable, "the field shows without pulling the list down")
+        attach("History")
+        search.tap()
+        search.typeText("zzqqxx")
+        XCTAssertTrue(phone.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "No Results")).firstMatch.waitForExistence(timeout: 5))
+        attach("No results")
+    }
+
     func testQuickSettingsChangesTheKeyboardSettings() {
         open()
         let gear = element("home.quickSettings")
