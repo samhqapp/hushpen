@@ -38,6 +38,8 @@ struct Track {
     playing: bool,
     /// Output frames left of the fade-out that `pause` started; zero when none runs.
     fading: u32,
+    /// Raises a quiet recording to a normal loudness; 1.0 plays the samples as they are.
+    gain: f32,
     /// The sample rate of the output device. Zero until the output has opened.
     out_rate: u32,
     /// The filter from `rate` to `out_rate`, ready before the output stream starts.
@@ -137,6 +139,9 @@ impl Track {
                         Some(filter) if self.rate != self.out_rate => filter.at(&self.samples, at),
                         _ => self.samples[at as usize],
                     };
+                    if self.gain != 1.0 {
+                        value = crate::loudness::soft_knee(value * self.gain);
+                    }
                     self.position += step;
                 }
                 if self.fading > 0 {
@@ -208,6 +213,7 @@ impl Player {
             position: 0.0,
             playing: false,
             fading: 0,
+            gain: 1.0,
             out_rate: 0,
             filter: None,
             error: None,
@@ -219,6 +225,15 @@ impl Player {
             started: false,
             silent: false,
         })
+    }
+
+    /// Plays quiet speech at a normal loudness. The samples and the file stay as they are.
+    pub fn at_normal_loudness(self) -> Self {
+        {
+            let mut track = lock(&self.track);
+            track.gain = crate::loudness::quiet_gain(&track.samples, track.rate);
+        }
+        self
     }
 
     /// A player for tests of the code around it: it opens no device and its position stays
@@ -514,6 +529,7 @@ mod tests {
             position: 0.0,
             playing: true,
             fading: 0,
+            gain: 1.0,
             out_rate,
             filter: (rate != out_rate).then(|| Interpolator::new(rate, out_rate)),
             error: None,

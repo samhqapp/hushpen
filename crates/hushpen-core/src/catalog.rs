@@ -424,8 +424,9 @@ pub fn correction_model(
     language: &str,
     has: impl Fn(&str) -> bool,
 ) -> Option<&'static str> {
-    let built_in = !matches!(tuned.profile, Profile::Custom(_))
-        && (!tuned.edited() || *tuned == Tuned::selection());
+    // S1-mini follows the styling controls. Only a prompt of the user's own is lost on it.
+    let own_prompt = tuned.prompt != tuned.profile.prompt() && *tuned != Tuned::selection();
+    let built_in = !matches!(tuned.profile, Profile::Custom(_)) && !own_prompt;
     let order: &[&str] = if plain_correction(tuned, language) {
         &[LLM_EDIT, LLM_CLEANUP, LLM_GENERAL]
     } else if language == "en" && built_in {
