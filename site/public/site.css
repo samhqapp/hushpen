@@ -432,8 +432,9 @@ main > .sec:last-child { margin-bottom: 32px; }
 /* Benchmarks: charts */
 .vz-h { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 12px 24px; margin-bottom: 20px; } .vz-h > div:not(.seg) { display: grid; gap: 8px; justify-items: start; color: var(--ink-2); font-size: 14px; }
 .vz-b { position: relative; min-height: 380px; } .vz-b svg { display: block; overflow: visible; touch-action: pan-y; } .vz-b text { font-size: 13px; fill: var(--ink-3); font-variant-numeric: tabular-nums; } .vz-b .grid line { stroke: rgb(66 52 30 / .1); stroke-width: 1; shape-rendering: crispEdges; }
-.ax { pointer-events: none; } .ax :is(line, polyline) { fill: none; stroke: var(--co); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; } .ax line:not(.run) { stroke: color-mix(in srgb, var(--co) 42%, var(--raise)); } .ax .run { visibility: hidden; stroke-dasharray: 16 200; }
-.vz-b .ax text { font-size: 14px; fill: var(--ink-2); } .ax .gap { stroke: var(--raise); stroke-width: 18px; stroke-linejoin: round; }.vz-b .front { fill: none; stroke: var(--p1); stroke-width: 2; stroke-linejoin: round; } .vz-b .front.more { stroke-dasharray: 3 5; }
+.ax { pointer-events: none; } .ax path { fill: none; stroke: var(--co); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.vz-b .ax text { font-size: 14px; fill: var(--ink-2); }
+.vz-b .front { fill: none; stroke: var(--p1); stroke-width: 2; stroke-linejoin: round; } .vz-b .front.more { stroke-dasharray: 3 5; }
 .best { pointer-events: none; } .best .bf { fill: rgb(110 110 115 / .08); } .best .bl { fill: none; stroke: url(#vz-best); stroke-width: 1.5; stroke-dasharray: .1 5; stroke-linecap: round; } .vz-b .best text { fill: var(--ink-2); font-weight: 600; }
 .pt { outline: none; cursor: default; } .pt .hit { fill: transparent; stroke: none; } .pt circle:not(.hit) { stroke: var(--raise); stroke-width: 2; } .pt.us circle:not(.hit) { fill: var(--p1); } .pt.them circle:not(.hit) { fill: var(--them); } .pt.back circle:not(.hit) { fill: var(--b2); } .pt text { font-size: 13px; stroke: var(--raise); stroke-width: 4px; stroke-linejoin: round; paint-order: stroke; } .pt.us text { fill: var(--ink); font-weight: 600; } .pt.them text { fill: var(--ink-3); font-weight: 500; } .pt.on circle:not(.hit) { stroke: var(--ink); }
 .vz-tip { position: absolute; z-index: 3; width: max-content; max-width: 240px; padding: 12px 16px; border-radius: 14px; background: #fff; box-shadow: var(--sh-raise); font-size: 14px; pointer-events: none; } .vz-tip b { font-weight: 600; } .vz-tip small { display: block; color: var(--ink-3); font-size: 13px; } .vz-tip dl { display: grid; gap: 4px; margin-top: 8px; } .vz-tip dl > div { display: flex; justify-content: space-between; gap: 20px; } .vz-tip dt { color: var(--ink-2); } .vz-tip dd { font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -529,14 +530,14 @@ p.pl.note { display: flex; flex-wrap: wrap; gap: 6px 22px; max-width: none; marg
   .rv.rv-on > b { animation: mark .8s var(--soft) calc(var(--wait) + .3s) backwards; }
   .hold :is(td u, .bar u, .pr-b i) { scale: 0 1; } .go :is(td u, .bar u, .pr-b i) { transform-origin: 0 50%; animation: grow 1s var(--soft) calc(var(--i, 0) * 50ms) backwards; }
   .hold .vz-b svg > :not(.grid, defs), .hold .wv-big, .hold .pth path, .hold .nd { opacity: 0; }
-  .go .best, .go .wv-big { animation: show .9s var(--soft) .1s backwards; } .go .vz-b g > path:not(.bf, .bl), .go .wv :is(.ar, .ln) { animation: wipe 1.4s var(--soft) .15s backwards; }
+  .go .best, .go .wv-big { animation: show .9s var(--soft) .1s backwards; } .go .vz-b g:not(.ax) > path:not(.bf, .bl),.go .wv :is(.ar, .ln) { animation: wipe 1.4s var(--soft) .15s backwards; }
   .go .pt { transform-box: fill-box; transform-origin: 50% 50%; animation: pop .6s var(--soft) calc(var(--d) * 1s + .2s) backwards; } .go .wv :is(circle, .nm) { animation: show .6s var(--soft) 1s backwards; }
   .go .nd { animation: rise .7s var(--soft) backwards; } .go .pth-c:nth-of-type(2) .nd { animation-delay: .25s; } .go .pth-c:nth-of-type(3) .nd { animation-delay: .5s; } .go .pth-c:nth-of-type(4) .nd { animation-delay: .75s; }
   .go .pth path:not(.run) { animation: wipe .7s var(--soft) calc(var(--s) * .25s + .2s) backwards; }
   .pth path.on { stroke: color-mix(in srgb, var(--p1) 46%, #fff); transition: stroke .3s; } .pth .run { display: none; } .pth.live .run { display: inline; }
-  .go .ax { animation: show .9s var(--soft) .1s backwards; } .live .ax .run { visibility: visible; animation: ax-run 6s linear infinite; } .live .ax-x .run { animation-delay: -3s; }
+  .go .ax { animation: show .9s var(--soft) .1s backwards; } .vz-b .ax path { animation: none; } .live .vz-b .ax path { animation: ax-pulse 1.6s ease-in-out infinite alternate; }
 }
-@keyframes ax-run { from { stroke-dashoffset: 18; } to { stroke-dashoffset: -101; } }
+@keyframes ax-pulse { to { opacity: .3; } }
 :root { --soft: cubic-bezier(.22, .8, .24, 1); }
 /* Light runs from your last word to the text: seven strands, a little apart, through the three steps. */
 .pth path.run { stroke: var(--p1); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 22 200; stroke-dashoffset: 23; animation: run 3s linear calc(var(--s) * .62s + var(--k) * .05s + .6s) infinite; } @media (prefers-reduced-motion: reduce) { .pth path.run { display: none; } }
