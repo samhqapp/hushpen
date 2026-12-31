@@ -128,19 +128,21 @@ class KeyboardPartsTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    @Test fun cancelledCleanupWaitsUntilItsJobEndsBeforeWarmingSpeech() = runTest {
+    @Test fun cancelledCleanupShowsAtOnceAndWarmsSpeechOnlyAfterItsJobEnds() = runTest {
         val unloaded = CompletableDeferred<Unit>()
+        var shown = false
         var warmed = false
         val running = launch {
             try {
                 CompletableDeferred<Unit>().await()
             } finally {
+                // A model that is still loading cannot be stopped midway.
                 withContext(NonCancellable) { unloaded.await() }
             }
         }
         runCurrent()
-        running.cancel()
-        val waiter = finishCancelledCleaning(running, { true }) { warmed = true }
+        val waiter = cancelCleanup(running, { true }, { shown = true }) { warmed = true }
+        assertTrue("The cancelled state must show without waiting for the model.", shown)
         runCurrent()
         assertFalse("Speech must not warm while the cancelled cleanup still unloads.", warmed)
         unloaded.complete(Unit)

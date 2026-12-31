@@ -112,14 +112,22 @@ internal class NoticeTimer(
     }
 }
 
-/** Waits until a cancelled cleanup finishes unloading its model before reporting the result or warming speech. */
-internal fun CoroutineScope.finishCancelledCleaning(
+/**
+ * Cancels a cleanup and shows that at once. Its job ends only when the model has stopped, and a model
+ * that is still loading has to finish that first. [onStopped] runs after that.
+ */
+internal fun CoroutineScope.cancelCleanup(
     running: Job,
     stillCurrent: () -> Boolean,
-    onSettled: () -> Unit,
-): Job = launch {
-    running.join()
-    if (stillCurrent()) onSettled()
+    showCancelled: () -> Unit,
+    onStopped: () -> Unit,
+): Job {
+    running.cancel()
+    showCancelled()
+    return launch {
+        running.join()
+        if (stillCurrent()) onStopped()
+    }
 }
 
 class KeyboardViewModel(
@@ -328,7 +336,7 @@ class KeyboardViewModel(
         release = null
         wanted = true
         // A cleanup of selected text needs the memory. The speech model comes back after it.
-        if (state.value.phase in BusyPhases || state.value.cleaning) return
+        if (state.value.phase in BusyPhases || state.value.cleaning || tidy != null) return
         warmer.warm(repository.speechSource(), refusal())
     }
 
@@ -514,12 +522,15 @@ class KeyboardViewModel(
     /** The finished parts stay, and Undo still brings back the whole text. */
     fun cancelCleaning() {
         val running = tidy?.takeIf { it.isActive } ?: return
-        running.cancel()
-        val result = if (editor?.endParts() == true) cleanedNotice(state.value.parts - cleaned, state.value.parts) else ""
-        viewModelScope.finishCancelledCleaning(running, { tidy === running }) {
-            tidy = null
+        val showCancelled = {
+            val changed = editor?.endParts() == true
             mutableState.value = state.value.copy(cleaning = false)
-            tidied(result)
+            tidied(if (changed) cleanedNotice(state.value.parts - cleaned, state.value.parts) else "")
+        }
+        // Until the job has ended, `tidy` stays set: no new work starts and speech does not load.
+        viewModelScope.cancelCleanup(running, { tidy === running }, showCancelled) {
+            tidy = null
+            if (wanted) warm()
         }
     }
 
