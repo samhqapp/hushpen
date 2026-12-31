@@ -152,7 +152,8 @@ struct HomeScreen: View {
             .accessibilityIdentifier("home.words")
             if open {
                 VStack(spacing: 6) {
-                    RingsCard(summary: summary, size: 128).padding(.horizontal, 12).padding(.top, 8)
+                    // The card's spacers center it beside the calendar of Stats. Here they would take the whole page.
+                    RingsCard(summary: summary, size: 128).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.top, 8)
                     Button(action: showStats) { MoreRow(title: "Open Stats") }
                         .buttonStyle(RowPress())
                         .accessibilityIdentifier("home.stats")
