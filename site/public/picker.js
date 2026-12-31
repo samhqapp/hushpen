@@ -32,7 +32,7 @@
     const seg = (k, label, items) => `<div><h3 id="pk-${k}">${label}</h3><div class="seg" role="group" aria-labelledby="pk-${k}" data-k="${k}">${items.map((t, i) => `<button type="button" data-v="${i}">${t}</button>`).join('')}</div></div>`;
     const tick = [10, 30, 60, 300, 600, 1800].map((s) => `<span style="left:${(Math.log(s / 10) / Math.log(180) * 100).toFixed(1)}%">${s === 10 || s === 1800 ? step(s) : short(s)}</span>`).join('');
     el.innerHTML = `<div class="pk-q">${seg('goal', 'What matters more?', ['Speed', 'Balanced', 'Accuracy'])}${seg('ram', 'Do you worry about RAM?', ['No', 'Yes'])}
-      <div class="pk-t"><div class="pk-th"><h3 id="pk-time">On average, how long do you talk?</h3><b></b></div><div class="lq"><i class="lq-2"></i><i class="lq-f"></i><i class="lq-1"></i><input type="range" min="0" max="100" step="any" aria-labelledby="pk-time"></div><div class="lq-k" aria-hidden="true">${tick}</div></div></div>
+      <div class="pk-t"><div class="pk-th"><h3 id="pk-time">On average, how long do you talk?</h3><b></b></div><div class="lq"><i class="lq-2"></i><i class="lq-f"></i><i class="lq-1"></i><i class="lq-a lq-l"></i><i class="lq-a lq-r"></i><input type="range" min="0" max="100" step="any" aria-labelledby="pk-time"></div><div class="lq-k" aria-hidden="true">${tick}</div></div></div>
       <div class="pk-b"><div class="pk-c"><canvas aria-hidden="true"></canvas><span class="pk-y">Accuracy</span><span class="pk-x">Speed</span>${[95, 94, 75].map((y) => `<span class="pk-g" data-y="${y}">${y}%</span>`).join('')}${models.map((m, i) => `<button type="button" class="pk-m pk-${m.side}" data-i="${i}" aria-label="Hushpen ${m.id}"><i></i><span>${m.id}</span></button>`).join('')}</div>
       <div class="pk-a"><label>For <select aria-label="Language you dictate in">${LANG.map((l) => `<option>${l}</option>`).join('')}</select></label><div aria-live="polite"><h3></h3><p class="pk-by"></p></div>
         <dl><div><dt>Words right</dt><dd></dd></div><div><dt></dt><dd></dd></div><div><dt>Memory in use</dt><dd></dd></div></dl><p class="pk-2"></p></div></div>`;
@@ -81,13 +81,13 @@
       if (calm) paint(0);
     };
     el.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.i) S.own = models[b.dataset.i]; else { S[b.parentElement.dataset.k] = +b.dataset.v; S.own = null; } draw(); });
-    range.addEventListener('input', () => { bar.classList.remove('nudge'); S.v = +range.value; S.own = null; draw(); }); $('select').addEventListener('change', (e) => { S.lang = e.target.value; draw(); });
+    range.addEventListener('input', () => { bar.classList.remove('hint'); hint.disconnect(); S.v = +range.value; S.own = null; draw(); }); $('select').addEventListener('change', (e) => { S.lang = e.target.value; draw(); });
+    // Arrows beside the edge, twice, the first time you see the bar, to show that you can drag it. With Reduce Motion they stand still until you touch it.
+    const hint = new IntersectionObserver(([e]) => { if (!e.isIntersecting) return; hint.disconnect(); bar.classList.add('hint'); }, { threshold: 1, rootMargin: '0px 0px -12% 0px' }); hint.observe(bar);
     draw(); new ResizeObserver(() => { place(); if (calm) paint(0); }).observe(box); if (calm) return;
 
-    // It moves only while you can see it. The bar moves twice by itself the first time, to show that you can drag it.
+    // It moves only while you can see it.
     let on = false, f = 0; const loop = (ms) => { if (!on) return; if (++f % 2) paint(ms); requestAnimationFrame(loop); };
     new IntersectionObserver(([e]) => { const was = on; on = e.isIntersecting; el.classList.toggle('live', on); if (on && !was) requestAnimationFrame(loop); }).observe(el);
-    const hint = new IntersectionObserver(([e]) => { if (!e.isIntersecting) return; hint.disconnect(); setTimeout(() => bar.classList.add('nudge'), 500); }, { threshold: 1, rootMargin: '0px 0px -12% 0px' }); hint.observe(bar);
-    bar.addEventListener('animationend', (e) => { if (e.animationName === 'lq-nudge') bar.classList.remove('nudge'); });
   };
 })();
