@@ -9,10 +9,13 @@ pub mod access;
 mod details;
 pub(crate) mod files;
 mod in_use;
+mod order;
+pub mod packs;
 pub mod panel;
 pub mod remote;
 mod search;
 pub mod sheet;
+mod table;
 
 use crate::about::Opener;
 use crate::engine_host::EngineHost;
@@ -133,6 +136,9 @@ pub struct Models {
     /// The device picker: its button, then its options; see [`remote::PICKER_SLOTS`].
     pub(crate) picker_focus: Vec<FocusHandle>,
     in_use: in_use::InUse,
+    packs: packs::Packs,
+    /// The column names of every table, [`order::HEADS`] for each kind.
+    heads: Vec<FocusHandle>,
 }
 
 impl Models {
@@ -221,6 +227,10 @@ impl Models {
             search: search::Search::default(),
             picker: remote::Picker::default(),
             picker_focus: (0..remote::PICKER_SLOTS)
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect(),
+            packs: packs::Packs::new(cx),
+            heads: (0..ModelKind::ALL.len() * order::HEADS)
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
         };
@@ -362,17 +372,13 @@ impl Models {
             .unwrap_or_else(|| hushpen_core::language::AUTO.to_owned())
     }
 
-    /// Whether the view lists `row` before a search. There are many TinyASR packs, so it lists the
-    /// default, the ones for the languages of this computer, and the ones on disk. A search finds
-    /// every pack.
+    /// Whether the model step of onboarding lists `row`. There are many TinyASR packs, so it lists
+    /// the default, the ones for the languages of this computer, and the ones on disk.
     pub(crate) fn listed(&self, row: &Row) -> bool {
         !row.entry.is_tinyasr()
             || row.entry.default
             || row.state != ModelState::NotDownloaded
             || row.entry.id == self.effective()
-            || self
-                .remote_state(row)
-                .is_some_and(|(state, _)| state != ModelState::NotDownloaded)
             || hushpen_engine::preferred_languages()
                 .iter()
                 .any(|code| row.entry.supports_language(code))
@@ -381,17 +387,28 @@ impl Models {
     /// The id of the cleanup model a dictation uses: `None` while AI cleanup is off or goes to an
     /// endpoint. Like Settings, an unknown or retired choice falls back to the first offered.
     pub fn active_cleanup(&self) -> Option<String> {
-        let settings = &self.storage.settings;
-        let on = settings
-            .get("cleanup.llm.enabled")
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false);
-        let endpoint = settings
+        let endpoint = self
+            .storage
+            .settings
             .get("cleanup.llm.provider")
             .is_some_and(|provider| provider.as_str() == Some("endpoint"));
-        if !on || endpoint {
+        if !self.cleanup_on() || endpoint {
             return None;
         }
+        self.chosen_cleanup().map(|row| row.entry.id.clone())
+    }
+
+    fn cleanup_on(&self) -> bool {
+        self.storage
+            .settings
+            .get("cleanup.llm.enabled")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
+    }
+
+    /// The cleanup model of this computer that AI cleanup uses when it is on.
+    fn chosen_cleanup(&self) -> Option<&Row> {
+        let settings = &self.storage.settings;
         let chosen = settings
             .get("cleanup.llm.modelId")
             .and_then(|value| value.as_str().map(str::to_owned))
@@ -408,7 +425,6 @@ impl Models {
             .iter()
             .find(|row| row.entry.id == chosen)
             .or_else(|| offered.first())
-            .map(|row| row.entry.id.clone())
     }
 
     /// The effective model, once its file is verified. Home records only with this.
@@ -839,6 +855,8 @@ impl Models {
             })),
             "details": self.details().map(|row| row.entry.id.clone()),
             "query": self.search.query,
+            "sort": self.sort().key(),
+            "packs": self.packs.state_json(),
             "models": list(ModelKind::Speech),
             "llm_models": list(ModelKind::Cleanup),
             "access": self.access_model(),

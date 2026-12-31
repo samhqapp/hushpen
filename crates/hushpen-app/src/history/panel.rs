@@ -25,7 +25,7 @@ const TITLE_CHARS: usize = 160;
 const ROW_INSET: f32 = space::SM;
 /// The width of the reader for each point of the list. In the window of the default size, the
 /// buttons under the text then fit on one line.
-const READER_SHARE: f32 = 1.6;
+const READER_SHARE: f32 = 1.7;
 
 /// What the list shows for a row.
 pub fn title(row: &Row) -> String {

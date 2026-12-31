@@ -43,13 +43,10 @@ fn fade(handle: &ScrollHandle, surface: impl Into<Hsla>, round: f32) -> impl Int
             let (offset, max) = (handle.offset().y, handle.max_offset().y);
             let depth = px(FADE_DEPTH).min(area.size.height / 2.0);
             let slack = px(0.5);
-            // A head that stays at the top is whole, and the rows fade out under it.
-            let cover = super::pinned::cover_at(area.top());
-            if offset < -slack {
-                let band = Bounds::new(
-                    point(area.origin.x, area.top() + cover),
-                    size(area.size.width, depth),
-                );
+            // A head that stays at the top is whole, and fades the rows under it itself.
+            let covered = super::pinned::covers(area.top());
+            if offset < -slack && !covered {
+                let band = Bounds::new(area.origin, size(area.size.width, depth));
                 window.paint_quad(fill(
                     band,
                     linear_gradient(

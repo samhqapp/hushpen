@@ -1,10 +1,9 @@
-//! The Models view: a section for each kind of model (speech to text, text cleanup, text to
-//! speech), with a row for each model. A row's details button opens its sheet
-//! ([`super::sheet`]). The model step of onboarding draws the speech rows with the same builder
-//! ([`speech_rows`]).
+//! The Models view: its title row, its notices, and the order of its cards, which
+//! [`super::table`] draws. The model step of onboarding shows the speech models in compact rows
+//! ([`speech_rows`]), and a row's details button opens its sheet ([`super::sheet`]).
 
 use super::remote::{Phase, THIS_COMPUTER_NAME};
-use super::{DELETE, INFO, ModelState, Models, PRIMARY, Row, SET_DEFAULT, search};
+use super::{DELETE, INFO, ModelState, Models, PRIMARY, Row, SET_DEFAULT, table};
 use crate::hook;
 use crate::theme::{self, BODY, Palette, SECONDARY, StyledType, size, space};
 use crate::ui::{self, Kind, Notice};
@@ -14,48 +13,32 @@ use gpui_kit::{
     AnyElement, App, Background, Bounds, Context, Entity, FocusHandle, Font, FontWeight,
     InteractiveElement, IntoElement, ParentElement, Pixels, Rgba, Role, SharedString,
     StatefulInteractiveElement, Styled, TextAlign, TextRun, Window, canvas, div, fill, font,
-    linear_color_stop, linear_gradient, point, px, svg,
+    linear_color_stop, linear_gradient, point, px,
 };
 use hushpen_core::catalog::{Languages, ModelKind};
 use hushpen_core::remote::THIS_COMPUTER;
 
-/// Where a row is drawn. Its hook ids are `models.<part>.<index>` in the Models view and
-/// `onboarding.model.<part>.<index>` on the model step, with the index of
-/// [`Models::all_rows`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Place {
-    Models,
-    Onboarding,
-}
-
-impl Place {
-    fn id(self, part: &str, index: usize) -> SharedString {
-        match self {
-            Place::Models => hook::indexed("models", part, index),
-            Place::Onboarding => hook::indexed("onboarding", &format!("model.{part}"), index),
-        }
-    }
+/// The hook id of a part of an onboarding row, `onboarding.model.<part>.<index>`, with the index
+/// of [`Models::all_rows`].
+fn id_of(part: &str, index: usize) -> SharedString {
+    hook::indexed("onboarding", &format!("model.{part}"), index)
 }
 
 /// What one row shows, read out of [`Models`] before the elements are built.
-struct RowView {
-    index: usize,
-    kind: ModelKind,
-    name: String,
-    detail: String,
-    bytes: u64,
+pub(super) struct RowView {
+    pub index: usize,
+    pub name: String,
+    pub detail: String,
+    pub bytes: u64,
     /// A newly added model (`"new"` in the catalog).
-    new: bool,
-    state: ModelState,
-    updating: bool,
+    pub new: bool,
+    pub state: ModelState,
+    pub updating: bool,
     /// The speech model a dictation uses.
-    default: bool,
+    pub default: bool,
     /// Accuracy and speed in half dots, 1 to 10, of a speech or cleanup model with details.
-    meters: Option<(u8, u8)>,
+    pub meters: Option<(u8, u8)>,
     focus: [FocusHandle; 4],
-    /// What a paired server is doing with the model, such as "Downloading", in place of the
-    /// state word.
-    busy: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,83 +99,39 @@ impl Action {
     }
 }
 
-/// The heading and the help line of each section.
-fn section_text(kind: ModelKind) -> (&'static str, &'static str) {
-    match kind {
-        ModelKind::Speech => (
-            "Speech to Text",
-            "Turns your speech into text. Each model says which languages it supports and if it can translate.",
-        ),
-        ModelKind::Cleanup => (
-            "Text cleanup",
-            "Fixes grammar and punctuation when AI cleanup is on.",
-        ),
-        ModelKind::Voice => ("Text to Speech", "Reads text and files aloud."),
-        ModelKind::VoiceExtra => (
-            "NeuTTS add-ons",
-            "Optional parts of NeuTTS. To make a voice from a recording, download the voice encoder.",
-        ),
-        ModelKind::Speakers => ("Speaker labels", "Tells who said what in a meeting."),
-    }
-}
-
 pub fn render(
     models: &Entity<Models>,
     settings: Option<&Entity<crate::settings::Settings>>,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let palette = theme::palette(cx);
-    let mut extra_packs = Vec::new();
     let (sections, notice, query, clear_focus, any_rows, server) = {
         let models = models.read(cx);
-        let remote = models.remote();
-        let default = models
-            .remote_default()
-            .unwrap_or_else(|| models.effective());
-        let cleanup = remote.is_none().then(|| models.active_cleanup()).flatten();
-        let query = models.query().to_owned();
-        // Every row stays in its kind's section, the models on the device first. Both halves
-        // keep the order of the library, so only a finished download or a delete moves a row.
-        let mut sections: Vec<(ModelKind, Vec<RowView>)> = ModelKind::ALL
+        let mut sections: Vec<_> = ModelKind::ALL
             .into_iter()
-            .map(|kind| (kind, Vec::new()))
+            .map(|kind| (kind, table::lines(models, kind)))
             .collect();
-        for (index, row) in models.all_rows().iter().enumerate() {
-            // A server holds speech and cleanup models, never voices.
-            if (remote.is_some() && models.remote_state(row).is_none())
-                || !search::matches(row, &query)
-            {
-                continue;
-            }
-            if query.trim().is_empty() && !models.listed(row) {
-                extra_packs.push(index);
-                continue;
-            }
-            let mut view = row_view(index, row, &default, models);
-            view.default |= cleanup.as_deref() == Some(row.entry.id.as_str());
-            if let Some((_, views)) = sections.iter_mut().find(|(kind, _)| *kind == view.kind) {
-                views.push(view);
-            }
-        }
-        sections.retain(|(kind, views)| {
-            !views.is_empty() || (*kind == ModelKind::Speech && !extra_packs.is_empty())
-        });
-        for (_, views) in &mut sections {
-            installed_first(views, |view| (view.state, view.updating));
-        }
+        sections.retain(|(_, lines)| !lines.is_empty());
         (
             sections,
             models
                 .notice()
                 .map(|notice| (notice.message.clone(), notice.retry.is_some())),
-            query,
+            models.query().trim().to_owned(),
             models.search.clear.clone(),
             !models.all_rows().is_empty(),
-            remote.map(|remote| (remote.name.clone(), remote.phase.clone())),
+            models
+                .remote()
+                .map(|remote| (remote.name.clone(), remote.phase.clone())),
         )
     };
 
-    let mut page = div().flex().flex_col().gap(px(space::XXXL)).w_full();
+    let mut page = div()
+        .flex()
+        .flex_col()
+        .gap(px(size::CARD_GAP))
+        .w_full()
+        .pb(px(space::MD));
     let dimmed = matches!(&server, Some((_, Phase::Loading)));
     if let Some((name, phase)) = &server {
         page = page.children(server_notice(palette, models, name, phase));
@@ -213,49 +152,15 @@ pub fn render(
     if sections.is_empty() && any_rows && !query.is_empty() {
         page = page.child(no_match(palette, models, &query, clear_focus.as_ref()));
     }
-    for (kind, views) in sections {
-        let (title, help) = section_text(kind);
-        let key = kind.key();
-        let after_pack = views
-            .iter()
-            .rposition(|view| models.read(cx).all_rows()[view.index].entry.is_tinyasr())
-            .map_or(views.len(), |index| index + 1);
-        let mut rows: Vec<_> = views
-            .into_iter()
-            .map(|view| model_row(palette, models, view, Place::Models))
-            .collect();
-        if kind == ModelKind::Speech && !extra_packs.is_empty() {
-            let mut packs = vec![pack_toggle(palette, models, &extra_packs, cx)];
-            if models.read(cx).search.show_packs {
-                let data = models.read(cx);
-                let default = data.remote_default().unwrap_or_else(|| data.effective());
-                packs.extend(extra_packs.iter().map(|&index| {
-                    let view = row_view(index, &data.all_rows()[index], &default, data);
-                    crate::motion::joining(
-                        hook::indexed("models", "joining", index),
-                        model_row(palette, models, view, Place::Models),
-                    )
-                }));
-            }
-            rows.splice(after_pack..after_pack, packs);
-        }
+    if query.is_empty() && any_rows {
+        page = page.child(table::in_use_cards(palette, models.read(cx)));
+    }
+    for (kind, lines) in sections {
         page = page.child(
             div()
                 // While a server reads its list, the list it had last time shows dimmed.
                 .opacity(if dimmed { 0.45 } else { 1.0 })
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .w_full()
-                        .gap(px(space::XS + space::XXS))
-                        .child(model_heading(palette, kind, title))
-                        .child(ui::section(
-                            palette,
-                            ui::group(hook::id("models", &format!("list.{key}")), palette, rows),
-                            Some((hook::id("models", &format!("help.{key}")), help.to_owned())),
-                        )),
-                ),
+                .child(table::section(palette, models, kind, lines, cx)),
         );
     }
     // The models come first; how long they stay loaded is set once, so it sits below them.
@@ -274,92 +179,6 @@ pub fn render(
         ));
     }
     page
-}
-
-fn pack_toggle(
-    palette: Palette,
-    models: &Entity<Models>,
-    indices: &[usize],
-    cx: &App,
-) -> AnyElement {
-    let data = models.read(cx);
-    let expanded = data.search.show_packs;
-    let focus = data.search.packs.clone();
-    let target = models.clone();
-    let sizes = indices.iter().map(|&i| data.all_rows()[i].entry.bytes());
-    let low = format_size(sizes.clone().min().unwrap_or_default());
-    let high = format_size(sizes.max().unwrap_or_default());
-    let detail = match indices.len() {
-        1 => format!("1 pack, {low}"),
-        n if low == high => format!("{n} packs, {low} each"),
-        n => format!("{n} packs, {low} to {high} each"),
-    };
-    let title = if expanded {
-        "Fewer TinyASR languages"
-    } else {
-        "More TinyASR languages"
-    };
-    crate::motion::moving(
-        "models.packs.motion",
-        f32::from(expanded),
-        crate::motion::BASE,
-        move |at| {
-            let id = hook::id("models", "packs");
-            let mut row = ui::row(palette)
-                .relative()
-                .child(ui::hover_fill(&id, palette.hover(), 0.0))
-                .gap(px(space::MD))
-                .pr(px(size::ROW_PADDING + 5.0))
-                .id(id)
-                .test_support()
-                .role(Role::Button)
-                .aria_label(format!("{title}, {detail}"))
-                .aria_expanded(expanded)
-                .cursor_pointer()
-                .active(move |style| style.bg(palette.hover()))
-                .focus_visible(move |style| style.bg(palette.hover()));
-            if let Some(focus) = &focus {
-                row = row.track_focus(focus);
-            }
-            row.child(provider_icon(palette, "TinyASR "))
-                .child(title)
-                .child(ui::secondary(palette).flex_1().child(detail))
-                .child(
-                    svg()
-                        .path(IconName::ChevronRight.path())
-                        .size(px(12.0))
-                        .text_color(palette.label_secondary)
-                        .with_transformation(gpui_kit::Transformation::rotate(gpui_kit::radians(
-                            at * std::f32::consts::FRAC_PI_2,
-                        ))),
-                )
-                .on_click(move |_, _, cx| {
-                    target.update(cx, |models, cx| {
-                        models.search.show_packs = !models.search.show_packs;
-                        cx.notify();
-                    })
-                })
-        },
-    )
-    .into_any_element()
-}
-
-/// Whether the device has the model's files. An update keeps the earlier files until it ends,
-/// and a damaged file is still there to delete.
-fn installed(state: ModelState, updating: bool) -> bool {
-    match state {
-        ModelState::Ready | ModelState::Verifying | ModelState::Failed => true,
-        ModelState::Downloading { .. } => updating,
-        ModelState::NotDownloaded => false,
-    }
-}
-
-/// Moves the installed models to the front. The sort is stable, so each half keeps its order.
-fn installed_first<T>(rows: &mut [T], state: impl Fn(&T) -> (ModelState, bool)) {
-    rows.sort_by_key(|row| {
-        let (state, updating) = state(row);
-        !installed(state, updating)
-    });
 }
 
 /// The pop-up before the search that picks whose models the list shows: This Mac, a paired
@@ -512,8 +331,8 @@ fn server_notice(
     )
 }
 
-/// The speech rows as the model step of onboarding shows them: the rows of the Models view,
-/// with a progress bar in place of the description while a model downloads.
+/// The speech rows as the model step of onboarding shows them, with a progress bar in place of
+/// the description while a model downloads.
 pub fn speech_rows(palette: Palette, models: &Entity<Models>, cx: &App) -> Vec<AnyElement> {
     let views: Vec<RowView> = {
         let models = models.read(cx);
@@ -527,7 +346,7 @@ pub fn speech_rows(palette: Palette, models: &Entity<Models>, cx: &App) -> Vec<A
     };
     views
         .into_iter()
-        .map(|view| model_row(palette, models, view, Place::Onboarding))
+        .map(|view| model_row(palette, models, view))
         .collect()
 }
 
@@ -611,11 +430,10 @@ pub fn search_field(models: &Entity<Models>, cx: &App) -> Option<impl IntoElemen
 }
 
 /// The row as `models` shows it: on this computer, or on the picked server.
-fn row_view(index: usize, row: &Row, default: &str, models: &Models) -> RowView {
+pub(super) fn row_view(index: usize, row: &Row, default: &str, models: &Models) -> RowView {
     let mut view = local_view(index, row, default);
-    if let Some((state, busy)) = models.remote_state(row) {
+    if let Some((state, _)) = models.remote_state(row) {
         view.state = state;
-        view.busy = busy;
         view.updating = false;
         if state != ModelState::Failed {
             view.detail = match &row.entry.info {
@@ -643,7 +461,6 @@ fn local_view(index: usize, row: &Row, default: &str) -> RowView {
     let rated = speech || row.entry.kind == ModelKind::Cleanup;
     RowView {
         index,
-        kind: row.entry.kind,
         name: row.entry.name.clone(),
         detail,
         bytes: row.entry.bytes(),
@@ -658,24 +475,18 @@ fn local_view(index: usize, row: &Row, default: &str) -> RowView {
             .filter(|_| rated)
             .map(|info| (info.accuracy, info.speed)),
         focus: row.focus.clone(),
-        busy: None,
     }
 }
 
 /// The two slots after Details: the middle one, then the last one. Each action has one slot, so
 /// a download, a delete or a new default never moves a button, and the last slot (Download,
-/// Cancel or Delete) lines up in every row. Only a speech model can be made the default here;
-/// Settings chooses the cleanup model, and Read aloud the voice. A failed row offers Download
-/// again and Delete.
+/// Cancel or Delete) lines up in every row. A failed row offers Download again and Delete.
 fn actions(view: &RowView) -> [Option<Action>; 2] {
-    let speech = view.kind == ModelKind::Speech;
     match view.state {
         ModelState::NotDownloaded => [None, Some(Action::Download)],
         ModelState::Downloading { .. } => [None, Some(Action::Cancel)],
         ModelState::Verifying => [None, None],
-        ModelState::Ready if speech && !view.default => {
-            [Some(Action::SetDefault), Some(Action::Delete)]
-        }
+        ModelState::Ready if !view.default => [Some(Action::SetDefault), Some(Action::Delete)],
         ModelState::Ready => [None, Some(Action::Delete)],
         ModelState::Failed => [Some(Action::Download), Some(Action::Delete)],
     }
@@ -703,12 +514,12 @@ fn badge_of(view: &RowView) -> Option<Badge> {
 
 /// The etched label (owner, 2026-12-10): a sunken gray plate with pressed-in gray text, the
 /// classic Mac OS look. No accent color.
-fn badge(palette: Palette, badge: Badge, place: Place, index: usize) -> AnyElement {
+fn badge(palette: Palette, badge: Badge, index: usize) -> AnyElement {
     let (part, word) = match badge {
         Badge::Default => ("default", "Default"),
         Badge::New => ("new", "New"),
     };
-    etched_badge(palette, place.id(part, index), word)
+    etched_badge(palette, id_of(part, index), word)
 }
 
 /// The etched plate with `word`, also the grade of a voice in the voice picker.
@@ -885,55 +696,27 @@ pub(super) fn badge_place(top: f32, cap: f32, ascent: f32, descent: f32, scale: 
     )
 }
 
-/// The provider icon of a row in the Models view, and the space above and below its two lines.
-const PROVIDER_ICON: f32 = 18.0;
-const ROW_SPACE: f32 = space::XS + space::XXS;
-
-/// The one-color icon of the company behind the model. The name beside it says the same, so it
-/// has no label of its own.
-fn provider_icon(palette: Palette, name: &str) -> impl IntoElement + use<> {
-    svg()
-        .path(crate::assets::model_icon(name))
-        .opacity(0.8)
-        .size(px(PROVIDER_ICON))
-        .flex_none()
-        .text_color(palette.label)
-}
-
-/// The provider's icon in the Models view; the name, its badge, and the state word over the
-/// description; then, lightest to heaviest, the meters, the size, and the icon buttons. Every
-/// column has a fixed width and the buttons have fixed slots, so no state change moves a
-/// column, in this row or any other.
-fn model_row(palette: Palette, models: &Entity<Models>, view: RowView, place: Place) -> AnyElement {
+/// The name, its badge, and the state word over the description; then, lightest to heaviest, the
+/// meters, the size, and the icon buttons. Every column has a fixed width and the buttons have
+/// fixed slots, so no state change moves a column, in this row or any other.
+fn model_row(palette: Palette, models: &Entity<Models>, view: RowView) -> AnyElement {
     let index = view.index;
-    let word =
-        match view.busy {
-            Some(busy) => Some((busy.to_owned(), palette.label_secondary)),
-            // The model of AI cleanup is "Used for cleanup", of read aloud "In use"; a speech
-            // default has its badge instead.
-            None => state_word(palette, view.state, view.default, view.updating).and_then(
-                |(text, tone)| match view.kind {
-                    ModelKind::Speech if text == "Default" => None,
-                    ModelKind::Speech => Some((text, tone)),
-                    ModelKind::Cleanup => Some((text.replace("Default", "Used for cleanup"), tone)),
-                    _ => Some((text.replace("Default", "In use"), tone)),
-                },
-            ),
-        };
+    // The default has its badge in place of a word.
+    let word = state_word(palette, view.state, false, view.updating);
     let name_line = div()
         .flex()
         .items_center()
         .gap(px(space::SM))
         .child(
             ui::title(palette)
-                .id(place.id("name", index))
+                .id(id_of("name", index))
                 .test_support()
                 .child(view.name.clone()),
         )
-        .children(badge_of(&view).map(|kind| badge(palette, kind, place, index)))
+        .children(badge_of(&view).map(|kind| badge(palette, kind, index)))
         .children(word.map(|(text, tone)| {
             div()
-                .id(place.id("state", index))
+                .id(id_of("state", index))
                 .test_support()
                 .role(Role::Status)
                 .aria_label(text.clone())
@@ -944,7 +727,7 @@ fn model_row(palette: Palette, models: &Entity<Models>, view: RowView, place: Pl
                 .child(text)
         }));
     let downloading = matches!(view.state, ModelState::Downloading { .. });
-    let under = if place == Place::Onboarding && downloading {
+    let under = if downloading {
         let fraction = view
             .state
             .percent()
@@ -956,7 +739,7 @@ fn model_row(palette: Palette, models: &Entity<Models>, view: RowView, place: Pl
             .h(px(line_height(SECONDARY)))
             .child(
                 ui::track(palette, fraction)
-                    .id(place.id("progress", index))
+                    .id(id_of("progress", index))
                     .test_support()
                     .role(Role::ProgressIndicator)
                     .aria_label("Download progress"),
@@ -964,7 +747,7 @@ fn model_row(palette: Palette, models: &Entity<Models>, view: RowView, place: Pl
             .into_any_element()
     } else {
         ui::secondary(palette)
-            .id(place.id("detail", index))
+            .id(id_of("detail", index))
             .test_support()
             .w_full()
             .child(view.detail.clone())
@@ -977,7 +760,7 @@ fn model_row(palette: Palette, models: &Entity<Models>, view: RowView, place: Pl
         .gap(px(space::SM))
         .children(
             view.meters
-                .map(|(accuracy, speed)| meters(palette, place, index, accuracy, speed)),
+                .map(|(accuracy, speed)| meters(palette, index, accuracy, speed)),
         )
         .child(
             div()
@@ -991,23 +774,18 @@ fn model_row(palette: Palette, models: &Entity<Models>, view: RowView, place: Pl
                     + ui::icon_group_width(SLOTS, size::MODEL_ICON_GAP)))
                 .child(
                     ui::value(palette)
-                        .id(place.id("size", index))
+                        .id(id_of("size", index))
                         .test_support()
                         .w(px(size::MODEL_SIZE_WIDTH))
                         .text_right()
                         .child(format_size(view.bytes)),
                 )
-                .child(icon_buttons(palette, models, place, &view)),
+                .child(icon_buttons(palette, models, &view)),
         );
 
-    let mut row = ui::row(palette).gap(px(space::MD));
-    // The model step of onboarding keeps its compact rows.
-    if place == Place::Models {
-        row = row
-            .py(px(ROW_SPACE))
-            .child(provider_icon(palette, &view.name));
-    }
-    row.id(place.id("row", index))
+    ui::row(palette)
+        .gap(px(space::MD))
+        .id(id_of("row", index))
         .test_support()
         .child(ui::text_column().child(name_line).child(under))
         .child(controls)
@@ -1019,90 +797,43 @@ fn line_height(token: theme::TextToken) -> f32 {
     token.size * token.line_height
 }
 
-const DOTS_WIDTH: f32 = 5.0 * size::MODEL_DOT + 4.0 * size::MODEL_DOT_GAP;
-const BETWEEN_METERS: f32 = size::MODEL_METER_WIDTH - 2.0 * DOTS_WIDTH;
-
-fn model_heading(palette: Palette, kind: ModelKind, title: &'static str) -> impl IntoElement {
-    let label = |text: &'static str| {
-        div()
-            .whitespace_nowrap()
-            .text_token(SECONDARY)
-            .text_color(palette.label_secondary)
-            .child(text)
-    };
+/// The accuracy over the speed, each with its name.
+fn meters(palette: Palette, index: usize, accuracy: u8, speed: u8) -> AnyElement {
     div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .w_full()
-        .child(ui::heading(
-            palette,
-            hook::id("models", &format!("heading.{}", kind.key())),
-            title,
-        ))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(space::SM))
-                .pr(px(size::ROW_PADDING
-                    + space::SM
-                    + ui::icon_group_width(SLOTS, size::MODEL_ICON_GAP)))
-                .children(
-                    matches!(kind, ModelKind::Speech | ModelKind::Cleanup).then(|| {
-                        div()
-                            .flex()
-                            .gap(px(BETWEEN_METERS))
-                            .child(label("Accuracy").w(px(DOTS_WIDTH)).text_center())
-                            .child(label("Speed").w(px(DOTS_WIDTH)).text_center())
-                    }),
-                )
-                .child(label("Size").w(px(size::MODEL_SIZE_WIDTH)).text_right()),
-        )
-}
-
-/// Models shares one header across rows. Onboarding keeps the labels by each meter.
-fn meters(palette: Palette, place: Place, index: usize, accuracy: u8, speed: u8) -> AnyElement {
-    let stacked = place == Place::Onboarding;
-    let pair = div()
         .flex_none()
         .flex()
+        .flex_col()
         .items_center()
-        .w(px(size::MODEL_METER_WIDTH));
-    let pair = if stacked {
-        pair.flex_col()
-    } else {
-        pair.gap(px(BETWEEN_METERS))
-    };
-    pair.child(meter(
-        palette,
-        place.id("accuracy", index),
-        ("Accuracy", ACCURACY),
-        accuracy,
-        palette.accent,
-        (stacked, line_height(BODY)),
-    ))
-    .child(meter(
-        palette,
-        place.id("speed", index),
-        ("Speed", SPEED),
-        speed,
-        palette.label_secondary,
-        (stacked, line_height(SECONDARY)),
-    ))
-    .into_any_element()
+        .w(px(size::MODEL_METER_WIDTH))
+        .child(meter(
+            palette,
+            id_of("accuracy", index),
+            ("Accuracy", ACCURACY),
+            accuracy,
+            palette.accent,
+            (true, line_height(BODY)),
+        ))
+        .child(meter(
+            palette,
+            id_of("speed", index),
+            ("Speed", SPEED),
+            speed,
+            palette.label_secondary,
+            (true, line_height(SECONDARY)),
+        ))
+        .into_any_element()
 }
 
 /// One meter: its label, then five dots with `halves` half dots filled in `fill`. Its name and
 /// tooltip say it in words, such as `Accuracy: High (4.5 of 5)`.
-fn meter(
+pub(super) fn meter(
     palette: Palette,
     id: SharedString,
     (label, words): (&'static str, [&'static str; 5]),
     halves: u8,
     fill: Rgba,
     (show_label, height): (bool, f32),
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
     let text = format!("{label}: {}", scale(halves, words));
     // Much dimmer than a filled gray Speed dot, so 3 of 5 never reads as 5 in Dark.
     let empty = palette.separator;
@@ -1152,18 +883,13 @@ fn meter(
 }
 
 /// Details, then the two action slots of [`actions`], in a group of fixed width.
-fn icon_buttons(
-    palette: Palette,
-    models: &Entity<Models>,
-    place: Place,
-    view: &RowView,
-) -> AnyElement {
+fn icon_buttons(palette: Palette, models: &Entity<Models>, view: &RowView) -> AnyElement {
     let index = view.index;
     let details = {
         let models = models.clone();
         ui::quiet_icon_button(
             palette,
-            place.id("info", index),
+            id_of("info", index),
             IconName::Info,
             format!("Details of {}", view.name),
             "Details",
@@ -1178,7 +904,7 @@ fn icon_buttons(
         .child(details)
         .children(actions(view).into_iter().map(|action| {
             match action {
-                Some(action) => button(palette, models, place, view, action),
+                Some(action) => button(palette, models, view, action),
                 // An empty slot keeps its place, so the next button never moves.
                 None => div()
                     .flex_none()
@@ -1272,13 +998,7 @@ pub(super) fn scale(halves: u8, words: [&str; 5]) -> String {
     format!("{word} ({dots} of 5)")
 }
 
-fn button(
-    palette: Palette,
-    models: &Entity<Models>,
-    place: Place,
-    view: &RowView,
-    action: Action,
-) -> AnyElement {
+fn button(palette: Palette, models: &Entity<Models>, view: &RowView, action: Action) -> AnyElement {
     let index = view.index;
     let press = {
         let models = models.clone();
@@ -1287,16 +1007,6 @@ fn button(
                 let Some(id) = models.all_rows().get(index).map(|row| row.entry.id.clone()) else {
                     return;
                 };
-                // A refused action shows its reason in the notice row.
-                let _ = match (action, models.remote().is_some()) {
-                    (Action::Download, true) => models.remote_download(&id, cx),
-                    (Action::SetDefault, true) => models.remote_select(&id, cx),
-                    (Action::Delete, true) => models.remote_delete(&id, cx),
-                    _ => Ok(()),
-                };
-                if models.remote().is_some() {
-                    return;
-                }
                 let done = match action {
                     Action::Download => models.download(&id, cx),
                     Action::Cancel => models.cancel(&id, cx),
@@ -1315,7 +1025,7 @@ fn button(
     };
     ui::icon_button(
         palette,
-        place.id(action.element(), index),
+        id_of(action.element(), index),
         action.icon(),
         action.label(view),
         action.tooltip(),
@@ -1353,34 +1063,7 @@ pub(super) fn section_names(kind: ModelKind) -> &'static [&'static str] {
 
 #[cfg(test)]
 mod tests {
-    use super::{ACCURACY, ModelState, SPEED, format_size, installed_first, scale};
-
-    #[test]
-    fn installed_models_come_first_and_each_half_keeps_its_order() {
-        let loading = ModelState::Downloading { done: 1, total: 4 };
-        let mut rows = [
-            ("absent a", ModelState::NotDownloaded, false),
-            ("ready b", ModelState::Ready, false),
-            ("downloading c", loading, false),
-            ("updating d", loading, true),
-            ("damaged e", ModelState::Failed, false),
-            ("absent f", ModelState::NotDownloaded, false),
-            ("checking g", ModelState::Verifying, false),
-        ];
-        let order = [
-            "ready b",
-            "updating d",
-            "damaged e",
-            "checking g",
-            "absent a",
-            "downloading c",
-            "absent f",
-        ];
-        for _ in 0..2 {
-            installed_first(&mut rows, |row| (row.1, row.2));
-            assert_eq!(rows.map(|row| row.0), order);
-        }
-    }
+    use super::{ACCURACY, SPEED, format_size, scale};
 
     #[test]
     fn sizes_use_decimal_megabytes_then_gigabytes() {

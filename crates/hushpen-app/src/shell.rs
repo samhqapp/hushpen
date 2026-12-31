@@ -503,6 +503,7 @@ impl Shell {
             if let Some(models) = &self.models {
                 models.update(cx, |models, cx| {
                     models.dismiss_details(cx);
+                    models.dismiss_packs(cx);
                     models.dismiss_access(cx);
                 });
             }
@@ -1656,7 +1657,11 @@ impl Render for Shell {
                         self.models
                             .as_ref()
                             .filter(|_| self.active == View::Models)
-                            .and_then(|models| models::sheet::render(models, window, cx))
+                            .and_then(|models| {
+                                // The details of a pack open over the packs and go back to them.
+                                models::sheet::render(models, window, cx)
+                                    .or_else(|| models::packs::render(models, window, cx))
+                            })
                     })
                     .or_else(|| {
                         let tuning = self

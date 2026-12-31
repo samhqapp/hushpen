@@ -1,39 +1,40 @@
 //! A head that stays in sight while the list under it scrolls, such as the column names of a
 //! table in Models. It stops at the top edge of the scroll area, and leaves with the last row.
 
+use super::fade::FADE_DEPTH;
 use gpui_kit::gpui::{InspectorElementId, Position, Style, relative};
 use gpui_kit::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, IntoElement, LayoutId, Pixels,
-    Window, point, px,
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, Hsla, IntoElement, LayoutId,
+    Pixels, Window, fill, linear_color_stop, linear_gradient, point, px, size,
 };
 use std::cell::Cell;
 use std::panic::Location;
 
 thread_local! {
-    /// The head that covers the top of a scroll area in this frame: the top edge of the area, and
-    /// the height of the head.
-    static COVER: Cell<Option<(Pixels, Pixels)>> = const { Cell::new(None) };
+    /// The top edge of the scroll area that a head covers in this frame.
+    static COVER: Cell<Option<Pixels>> = const { Cell::new(None) };
 }
 
-/// `head`, `height` pixels high, kept in sight over a list. Add it as the last child of the
-/// relative box that holds the list, and leave `height` free at the top of the list.
-pub fn pinned(height: f32, head: impl IntoElement) -> impl IntoElement {
+/// `head`, `height` pixels high, kept in sight over a list. While it stays at the edge, the rows
+/// fade out under it into `surface`. Add it as the last child of the relative box that holds the
+/// list, and leave `height` free at the top of the list.
+pub fn pinned(height: f32, surface: impl Into<Hsla>, head: impl IntoElement) -> impl IntoElement {
     Pinned {
         head: head.into_any_element(),
         height: px(height),
+        surface: surface.into(),
+        fade: None,
     }
 }
 
-/// The height a pinned head takes at `top`, the top edge of a scroll area. It is asked once for
-/// each frame, by the fade of that area.
-pub(super) fn cover_at(top: Pixels) -> Pixels {
-    match COVER.get() {
-        Some((edge, height)) if (edge - top).abs() < px(0.5) => {
-            COVER.set(None);
-            height
-        }
-        _ => Pixels::ZERO,
+/// Whether a head covers `top`, the top edge of a scroll area. It is asked once for each frame,
+/// by the fade of that area.
+pub(super) fn covers(top: Pixels) -> bool {
+    let covered = COVER.get().is_some_and(|edge| (edge - top).abs() < px(0.5));
+    if covered {
+        COVER.set(None);
     }
+    covered
 }
 
 /// How far the head moves down from the top of its list, for a list from `top` to `bottom` in an
@@ -46,6 +47,9 @@ fn drop_by(top: Pixels, bottom: Pixels, edge: Pixels, height: Pixels) -> Pixels 
 struct Pinned {
     head: AnyElement,
     height: Pixels,
+    surface: Hsla,
+    /// Where the rows fade out in this frame.
+    fade: Option<Bounds<Pixels>>,
 }
 
 impl IntoElement for Pinned {
@@ -100,8 +104,13 @@ impl Element for Pinned {
         let edge = window.content_mask().bounds.top();
         let down = drop_by(list.top(), list.bottom(), edge, self.height);
         if down > Pixels::ZERO && list.bottom() > edge {
-            let shown = (list.top() + down + self.height - edge).max(Pixels::ZERO);
-            COVER.set(Some((edge, shown)));
+            COVER.set(Some(edge));
+            let under = list.top() + down + self.height;
+            let depth = px(FADE_DEPTH).min(list.bottom() - under);
+            self.fade = Some(Bounds::new(
+                point(list.left(), under),
+                size(list.size.width, depth),
+            ));
         }
         let head = &mut self.head;
         window.with_element_offset(point(Pixels::ZERO, down), |window| {
@@ -119,6 +128,20 @@ impl Element for Pinned {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if let Some(band) = self.fade.take() {
+            let clear = Hsla {
+                a: 0.0,
+                ..self.surface
+            };
+            window.paint_quad(fill(
+                band,
+                linear_gradient(
+                    180.0,
+                    linear_color_stop(self.surface, 0.0),
+                    linear_color_stop(clear, 1.0),
+                ),
+            ));
+        }
         self.head.paint(window, cx);
     }
 }
@@ -143,9 +166,9 @@ mod tests {
 
     #[test]
     fn the_fade_of_another_area_does_not_take_the_cover() {
-        COVER.set(Some((px(50.0), px(30.0))));
-        assert_eq!(cover_at(px(120.0)), px(0.0));
-        assert_eq!(cover_at(px(50.0)), px(30.0));
-        assert_eq!(cover_at(px(50.0)), px(0.0), "once for each frame");
+        COVER.set(Some(px(50.0)));
+        assert!(!covers(px(120.0)));
+        assert!(covers(px(50.0)));
+        assert!(!covers(px(50.0)), "once for each frame");
     }
 }

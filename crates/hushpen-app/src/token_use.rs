@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Where a token may be used: a file under `src`, the function that holds the use, the token.
-const ALLOWED: [(&str, &str, &str); 35] = [
+const ALLOWED: [(&str, &str, &str); 37] = [
     // The drop zone outlines in it while files are dragged over the window, as a drop target.
     ("import/panel.rs", "drop_zone", "accent"),
     // The default button fills with it; the plain button is a link and takes it for text.
@@ -62,6 +62,9 @@ const ALLOWED: [(&str, &str, &str); 35] = [
     ("import/panel.rs", "item_row", "accent"),
     ("home.rs", "map", "accent"),
     ("models/panel.rs", "meters", "accent"),
+    ("models/table.rs", "dots", "accent"),
+    // The "In use" word of a model.
+    ("models/table.rs", "in_use", "success"),
     // The "Show all" link of Home's Recent list, and the check a copied row shows for a moment.
     ("home.rs", "recent_list", "accent"),
     ("home.rs", "recent_row", "success"),

@@ -22,6 +22,11 @@
 - **Save a timing report from History.** It has numbers and model names only, no
   text, sound, app names or dates. You read it first, then save it as a file or
   open a GitHub issue with it filled in. Hushpen never sends it by itself.
+- **Models shows the two models in use on top.** Every row has one button of the
+  same width, a click on Model, Accuracy, Speed or Size sorts the list, and the
+  choice stays after a restart. A click on a row opens its details.
+- **The TinyASR language packs have their own sheet with a search.** Use on a
+  pack for another language also changes the dictation language, and says so.
 - **Calmer motion.** The Settings sidebar, page changes, sheets and setup steps
   take about a third of a second and settle softly. Hover fills, icons and
   notices fade instead of jumping, and a closed sheet fades out. Buttons still

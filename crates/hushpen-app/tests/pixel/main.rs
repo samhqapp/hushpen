@@ -1,9 +1,9 @@
-//! Offscreen pixel tests: the real window at 1410x900 rendered by GPUI's wgpu
+//! Offscreen pixel tests: the real window at 1175x750 rendered by GPUI's wgpu
 //! headless renderer (Mesa lavapipe), with no X server and no display.
 //!
 //! Linux containers only: `cargo test -p hushpen-app --features pixel-tests
 //! -- --test-threads=2` (services.yaml `test-pixel`). Captures are at scale 2,
-//! so a 1410x900 window is 2820x1800 pixels.
+//! so a 1175x750 window is 2350x1500 pixels.
 //!
 //! Environment:
 //! - `HUSHPEN_PIXEL_BASELINES`: folder with the approved PNGs. Default:
@@ -321,12 +321,14 @@ fn selected_view(scene: Scene) -> Option<View> {
         Scene::Files(_) => Some(View::Manual),
         Scene::Models
         | Scene::ModelsBottom
+        | Scene::ModelsHead
         | Scene::ModelsSearch
         | Scene::ModelsNoMatch
         | Scene::ModelsCleanupReady => Some(View::Models),
         Scene::Devices | Scene::DevicesBottom => Some(View::Devices),
         // The scrim dims the whole window, so the shell colors do not hold under a sheet.
         Scene::ModelsDetails
+        | Scene::ModelsPacks
         | Scene::ModelsAccess
         | Scene::Voices(_)
         | Scene::EnhanceTune
@@ -499,6 +501,8 @@ fn speech_models_match_their_approved_baselines() {
         Scene::Models,
         Scene::ModelsBottom,
         Scene::ModelsDetails,
+        Scene::ModelsPacks,
+        Scene::ModelsHead,
         Scene::ModelsSearch,
         Scene::ModelsNoMatch,
         Scene::ModelsCleanupReady,
@@ -520,11 +524,7 @@ fn model_badges_center_their_caps() {
         let badges: Vec<_> = shot
             .nodes
             .iter()
-            .filter(|node| {
-                node.visible
-                    && (node.id.starts_with("models.default.")
-                        || node.id.starts_with("models.new."))
-            })
+            .filter(|node| node.visible && node.id.starts_with("models.new."))
             .collect();
         assert!(badges.len() >= 2, "{appearance:?}: the badges are drawn");
         for node in badges {

@@ -155,6 +155,10 @@ pub enum Scene {
     ModelsBottom,
     /// The details sheet of the default speech model.
     ModelsDetails,
+    /// The sheet of the TinyASR language packs.
+    ModelsPacks,
+    /// The speech table scrolled under the names of its columns.
+    ModelsHead,
     /// "fast" in the Models search field: rows from two sections, and the others hidden.
     ModelsSearch,
     /// A Models query no model matches.
@@ -433,6 +437,8 @@ impl Scene {
             Scene::Models => "models".into(),
             Scene::ModelsBottom => "models-bottom".into(),
             Scene::ModelsDetails => "models-details".into(),
+            Scene::ModelsPacks => "models-packs".into(),
+            Scene::ModelsHead => "models-head".into(),
             Scene::ModelsSearch => "models-search".into(),
             Scene::ModelsNoMatch => "models-search-empty".into(),
             Scene::ModelsCleanupReady => "models-cleanup-ready".into(),
@@ -491,6 +497,8 @@ impl Scene {
             Scene::Models,
             Scene::ModelsBottom,
             Scene::ModelsDetails,
+            Scene::ModelsPacks,
+            Scene::ModelsHead,
             Scene::ModelsSearch,
             Scene::ModelsNoMatch,
             Scene::ModelsCleanupReady,
@@ -574,6 +582,7 @@ impl Scene {
         matches!(
             self,
             Scene::ModelsDetails
+                | Scene::ModelsPacks
                 | Scene::ModelsAccess
                 | Scene::Voices(_)
                 | Scene::EnhanceTune
@@ -1457,6 +1466,8 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
         | Scene::ModelsAccess
         | Scene::ModelsBottom
         | Scene::ModelsDetails
+        | Scene::ModelsPacks
+        | Scene::ModelsHead
         | Scene::ModelsSearch
         | Scene::ModelsNoMatch => seed_models(&storage),
         Scene::ModelsCleanupReady => {
@@ -2184,6 +2195,14 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             click(cx, handle, "sidebar.models");
             scroll_by(cx, handle, -5_000.0);
         }
+        Scene::ModelsPacks => {
+            click(cx, handle, "sidebar.models");
+            click_scrolled(cx, handle, "models.packs");
+        }
+        Scene::ModelsHead => {
+            click(cx, handle, "sidebar.models");
+            scroll_by(cx, handle, -420.0);
+        }
         Scene::ModelsDetails => {
             click(cx, handle, "sidebar.models");
             let index = hushpen_core::catalog::embedded()
@@ -2191,7 +2210,9 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
                 .iter()
                 .position(|entry| entry.default)
                 .expect("a default speech model");
-            click(cx, handle, &format!("models.info.{index}"));
+            // The packs share one row, and the sheet of a pack opens over theirs.
+            click_scrolled(cx, handle, "models.packs");
+            click(cx, handle, &format!("models.pack.row.{index}"));
         }
         Scene::ModelsSearch | Scene::ModelsNoMatch => {
             click(cx, handle, "sidebar.models");

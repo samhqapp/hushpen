@@ -179,7 +179,67 @@ enum Target {
     Nothing,
 }
 
+/// Where speech is written down now, for the card at the top of the page. A model of another
+/// computer or service has its own name there, or `None` when it runs the one chosen here.
+pub(super) enum Place {
+    Local,
+    Server { name: String, model: Option<String> },
+    Endpoint { name: String, model: Option<String> },
+    Nothing,
+}
+
 impl Models {
+    pub(super) fn speech_place(&self) -> Place {
+        match self.shown_target().0 {
+            Target::Local => Place::Local,
+            Target::Endpoint(endpoint) => Place::Endpoint {
+                name: endpoint.name,
+                model: endpoint.speech_model,
+            },
+            Target::Server(device) => Place::Server {
+                name: device.device.name,
+                model: device.speech_model,
+            },
+            Target::Nothing => Place::Nothing,
+        }
+    }
+
+    /// The online service that cleans the text now, and its model.
+    pub(super) fn online_cleanup(&self) -> Option<(String, Option<String>)> {
+        if !self.cleanup_on() || !crate::ai_cleanup::uses_endpoint(&self.storage) {
+            return None;
+        }
+        let remote = self.storage.settings.remote();
+        if remote.routes_online_cleanup()
+            && let Some(first) = remote.routes.cleanup.first()
+            && let Some(endpoint) = remote.endpoints.iter().find(|e| &e.id == first)
+        {
+            return Some((endpoint.name.clone(), endpoint.cleanup_model.clone()));
+        }
+        let model = self
+            .storage
+            .settings
+            .get("cleanup.llm.endpointModel")
+            .and_then(|value| value.as_str().map(|model| model.trim().to_owned()))
+            .filter(|model| !model.is_empty());
+        Some(("your online service".to_owned(), model))
+    }
+
+    /// The paired server that cleans the text now.
+    pub(super) fn cleanup_server(&self) -> Option<String> {
+        let settings = self.storage.settings.remote();
+        let route = settings.route(ModelKind::Cleanup);
+        let health = self.storage.remote.snapshot();
+        let Choice::Device(id) = remote::pick(&route, &health, monotonic_ms()) else {
+            return None;
+        };
+        settings
+            .devices
+            .into_iter()
+            .find(|device| device.device.id == id)
+            .map(|device| device.device.name)
+    }
+
     fn target(&self) -> Target {
         let settings = self.storage.settings.remote();
         let route = settings.route(ModelKind::Speech);
