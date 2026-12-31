@@ -200,28 +200,97 @@ pub fn push_recent(recent: &[String], code: &str) -> Vec<String> {
 
 /// Fallback for raw text with no language from the speaker or recognizer.
 /// The model trained by scripts/train_english.rs scores character trigrams,
-/// words and adjacent pairs. Require both a strong word and context. Short
-/// fragments with little context need stronger evidence per word.
+/// words and adjacent pairs. The whole text must read as English, and no
+/// sentence in it may clearly read as another language.
 pub fn reads_as_english(text: &str) -> bool {
+    let text: String = text.nfc().collect();
+    // The compact model was trained on Latin text. Other scripts must not
+    // turn into accidental matches when their characters are hashed. A Greek
+    // letter on its own is a symbol, as in "the angle is θ".
+    let other_script = text.split(|c: char| !c.is_alphabetic()).any(|word| {
+        let mut chars = word.chars();
+        let symbol = matches!(
+            (chars.next(), chars.next()),
+            (Some('\u{0370}'..='\u{03ff}'), None)
+        );
+        !symbol
+            && word
+                .chars()
+                .any(|c| c > '\u{024f}' && !('\u{1e00}'..='\u{1eff}').contains(&c))
+    });
+    !other_script && !sentences(&text).any(reads_as_another_language) && evidence(&text).english
+}
+
+/// Sentences and lines. A period before a space or a capital ends one, so
+/// `README.md` stays whole.
+fn sentences(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let end = rest
+            .char_indices()
+            .find(|&(at, c)| {
+                c == '\n'
+                    || matches!(c, '.' | '!' | '?' | '…')
+                        && rest[at + c.len_utf8()..]
+                            .chars()
+                            .next()
+                            .is_none_or(|next| next.is_whitespace() || next.is_uppercase())
+            })
+            .map_or(rest.len(), |(at, c)| at + c.len_utf8());
+        let (sentence, after) = rest.split_at(end);
+        rest = after;
+        Some(sentence)
+    })
+}
+
+/// Whether `sentence` leans clearly away from English. One word of two or more
+/// letters says too little, which covers short replies and "e.g.".
+fn reads_as_another_language(sentence: &str) -> bool {
+    // Links, addresses and file names belong to no language.
+    let prose: Vec<_> = sentence
+        .split_whitespace()
+        .filter(|token| {
+            !token
+                .trim_matches(|c: char| !c.is_alphanumeric())
+                .contains(['.', '/', '\\', '@', '_'])
+        })
+        .collect();
+    let sentence = prose.join(" ");
+    let words = sentence
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|word| word.chars().nth(1).is_some())
+        .count();
+    // A line with no lowercase word is a name, a title or an address, from any language.
+    let name = !prose
+        .iter()
+        .any(|word| word.starts_with(char::is_lowercase));
+    // shortcut: a two-word foreign sentence such as "Bis morgen." can still pass,
+    // because English terms such as "iOS app" score as low. Retrain to tighten.
+    let limit = if words == 2 { -45 } else { -25 };
+    words >= 2 && !name && evidence(&sentence).score <= limit
+}
+
+struct Evidence {
+    score: i64,
+    english: bool,
+}
+
+/// Require both a strong word and context. Short fragments with little context
+/// need stronger evidence per word.
+fn evidence(text: &str) -> Evidence {
     use features::{Feature, SIZE};
     const WEIGHTS: &[u8; SIZE] = include_bytes!("language/english.bin");
     const CONTEXT: &[u8; 3 * SIZE / 8] = include_bytes!("language/context.bin");
     let seen = |index: usize| CONTEXT[index / 8] & (1 << (index % 8)) != 0;
 
-    let text: String = text.nfc().collect();
-    // The compact model was trained on Latin text. Other scripts must not
-    // turn into accidental matches when their characters are hashed.
-    if text
-        .chars()
-        .any(|c| c.is_alphabetic() && c > '\u{024f}' && !('\u{1e00}'..='\u{1eff}').contains(&c))
-    {
-        return false;
-    }
     let (mut score, mut word, mut strongest) = (0i64, 0i64, 0i64);
     let (mut words, mut common) = (0i64, 0i64);
     let mut negative = false;
     let mut phrase = false;
-    features::features(&text, |index, kind| {
+    features::features(text, |index, kind| {
         let weight = i64::from(WEIGHTS[index] as i8);
         score += weight;
         match kind {
@@ -250,14 +319,13 @@ pub fn reads_as_english(text: &str) -> bool {
     });
     // Scores are log odds scaled by 12 with an intercept of -60. A pair
     // common in English can stand on its own even when both words are loans.
-    if words == 2 && phrase && !negative && score > 0 {
-        return true;
-    }
     let strong = strongest >= 38 || common >= 3 && score >= 100;
     let context = common >= 2
         || score >= 135
         || !negative && (common > 0 || score >= 90 || words == 2 && score >= 80);
-    words >= 2 && score >= 67 && strong && context
+    let english = words == 2 && phrase && !negative && score > 0
+        || words >= 2 && score >= 67 && strong && context;
+    Evidence { score, english }
 }
 
 #[cfg(test)]
@@ -374,6 +442,44 @@ mod tests {
         ] {
             assert!(!reads_as_english(text), "{text}");
         }
+    }
+
+    #[test]
+    fn one_sentence_in_another_language_keeps_the_whole_text_out() {
+        for text in [
+            "Sounds good to me. Dann treffen wir uns morgen.",
+            "Can you check this for me? Creo que el cliente no va a aceptar el precio nuevo.",
+            "Please send me the report before noon. Ich habe keine Zeit dafür. Das klingt gut für mich.",
+            "Please download the latest version and send me a screenshot.\n\nIch kann morgen leider nicht kommen",
+            "Thanks for the update on the release.Kannst du mir das schicken?",
+            "Can you check this for me before the meeting? Nos vemos el lunes.",
+        ] {
+            assert!(!reads_as_english(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn short_sentences_names_and_abbreviations_keep_english() {
+        for text in [
+            "Ok. Sure thing. Can you send me the report?",
+            "Sounds good. Thanks! See you at 5 p.m. tomorrow.",
+            "Use a shared folder, e.g. the one we made, i.e. the new one.",
+            "I spoke with Dr. Smith about the U.S. launch of the app.",
+            "Please update README.md and send it to ana@example.com today.",
+            "Hi Priyanka,\n\nCan you check this for me today?\n\nBest regards,\nSuraj Mandal",
+            "Can you check this page for me today?\nhttps://github.com/samhqapp/hushpen",
+            "The new build of the iOS app is ready for you to test.\niOS app",
+        ] {
+            assert!(reads_as_english(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_lone_greek_letter_is_a_symbol_and_greek_words_are_not() {
+        assert!(reads_as_english("The angle is θ and the constant is π"));
+        assert!(!reads_as_english(
+            "Sounds good to me, thanks. Καλημέρα σας."
+        ));
     }
 
     // Every input that a review of the word lists found read as English.
