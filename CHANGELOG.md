@@ -13,7 +13,8 @@
   title with no line under it. The app icon and the version are at the top of the
   sidebar.
 - **The pill answers in the wave.** Working, done, undo and errors now show in the
-  same place as your voice, and one state fades into the next.
+  same place as your voice, and one state fades into the next. When the text is
+  only copied, the pill says "Copied" beside the green tick.
 - **Home starts with your numbers and the full year.** Below them are the quick
   settings and your last dictations.
 - **History shows the list and the text side by side**, with every stage we
@@ -31,6 +32,11 @@
   take about a third of a second and settle softly. Hover fills, icons and
   notices fade instead of jumping, and a closed sheet fades out. Buttons still
   answer at once, and Reduce Motion still turns all of it off.
+
+### Faster
+
+- **Hushpen P transcribes files faster on a Mac,** with the same words and less
+  memory. A 30 minute file took 11.7 seconds instead of 18.8 in our test.
 
 ### Fixed
 

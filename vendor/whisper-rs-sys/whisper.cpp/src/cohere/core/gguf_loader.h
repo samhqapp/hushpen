@@ -138,6 +138,8 @@ using ClassifyWeight = WeightUsage (*)(const char* tensor_name, void* user);
 struct WeightUsagePolicy {
     ClassifyWeight classify = nullptr;
     void* user = nullptr;
+    // A caller that folds into separate tensors can share clean file pages with Metal.
+    bool read_only_gpu_mapping = false;
 };
 void apply_weight_usage(ggml_tensor* tensor, WeightUsagePolicy policy);
 
