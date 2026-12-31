@@ -15,6 +15,11 @@ for which iPhone checks were run at the time.
 "Wave 3" marks what was added after that, on the desktop only. It was built and tested on Linux, not
 on macOS or Windows.
 
+Version 2.8.0 removed the Notes page, new voice notes and the sync controls (#342, #344). Saved
+data is kept. Sections 1, 2, 4, 5 and 6, the screen lists (7a, 8a, 9a) and the list of pages that
+wave 2 added are corrected for that. The dead-end and text tables record the earlier passes, so
+they still name what was removed.
+
 Contents:
 
 1. [Features](#1-features)
@@ -44,9 +49,8 @@ marked as available were already present on master.
 | Read aloud, Phonon 31M Q8 | Yes | Yes | Yes | Yes |
 | Read aloud, NeuTTS voices in 9 languages (#213) | Yes | Yes | Yes | Yes |
 | Read aloud in a voice made from a recording (#213) | Yes | Yes | No, only voices made with an earlier version | No, only voices made with an earlier version |
-| Notes | Yes | Yes | Yes | Yes |
-| Meetings | Yes, with the computer sound from macOS 14.6 | Yes, microphone and computer sound | Yes, microphone only | Yes, microphone only |
-| Speaker labels | Yes | Yes | Yes | Yes |
+| Meetings | Yes, with the computer sound from macOS 14.6 | Yes, microphone and computer sound | No | No |
+| Speaker labels | Yes | Yes | No | No |
 | Microphone kept ready | Yes, always | Yes, always | Yes, "Keep microphone ready" | Not needed, the keyboard may record |
 | Custom dictionary | Yes, including corrections | Yes, including corrections in readable fields | Yes | Yes |
 | Spoken snippets | Yes | Yes | Yes | Yes |
@@ -54,7 +58,6 @@ marked as available were already present on master.
 | Edit by voice (Command Mode) | Yes | Yes | Yes, on selected text | Yes, on selected text |
 | History and export | Yes | Yes | Yes | Yes |
 | Pairing for remote processing | Yes, also a host | Yes, also a host | Typed code or QR scan on supported devices | Typed code or QR scan with Google Play services |
-| Notes or history sync between devices | Yes, between computers through a paired server | Yes, between computers through a paired server | Finished notes and history | Finished notes and history |
 | Quick settings | **Wave 3**, on Home | **Wave 3**, on Home | In the keyboard and in the app | In the keyboard and in the app |
 | Keyboard or shortcuts | 6 shortcuts | 6 shortcuts, no Fn key | Keyboard with suggestions and auto-correction | Spell checker suggestions and optional auto-correction |
 | Permissions page | Yes | Yes | Yes | Yes |
@@ -72,10 +75,9 @@ These gaps cannot be closed with code in Hushpen.
 | iOS | A keyboard cannot use the microphone. | The app must open to record. "Keep microphone ready" avoids this for up to an hour. |
 | iOS | There is no way for an app to return to the app before it. | The person swipes back. |
 | iOS | A keyboard reaches its app only with Full Access. | Dictation needs Full Access. |
-| iOS | No GPU work in the background. | A note becomes text when the app is on the screen. |
+| iOS | No GPU work in the background. | A kept recording becomes text when the app is on the screen. |
 | iOS | Kokoro needs a library that Hushpen has only for computers and Android. | iOS gets Phonon, which needs no library. |
 | Android | Android's own language model runs only while the app is on the screen. | The keyboard needs a downloaded model, a computer or a server for AI cleanup. |
-| Android | An app cannot record phone calls. | Meetings use the microphone only. |
 | Phones | Small memory. | A phone sees only the models that need less than a third of its memory. |
 | Windows | Keyboards do not report the Fn key. | Fn cannot be a shortcut on Windows. |
 | Windows | An app cannot type into a program that runs as administrator. | Paste is refused there, with a message. |
@@ -137,17 +139,16 @@ The tables show the order in this branch now. "None" means the page has no Advan
 
 | Page | Most used | Less used | Advanced |
 |---|---|---|---|
-| Sidebar | Home, History, Notes, Dictionary | Models, Devices, Settings, About | None |
+| Sidebar | Home, History, Dictionary | Models, Devices, Settings | None |
 | Home | Dictation: status, Copy, Record, the last text. Quick settings: Language, Speech model, AI cleanup, then Microphone, Sounds, Mute other audio while dictating | Four number tiles, Words per day, Recent | None |
 | Home > Transcribe | Drop zone with Choose Files | Options (Model, Language, Translate to English), Queue | None |
 | Home > Read aloud | Text, Play, Export Audio | Voice model, Voice, Speed | Mix voices, Format |
 | History | Search, Select, Clear all | The list, Show more | None |
-| Notes | Search, Record meeting, New note | The list | None |
 | Dictionary | Add a word | Add a word from a correction, your words, Word lists | None |
 | Models | Speech model in use now (folded), Models on this computer | Speech to Text, Text cleanup, Text to Speech | None |
-| Devices | Use models on other devices, Do not load models on this computer | Speech to Text, Text cleanup, Your devices, Cleanup options, AI cleanup, Sync | None |
+| Devices | Use models on other devices, Do not load models on this computer | Speech to Text, Text cleanup, Your devices, Cleanup options, AI cleanup | None |
 | Settings > General | Launch at login, Start hidden, Show the dictation bar, Position | Check for updates, Install updates automatically, Check now, Share anonymous usage | Show between dictations |
-| Settings > Dictation | Record, the last text, Language | Keep dictation audio, Voice notes, Record calls and Never record calls in (Windows, macOS 14.6, and Linux with PipeWire) | Maximum length |
+| Settings > Dictation | Record, the last text, Language | Keep dictation audio, Record calls and Never record calls in (Windows, macOS 14.6, and Linux with PipeWire) | Maximum length |
 | Settings > Shortcuts | Hold to dictate, Dictate without holding a key, Paste last transcript | Read aloud, Clean up selection, Edit by voice | Default shortcuts |
 | Settings > Audio | Microphone | Mute other audio while dictating, Sounds, Sound volume, Microphone boost | Clearer speech |
 | Settings > Read aloud | Voice model, Voice | Speed, Preview | Mix voices |
@@ -165,13 +166,12 @@ Still to change: nothing in the order.
 
 | Page | Most used | Less used | Advanced |
 |---|---|---|---|
-| Tabs | Home, Notes, History | Stats, Settings | None |
-| Home | Notices, Finish setup (only while something is missing), Voice Note, Meeting, Recent with a copy button | This week, Try Dictation | None |
-| Quick Settings | Speech model, Text Cleanup, Save Spoken Notes, Keep microphone ready | Suggestions, Auto-Correction, Vibration, Left-handed keyboard | None |
-| Settings | Finish setup (only while something is missing), Models, Use Text Cleanup, Cleanup model, Keep microphone ready, Cleanup Preset and Dictionary | Suggestions, Auto-Correction, Vibration, Left-handed keyboard, Read Aloud, Save Spoken Notes, Speaker labels, Keep History, Storage, Typing speed | Paired Computer, Your Server, GIF search (only in a build with a GIF key), Apple's on-device AI model, Clear History, setup rows that already work, Open Settings, licenses, version |
+| Tabs | Home, History | Stats, Settings | None |
+| Home | Notices, Finish setup (only while something is missing), Recent with a copy button | This week, Try Dictation | None |
+| Quick Settings | Speech model, Text Cleanup, Keep microphone ready | Suggestions, Auto-Correction, Vibration, Left-handed keyboard | None |
+| Settings | Finish setup (only while something is missing), Models, Use Text Cleanup, Cleanup model, Keep microphone ready, Cleanup Preset and Dictionary | Suggestions, Auto-Correction, Vibration, Left-handed keyboard, Read Aloud, Keep History, Storage, Typing speed | Paired Computer, Your Server, GIF search (only in a build with a GIF key), Apple's on-device AI model, Clear History, setup rows that already work, Open Settings, licenses, version |
 | Read Aloud | Text, Paste, Play | Voice, Speed, voice models with download and delete | None |
-| Models | Speech to text: the model in use, the recommended one, the others | Use Text Cleanup, cleanup models, the speaker model for meetings, Storage | None |
-| Notes | Record a meeting, Record a voice note, search | The list | None |
+| Models | Speech to text: the model in use, the recommended one, the others | Use Text Cleanup, cleanup models, Storage | None |
 | History | Search, the list | None | None |
 | Keyboard settings (gear) | Text Cleanup, Suggestions, Auto-Correction | Vibration, Left-handed keyboard, All Settings | None |
 
@@ -183,20 +183,15 @@ Still to change: nothing in the order.
 
 | Page | Most used | Less used | Advanced |
 |---|---|---|---|
-| Tabs | Home, Notes, History | Stats, Settings | None |
-| Home | Notices, Finish Setup (only while something is missing), Voice Note, Meeting, Recent with a copy button, Quick Settings | Notes, This Week, Days in a Row, Try It, Storage (only above 1 GB) | None |
+| Tabs | Home, History | Stats, Settings | None |
+| Home | Notices, Finish Setup (only while something is missing), Recent with a copy button, Quick Settings | This Week, Days in a Row, Try It, Storage (only above 1 GB) | None |
 | Home, Quick Settings | Language, Speech Model, AI Cleanup | Live Text, Dictation Sounds, Dictionary, Keyboard Settings | None |
-| Notes | Search, Voice Note, Meeting | Download Speaker Labels (only while the model is missing), Dictations That Look Like Notes, Your Notes | None |
-| Note | Play, the text or the lines by speaker | Label Speakers or Download Speaker Labels, Edit Note, Share, Copy, Delete | None |
 | Settings | Microphone and Hushpen Keyboard (only while one is missing), Language, Models, Keyboard Settings, Dictation, AI Cleanup, Cleanup Preset, Dictionary | Tidy with Rules, Spoken Punctuation, Read Aloud, Keep History, Storage, Typing Speed, setup rows that already work, licenses, version | Remote Devices, Online Models, Clear History |
 | Dictation | Language, Microphone Button, Live Text, Dictation Sounds, Start Dictating When the Keyboard Opens | Space After Dictation, Pause Other Audio, Longest Recording, Keep Speech Model Loaded, Find Best Settings | Noise Suppression, Automatic Gain, Echo Canceler, Input Gain, Processor Threads for Speech |
 | Keyboard Settings | Key Sounds, Sound Volume, Vibration, Strength, Number Row, Theme, Height, One-Handed, Layout, Tools in the Bar | More Tools, Typing (including Suggestions and Auto-Correction), Clipboard, Emoji, GIFs | Resize Handle, Key Borders, Long Press Delay, Clips to Keep, Delete Clips After, Clear Clipboard History |
 | Models | The model in use, other downloaded models, the recommended model | Other speech models, AI Cleanup switch, cleanup models | Delete, one row for each downloaded model |
 | Read Aloud | Try It, Speak, Voice, Speed | Voice Model (at the top while no voice is downloaded) | Delete, one row for each downloaded voice model |
 | Keyboard quick settings (gear) | AI Cleanup, Language, Cleanup Preset, Speech Model, the tools | Number Row, Sound, Vibration, One-Handed, Height, Theme | None. Key Preview and All Keyboard Settings are last. |
-
-On a wide tablet, Home has two columns: Recent and Notes on the left, Quick Settings, Try It and
-Storage on the right. The record buttons are above them, This Week and Days in a Row below them.
 
 Still to change: nothing in the order.
 
@@ -248,10 +243,9 @@ computer the count starts at the main window on Home, on a phone at the Home tab
 | Turn the keyboard on | Does not apply | 1 on Home, then about 4 in iOS Settings | 6, most of them in Android's own pages |
 | Export or share one transcript | 4 and the save dialog: History, the row, Export, the format | 3: History, the card, Share. No file formats. | 3: History, the entry, Share |
 | Export several transcripts | 4 or more and the save dialog: History, Select, the rows, the format | **Not possible → 3** and the share sheet, all of them: History, Export, the format | 3: History, Export, the format |
-| Record a voice note | 2: Notes, New note | 1: Voice Note on Home | **2 → 1**: Voice Note on Home |
-| Record a meeting | 2: Notes, Record meeting, or the tray | 1: Meeting on Home | **2 → 1**: Meeting on Home |
-| Read a meeting | 2: Notes, the meeting | 2: Notes, the meeting | 2: Notes, the meeting |
-| Name a speaker | 3 and typing: Notes, the meeting, the name field | 4 and typing: Notes, the meeting, the speaker, Name | 3 and typing: Notes, the meeting, the speaker |
+| Record a meeting | 2: tray, Record a meeting | Not possible | Not possible |
+| Read a meeting | 2: History, the meeting | Not possible | Not possible |
+| Name a speaker | 3 and typing: History, the meeting, the name field | Not possible | Not possible |
 
 ## 6. What is still open
 
@@ -261,19 +255,6 @@ computer the count starts at the main window on Home, on a phone at the Home tab
 |---|---|
 | Live insertion into another app while speaking | Windows |
 | GPU switch and an accelerated speech backend in the packaged build | Windows |
-| Sync of notes | Check edits, deletions and incoming changes on paired physical phones and computers. |
-
-Computers sync notes and history through a server from Your devices. The first computer makes a
-sync key in Devices > Sync, and each other computer enters it. The server stores the data sealed
-with that key and cannot read it. Recordings stay on the device that made them. This was built
-and tested on Windows, not on macOS or Linux, and a server set up before this needs Set Up run
-again.
-
-On either phone, search Settings for “sync” to start or join encrypted sync. Choose Sync Now
-beside a paired computer to sync history and finished note titles, text and deletions. Recordings
-and speaker labels stay on the phone. The screen shows the last successful sync and offers
-Retry after a temporary failure. The Rust phone API and desktop store exchanged notes and
-history through a host on Linux. A sync between a phone and a computer still needs a device check.
 
 The QR scanners need camera checks on both phones and an iOS build. Android spelling and
 transcription retry also need device checks.
@@ -306,7 +287,7 @@ macOS, Windows and Linux have the same screens. A row names the system where it 
 
 | Screen | How to get there | What is on it |
 |---|---|---|
-| Main window | Start Hushpen, or tray > Show Hushpen | Sidebar: Home, History, Notes, Dictionary, Models, Devices, Settings, About. Title. Search on Settings and Models. The close button hides the window to the tray, or minimizes it when there is no tray. |
+| Main window | Start Hushpen, or tray > Show Hushpen | Sidebar: Home, History, Dictionary, Models, Devices, Settings. Title. Search on Settings and Models. The close button hides the window to the tray, or minimizes it when there is no tray. |
 | Home | Sidebar > Home | Dictation (status, Copy, Record, notices, the last text), Quick settings (Language, Speech model, AI cleanup, Microphone, Sounds, Mute other audio while dictating), four number tiles, Words per day, Recent with a Copy button on each row, Show more |
 | Transcribe | Home > Transcribe tab, or drop an audio file on the window | Drop zone with Choose Files, notices, Options (Model, Language, Translate to English), Queue with Copy, Export, Show in History, Retry, Remove |
 | Read aloud | Home > Read aloud tab, or drop a text file on the window | Status, Export Audio, Play, the text, Open Text File, Voice model, Voice, Speed, notices, Advanced (Mix voices, Format) |
@@ -317,7 +298,7 @@ macOS, Windows and Linux have the same screens. A row names the system where it 
 | Word list preview | Dictionary > Word lists > Preview | Name, number of words, the words, Done |
 | Models | Sidebar > Models | Device menu, Benchmarks (web page), Speech model in use now, Models on this computer, Speech to Text, Text cleanup, Text to Speech |
 | Model details | Models > the (i) button | Description, languages, accuracy, speed, compression, memory, size, license, status, source, folder, checksum, Delete, Done |
-| Devices | Sidebar > Devices | Use models on other devices, Do not load models on this computer, the order for speech and for cleanup, Your devices with Add API Service and Add Device, Cleanup options, AI cleanup (where it runs), Sync with Start Sync and Enter Sync Key, or Sync Now, the sync key with Show and Copy, and Stop Syncing |
+| Devices | Sidebar > Devices | Use models on other devices, Do not load models on this computer, the order for speech and for cleanup, Your devices with Add API Service and Add Device, Cleanup options, AI cleanup (where it runs) |
 | Right-click menus in Devices | Right-click a row | Move, add to or remove from a list, Details, Share, Forget |
 | Add a Device > Remote | Devices > Add Device, or Models > Device > Add Device | Search, machines with Set Up, a field for another machine, six setup steps |
 | Add a Device > Online cleanup | The same sheet, second tab | Service, Address, Model, API key, free models, Cancel, Add |
@@ -344,18 +325,16 @@ macOS, Windows and Linux have the same screens. A row names the system where it 
 | Setup 5: Updates | After step 4 | Check for updates, Back, Finish |
 | Repair page | Opens at start when a permission is gone | The Permissions rows, Continue |
 | Update banner | Above every page while an update waits | Version, Not now, Download and install, Restart to update, or Open release page |
-| About page | Sidebar > About | Version, Check for Updates, links, licenses, log folder, Animation, This copy of Hushpen |
+| About page | Settings > About | Version, Check for Updates, links, licenses, log folder, Animation, This copy of Hushpen |
 | About window | Tray > About Hushpen, macOS menu > About Hushpen | Version, Check for Updates, Website, Licenses, Forum, Support |
 | Tray menu | The tray icon | Start or Stop dictation, Paste last transcript, Record a meeting, Show Hushpen, Settings, About Hushpen, Quit |
 | Menu bar (macOS) | The top of the screen | Hushpen, Edit, Window, Help (Ask on the forum, Email support) |
 | Dictation bar | Shows during a dictation, or always with "Show between dictations" | Start, Cancel, Finish, Stop reading, Undo paste, Recover, Add to Dictionary, Open history, or a message |
 | Notification: transcripts are ready | After files are transcribed | Copy |
-| Notes list | Sidebar > Notes | Search, Record meeting, New note, notes and meetings |
-| Note | Notes > a note | Back, Copy, Delete, Title, the text, to-do items |
-| Meeting | Notes > a meeting | Back, Copy, Delete, Title, status with its button (Stop recording, Open Models or Try again), speakers with a name field, the text by speaker |
-| Rows for notes | Settings > Dictation | Voice notes. Where Hushpen can notice a call, also Record calls and Never record calls in. |
+| Meeting | History > a meeting | Back, Copy, Delete, Title, status with its button (Stop recording, Open Models or Try again), speakers with a name field, the text by speaker |
+| Rows for calls | Settings > Dictation | Where Hushpen can notice a call, Record calls and Never record calls in. |
 | Tray entry for meetings | Tray menu | Record a meeting, Record this call, or Stop recording |
-| Dictation bar for notes and calls | After a note, or when a call starts | Insert as text, Keep as note, Remove note, Record, Not now, Stop recording, Keep recording |
+| Dictation bar for calls | When a call starts | Record, Not now, Stop recording, Keep recording |
 
 ### 7b. Dead ends
 
@@ -675,7 +654,7 @@ It added these pages and controls:
 |---|---|---|
 | Cleanup Preset | Settings > Cleanup Preset | The presets with a check at the chosen one, an edit button for each prompt, New Preset |
 | Dictionary | Settings > Dictionary | The words, Add a Word, swipe to delete |
-| Paired Computer | Settings > Advanced > Paired Computer | Encrypted Sync (start, join, Sync Now, Retry, show or hide code, stop), Speech, Cleanup, Address, Forget, Scan QR Code where supported, code, address and Pair. |
+| Paired Computer | Settings > Advanced > Paired Computer | Speech, Cleanup, Address, Forget, Scan QR Code where supported, code, address and Pair. |
 | Your Server | Settings > Advanced > Your Server | Address, API key, speech and cleanup model, one switch for each, Save |
 | Export | History, the button at the top | Text, CSV, JSON |
 | Clean up selected text | Keyboard, with text selected: the wand button | A cleanup model cleans up the text, also while Text Cleanup is off. The result takes the place of the selection. The microphone stays off. |
@@ -688,22 +667,19 @@ It added these pages and controls:
 | Start page | While the app loads, or when it could not load | Hushpen, a spinner or the error, Try Again |
 | First steps | First start | Welcome, Microphone, Keyboard, Model, Try Dictation. Each with one large button, most with Skip. Skip Setup at the top right opens Home. |
 | Try Dictation | Home, History or Stats > Try Dictation, once the setup is done | The last page of the first steps: a text field to dictate into, Done |
-| Tab bar | Always | Home, Notes, History, Stats, Settings |
-| Home | Home tab | Quick Settings button, notices, Finish setup, Voice Note, Meeting, Recent, This week, Try Dictation |
-| Quick Settings | Home > the button at the top | Speech model, Text Cleanup, Save Spoken Notes, Keep microphone ready, Allow Full Access (only while it is missing), Suggestions, Auto-Correction, Vibration, Left-handed keyboard, Done |
-| Notes | Notes tab | Record a meeting, Record a voice note, search, All / Notes / Meetings, the notes by day |
-| Note | Notes > a note | Edit, Delete, title, the text with speakers and times, Add speaker labels (a meeting without them), player, Share, Copy |
-| Recorder | Home or Notes > Voice Note or Meeting | Title, clock, level, Delete, Done, Pause |
-| History | History tab, or Home > See All | Search, cards by day with a copy button. Hold a card for Copy, Share, Save as Note, Delete. |
-| History detail | A card on History or Home | Cleaned up / Original, the text, Details, Share, Copy, Save as Note, Delete |
+| Tab bar | Always | Home, History, Stats, Settings |
+| Home | Home tab | Quick Settings button, notices, Finish setup, Recent, This week, Try Dictation |
+| Quick Settings | Home > the button at the top | Speech model, Text Cleanup, Keep microphone ready, Allow Full Access (only while it is missing), Suggestions, Auto-Correction, Vibration, Left-handed keyboard, Done |
+| History | History tab, or Home > See All | Search, cards by day with a copy button. Hold a card for Copy, Share, Delete. |
+| History detail | A card on History or Home | Cleaned up / Original, the text, Details, Share, Copy, Delete |
 | Stats | Stats tab, or the card on Home | Day / Week / Month / Year, rings, calendar, Trends |
 | Settings | Settings tab, or keyboard > All Settings | Search and the sections in section 4 |
 | Read Aloud | Settings > Read Aloud | Notice, text, Paste, Play, Voice, Speed, voice models with download and delete |
-| Models | Settings > Models, Quick Settings > Speech model, or Home > Speech model | Speech to text, Text cleanup with its switch, Meetings with the speaker model, Storage |
+| Models | Settings > Models, Quick Settings > Speech model, or Home > Speech model | Speech to text, Text cleanup with its switch, Storage |
 | Storage | Settings > Storage, or Models > Storage | Space used, models and recordings with a delete button |
 | Open-source licenses | Settings > Advanced > Open-source licenses | The list of licenses |
 | Dictation page | Opens from the keyboard's microphone | While it records: level, time and how to go back. After that: the state, the text, and round buttons (Cancel, Recover, Models, Copy, Open Settings, Close). |
-| Live Activity | Lock Screen and Dynamic Island during a dictation or a recording | State and timer, Pause, Done, and Turn off for the ready microphone |
+| Live Activity | Lock Screen and Dynamic Island during a dictation | State and timer, and Turn off for the ready microphone |
 | Keyboard, at rest | Hold the globe key, choose Hushpen | Undo typing, Redo typing, gear, suggestions, microphone button, the keys |
 | Keyboard, listening | Tap the microphone | Cancel, time, level, Finish |
 | Keyboard, after a dictation | Finish | Transcribing, Inserted with Undo, Paste failed with Copy or Dismiss, or a message |
@@ -826,7 +802,7 @@ The list of speech models in the App Store text now matches the models in the ap
 
 ## 9. Android
 
-The app with the notes, the meetings and the first setup is merged into this branch. All rows
+The app with the first setup is merged into this branch. All rows
 describe the code of this branch.
 
 ### 9a. Screens
@@ -834,9 +810,7 @@ describe the code of this branch.
 | Screen | How to get there | What is on it |
 |---|---|---|
 | Welcome | First start | Microphone, keyboard, switch to Hushpen, speech model, Try It. Each step with Skip. Skip Setup at the top right opens Home. |
-| Home | Home tab | The rows in section 4. While a note records, its card takes the place of the two record buttons. |
-| Notes | Notes tab, or Home > See All | The rows in section 4 |
-| Note | Notes > a note, or a note on Home | The rows in section 4. After a problem: the reason, Download a Speech Model (only when that is the reason), Try Again. |
+| Home | Home tab | The rows in section 4 |
 | History | History tab, or Home > See All | Search, Export, Select, dictations by day with a copy button. Empty: Turn On the Keyboard, or Switch to Hushpen. |
 | Dictation, one entry | A card on History or Home | Cleaned Up / Original, the text, Details, Share, Copy, Delete |
 | Stats | Stats tab, or the week card on Home | Day / Week / Month / Year, rings, calendar, Trends |
@@ -847,7 +821,7 @@ describe the code of this branch.
 | Models | Settings > Models, Home > Speech Model, the setup row, a download notification, keyboard > Speech Model, a keyboard message about a missing model | Refresh, speech models, AI Cleanup switch, cleanup models, Advanced with Delete |
 | Read Aloud | Settings > Read Aloud, or the keyboard message about a missing voice | Try It, Speak, Voice, Speed, voice models with download, Advanced with Delete |
 | Online Models | Settings > Advanced > Online Models | Use Online Models, Speech, Cleanup and Edits, Address, API Key, model names, Test Connection |
-| Remote Devices | Settings > Advanced > Remote Devices | Encrypted Sync (start, join, Sync Now, Retry, show or hide code, stop), Use a Computer, one group for each computer, Scan QR Code or pair with Code and Address |
+| Remote Devices | Settings > Advanced > Remote Devices | Use a Computer, one group for each computer, Scan QR Code or pair with Code and Address |
 | Cleanup Preset | Settings > Cleanup Preset | AI Cleanup switch, presets, your presets, plus |
 | Dictionary | Settings or Home > Dictionary | Words, plus |
 | Storage | Settings > Storage, or the card on Home | Space used, filter, sort, items to choose, Delete |
@@ -856,14 +830,11 @@ describe the code of this branch.
 | Picture picker for stickers | Keyboard > emoji > Stickers > Add | Android's own picker |
 | New Word, or a word | Dictionary > plus, or a word | Write, Heard As, Delete Word |
 | New Preset, or a preset | Cleanup Preset > plus, or the info button | Name, Prompt, Reset Prompt or Delete Preset |
-| Edit Note | Note > the pencil | Title and text |
-| Name of a speaker | Note > a speaker name | One field |
 | Delete Older Dictations? | Settings > Keep History, a shorter time | Delete, Cancel |
 | Delete questions | Every red row and every trash button | What is deleted, Delete, Cancel |
 | Export menu | History > Export | Text, CSV, JSON |
-| Notification: download | While a speech, cleanup, speaker or voice model downloads | Name, progress, Cancel |
+| Notification: download | While a speech, cleanup or voice model downloads | Name, progress, Cancel |
 | Notification: download failed | After a failed download | The reason. A tap opens Models, or Read Aloud for a voice. |
-| Notification: recording | While a note or meeting records | Clock, Stop |
 | Keyboard bar, tools | Always, at rest | Clipboard, Undo, Cleanup Preset, Language (the start set), gear, microphone |
 | Keyboard bar, listening | Tap the microphone | Cancel, clock, level or the live words, the check mark |
 | Keyboard bar, working | After the check mark | Loading the speech model, Transcribing, Cleaning up, Rewriting, Inserting |
