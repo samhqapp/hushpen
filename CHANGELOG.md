@@ -6,6 +6,14 @@
 
 - **History shows its search field on iPhone and iPad.** It was hidden until you
   pulled the list down.
+- **The numbers card on Home opens only as tall as its rings** on iPhone and
+  iPad. It filled the whole screen and pushed your dictations away.
+- **Searching with 1 or 2 letters ignores accents and capitals,** the same as a
+  longer search, on computers and phones. So "e" also finds "é".
+- **Copy under the newest dictation on iPhone and iPad is centered** in its
+  button.
+- **Tablets no longer say "phone"** in the messages about speech models and
+  server addresses.
 
 ## 2.8.0
 
