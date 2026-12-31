@@ -62,6 +62,8 @@ data class KeyboardState(
     val editing: Boolean = false,
     /** Selected text is being cleaned up. No dictation starts meanwhile. */
     val cleaning: Boolean = false,
+    /** A cancelled cleanup has not stopped yet. The microphone and the cleanup tools wait for it. */
+    val cancelling: Boolean = false,
     /** The part that is being cleaned up, and how many there are. */
     val part: Int = 0,
     val parts: Int = 0,
@@ -114,19 +116,24 @@ internal class NoticeTimer(
 
 /**
  * Cancels a cleanup and shows that at once. Its job ends only when the model has stopped, and a model
- * that is still loading has to finish that first. [onStopped] runs after that.
+ * that is still loading has to finish that first. Until then [state] says that the controls wait.
+ * [onStopped] runs after that.
  */
 internal fun CoroutineScope.cancelCleanup(
     running: Job,
+    state: MutableStateFlow<KeyboardState>,
     stillCurrent: () -> Boolean,
     showCancelled: () -> Unit,
     onStopped: () -> Unit,
 ): Job {
     running.cancel()
+    state.value = state.value.copy(cleaning = false, cancelling = true)
     showCancelled()
     return launch {
         running.join()
-        if (stillCurrent()) onStopped()
+        if (!stillCurrent()) return@launch
+        state.value = state.value.copy(cancelling = false)
+        onStopped()
     }
 }
 
@@ -466,7 +473,7 @@ class KeyboardViewModel(
                 if (changed) cleanedNotice(state.value.parts - cleaned, state.value.parts) else error.message ?: "The cleanup failed, so the text was kept."
             }
             tidy = null
-            mutableState.value = state.value.copy(cleaning = false)
+            mutableState.value = state.value.copy(cleaning = false, cancelling = false)
             tidied(result)
         }
     }
@@ -524,11 +531,10 @@ class KeyboardViewModel(
         val running = tidy?.takeIf { it.isActive } ?: return
         val showCancelled = {
             val changed = editor?.endParts() == true
-            mutableState.value = state.value.copy(cleaning = false)
             tidied(if (changed) cleanedNotice(state.value.parts - cleaned, state.value.parts) else "")
         }
         // Until the job has ended, `tidy` stays set: no new work starts and speech does not load.
-        viewModelScope.cancelCleanup(running, { tidy === running }, showCancelled) {
+        viewModelScope.cancelCleanup(running, mutableState, { tidy === running }, showCancelled) {
             tidy = null
             if (wanted) warm()
         }
@@ -539,7 +545,7 @@ class KeyboardViewModel(
         val running = tidy ?: return false
         tidy = null
         running.cancel()
-        mutableState.value = state.value.copy(cleaning = false)
+        mutableState.value = state.value.copy(cleaning = false, cancelling = false)
         return true
     }
 

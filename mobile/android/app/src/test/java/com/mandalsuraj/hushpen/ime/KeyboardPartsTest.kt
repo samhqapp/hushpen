@@ -128,8 +128,11 @@ class KeyboardPartsTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    @Test fun cancelledCleanupShowsAtOnceAndWarmsSpeechOnlyAfterItsJobEnds() = runTest {
+    @Test fun cancelledCleanupShowsAtOnceAndItsControlsWaitUntilTheModelHasStopped() = runTest {
         val unloaded = CompletableDeferred<Unit>()
+        val state = MutableStateFlow(KeyboardState(hasSelection = true, cleaning = true, voice = Voice.Ready))
+        val style = KeyboardStyle.Light
+        val blocked = listOf(ToolbarItem.Presets, ToolbarItem.Edit)
         var shown = false
         var warmed = false
         val running = launch {
@@ -141,13 +144,22 @@ class KeyboardPartsTest {
             }
         }
         runCurrent()
-        val waiter = cancelCleanup(running, { true }, { shown = true }) { warmed = true }
+        val waiter = cancelCleanup(running, state, { true }, { shown = true }) { warmed = true }
         assertTrue("The cancelled state must show without waiting for the model.", shown)
+        assertFalse(state.value.cleaning)
         runCurrent()
         assertFalse("Speech must not warm while the cancelled cleanup still unloads.", warmed)
+        assertFalse("A tap would be lost, so the voice keys take none.", canStart(state.value.voicePhase))
+        assertEquals(style.waiting, voiceLook(state.value, style).ink)
+        assertTrue(voiceLook(state.value, style).loading)
+        for (tool in blocked) assertTrue(tool.name, tool.waits(state.value, Panel.None))
+        assertFalse(ToolbarItem.Clipboard.waits(state.value, Panel.None))
         unloaded.complete(Unit)
         waiter.join()
         assertTrue(warmed)
+        assertTrue(canStart(state.value.voicePhase))
+        assertEquals(style.tint, voiceLook(state.value, style).ink)
+        for (tool in blocked) assertFalse(tool.name, tool.waits(state.value, Panel.None))
     }
 
     @Test fun onlyTheLatestNoticeCanRestoreTheFailedDictation() {
