@@ -24,14 +24,14 @@ pub(crate) use controls::switch_frame;
 pub use controls::{
     Kind, Slider, back_button, back_to, button, faint_button, field, icon_button,
     icon_button_enabled, quiet_icon_button, search_field, segmented, swap_icon, swap_icon_button,
-    switch, track, wide_button,
+    switch, track, wide_button, wide_segmented,
 };
 pub use fade::{FADE_DEPTH, card_fade, edge_fade, scroll_handle};
 pub use group::{
     CARD_END, advanced, card, card_head, columns, fold, group, group_frame, heading, line, section,
     titled_section,
 };
-pub use hover::{hover_fill, row_fill};
+pub use hover::{ROW_REACH, hover_fill, row_fill};
 pub use list::{ListRow, list};
 pub use menu::{Menu, PopUp, pop_up};
 pub use pinned::pinned;

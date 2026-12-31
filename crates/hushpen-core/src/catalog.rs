@@ -7,6 +7,8 @@
 //! other values for one [`PROCESSOR`] under `processors`: Kokoro does (see `kokoro`). An entry with
 //! `only` is in the catalog of that processor alone.
 
+pub mod measured;
+
 use crate::llm_prompt::{Profile, Tuned};
 use serde_json::Value;
 use std::collections::HashSet;

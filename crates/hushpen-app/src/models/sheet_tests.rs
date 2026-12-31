@@ -8,8 +8,8 @@ use crate::theme::space;
 use crate::views::View;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, Point, ScrollDelta, TestAppContext, WindowBounds,
-    WindowOptions, point, px, size,
+    AnyWindowHandle, Bounds, Point, ScrollDelta, TestAppContext, WindowBounds, WindowOptions,
+    point, px, size,
 };
 use hushpen_core::error::MODEL_NO_SPACE;
 use sha2::{Digest, Sha256};
@@ -405,10 +405,18 @@ fn the_view_groups_models_and_each_row_offers_what_it_can_do(cx: &mut TestAppCon
         "voice rows have none"
     );
     assert_eq!(
-        label(cx, handle, "models.accuracy.0"),
+        label(cx, handle, "models.accuracy.1"),
         "Accuracy: Good (3 of 5)"
     );
-    assert_eq!(label(cx, handle, "models.speed.0"), "Speed: Fast (4 of 5)");
+    assert_eq!(label(cx, handle, "models.speed.1"), "Speed: Fast (4 of 5)");
+    assert!(
+        !present(cx, handle, "models.accuracy.0"),
+        "speech rows have measured numbers"
+    );
+    assert_eq!(
+        label(cx, handle, "models.right.0"),
+        "Not tested in your language"
+    );
     assert!(
         present(cx, handle, "models.downloaded.2"),
         "Read aloud picks the voice"
@@ -581,9 +589,9 @@ const TOOLTIP: &str = "tooltip.text";
 fn no_tooltip_shows_over_the_details_sheet(cx: &mut TestAppContext) {
     let (rig, _) = rig(cx);
     let handle = window(cx, &rig);
-    hover(cx, handle, "models.accuracy.0");
+    hover(cx, handle, "models.speed.1");
     wait_for_tooltip(cx, handle);
-    assert_eq!(label(cx, handle, TOOLTIP), "Accuracy: Good (3 of 5)");
+    assert_eq!(label(cx, handle, TOOLTIP), "Speed: Fast (4 of 5)");
 
     // A click before the delay is over opens the sheet; the delay runs out under it.
     hover(cx, handle, "models.accuracy.1");
@@ -597,7 +605,7 @@ fn no_tooltip_shows_over_the_details_sheet(cx: &mut TestAppContext) {
     press(cx, handle, "escape");
 
     // A tooltip that is up when the sheet opens goes away.
-    hover(cx, handle, "models.accuracy.0");
+    hover(cx, handle, "models.speed.1");
     wait_for_tooltip(cx, handle);
     assert!(present(cx, handle, TOOLTIP));
     cx.update_window(handle, |_, window, cx| {

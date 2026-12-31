@@ -1335,6 +1335,14 @@ fn open_place(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, ke
     click_scrolled(cx, handle, &format!("settings.list.{key}"));
 }
 
+/// Moves the pointer from the row it is on to the selected place of the sidebar, so no row looks
+/// hovered.
+fn rest_pointer(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle) {
+    cx.update_window(handle, |_, window, cx| window.hover("sidebar.settings", cx))
+        .expect("move the pointer");
+    cx.run_until_parked();
+}
+
 /// Clicks the Settings search field and types `query`, like a user.
 fn type_search(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, query: &str) {
     click_scrolled(cx, handle, "settings.search");
@@ -2200,7 +2208,10 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
                 .expect("NeuTTS in the catalog");
             click_scrolled(cx, handle, &format!("models.download.{index}"));
         }
-        Scene::Models | Scene::ModelsCleanupReady => open_place(cx, handle, "models"),
+        Scene::Models | Scene::ModelsCleanupReady => {
+            open_place(cx, handle, "models");
+            rest_pointer(cx, handle);
+        }
         Scene::ModelsBottom => {
             open_place(cx, handle, "models");
             scroll_by(cx, handle, -5_000.0);
@@ -2210,8 +2221,10 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             click_scrolled(cx, handle, "models.packs");
         }
         Scene::ModelsHead => {
+            // As far as the page goes with the questions out of sight and the head pinned.
             open_place(cx, handle, "models");
-            scroll_by(cx, handle, -420.0);
+            scroll_by(cx, handle, -700.0);
+            rest_pointer(cx, handle);
         }
         Scene::ModelsDetails => {
             open_place(cx, handle, "models");

@@ -400,6 +400,7 @@ fn row(palette: Palette, models: &Entity<Models>, me: &Models, index: usize) -> 
             index,
             &name,
             offer,
+            false,
             &row.focus[PRIMARY],
         ))
         .into_any_element()

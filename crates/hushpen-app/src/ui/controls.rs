@@ -656,6 +656,43 @@ pub fn segmented<F: Fn(&'static str, &mut Window, &mut App) + 'static>(
     focus: &FocusHandle,
     choose: F,
 ) -> impl IntoElement + use<F> {
+    segments(
+        palette,
+        id,
+        label,
+        choices,
+        Some(width),
+        chosen,
+        focus,
+        choose,
+    )
+}
+
+/// A [`segmented`] control as wide as its place, with segments of one width.
+pub fn wide_segmented<F: Fn(&'static str, &mut Window, &mut App) + 'static>(
+    palette: Palette,
+    id: SharedString,
+    label: &'static str,
+    choices: &[(&'static str, &'static str)],
+    chosen: &str,
+    focus: &FocusHandle,
+    choose: F,
+) -> impl IntoElement + use<F> {
+    segments(palette, id, label, choices, None, chosen, focus, choose)
+}
+
+/// The segments of both kinds. With no `width` they share the width of their place.
+#[expect(clippy::too_many_arguments, reason = "the parts of one control")]
+fn segments<F: Fn(&'static str, &mut Window, &mut App) + 'static>(
+    palette: Palette,
+    id: SharedString,
+    label: &'static str,
+    choices: &[(&'static str, &'static str)],
+    width: Option<f32>,
+    chosen: &str,
+    focus: &FocusHandle,
+    choose: F,
+) -> impl IntoElement + use<F> {
     let choose = Rc::new(choose);
     let choices = choices.to_vec();
     let keys: Vec<&'static str> = choices.iter().map(|(key, _)| *key).collect();
@@ -687,12 +724,15 @@ pub fn segmented<F: Fn(&'static str, &mut Window, &mut App) + 'static>(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(width))
                     .h_full()
                     .rounded(px(radius::BUTTON - space::XXS))
                     .text_token(BUTTON)
                     .text_color(palette.label)
                     .child(text);
+                let segment = match width {
+                    Some(width) => segment.w(px(width)),
+                    None => segment.flex_1().min_w_0(),
+                };
                 if selected && !sliding {
                     segment.bg(palette.segment)
                 } else if selected {
@@ -708,24 +748,30 @@ pub fn segmented<F: Fn(&'static str, &mut Window, &mut App) + 'static>(
             })
             .collect();
         let pill = sliding.then(|| {
-            div()
-                .absolute()
-                // Absolute places start at the outer edge, so the pill steps in by the padding.
-                .top(px(space::XXS))
-                .bottom(px(space::XXS))
-                .left(px(space::XXS + fill * width))
-                .w(px(width))
-                .rounded(px(radius::BUTTON - space::XXS))
-                .bg(palette.segment)
+            let part = 1.0 / segments.len() as f32;
+            // Absolute places start at the outer edge, so the pill steps in by the padding.
+            div().absolute().inset(px(space::XXS)).child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(relative(fill * part))
+                    .w(relative(part))
+                    .rounded(px(radius::BUTTON - space::XXS))
+                    .bg(palette.segment),
+            )
         });
-        div()
+        let frame = match width {
+            Some(_) => div().flex_none(),
+            None => div().w_full(),
+        };
+        frame
             .id(id)
             .test_support()
             .role(Role::TabList)
             .aria_label(label)
             .track_focus(&focus)
             .relative()
-            .flex_none()
             .flex()
             .h(px(size::BUTTON_HEIGHT))
             .p(px(space::XXS))

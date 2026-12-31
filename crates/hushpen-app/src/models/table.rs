@@ -1,16 +1,17 @@
 //! The Models page below its title row: the two models in use on top, then a table for each kind
-//! of model. A row shows the model, its meters, its size and one button, which is as wide in
-//! every state. A press anywhere else on the row opens the details. The language packs of TinyASR
-//! share one row, whose button opens [`super::packs`].
+//! of model. A row shows the model, its measured numbers or meters, its size and one button, which
+//! is as wide in every state. A press anywhere else on the row opens the details. The answers in
+//! [`super::helper`] order the speech models, and their rows glide to the new places. The language
+//! packs of TinyASR share one row, whose button opens [`super::packs`].
 
+use super::helper::{self, Standing, Words};
 use super::order::{Column, HEADS, Keys, Sort, arrange};
 use super::panel::{ACCURACY, RowView, SPEED, etched_badge, format_size, row_view, state_word};
 use super::{INFO, ModelState, Models, PRIMARY, Row, search};
-use crate::hook;
 use crate::theme::{
-    BODY, BUTTON, Palette, SECONDARY, StyledType, TOOLBAR_TITLE, radius, size, space,
+    self, BODY, BUTTON, Palette, SECONDARY, StyledType, TOOLBAR_TITLE, radius, size, space,
 };
-use crate::ui;
+use crate::{hook, motion, ui};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
@@ -19,6 +20,8 @@ use gpui_kit::{
     relative, svg,
 };
 use hushpen_core::catalog::ModelKind;
+use hushpen_core::language;
+use std::time::Duration;
 
 /// The one width of the button of a row, in every state. "Language packs" is the widest.
 pub(super) const SLOT_WIDTH: f32 = 120.0;
@@ -30,6 +33,15 @@ const CARD_TILE: f32 = 40.0;
 const ACCURACY_WIDTH: f32 = 76.0;
 const SPEED_WIDTH: f32 = 60.0;
 const SIZE_WIDTH: f32 = 60.0;
+/// The measured columns of the speech models.
+const WORDS_WIDTH: f32 = 68.0;
+const TIME_WIDTH: f32 = 48.0;
+/// The line between two rows, for the way a row glides.
+const LINE_HEIGHT: f32 = 1.0;
+/// How much of a row shows while its model needs too much memory.
+const FADED: f32 = 0.4;
+/// How much of the accent is in the fill of the best row.
+const BEST_FILL: f32 = 0.14;
 
 /// What the button of a row offers, or says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,6 +133,8 @@ pub(super) struct Line {
     pub family: bool,
     /// The row and its button.
     pub focus: [FocusHandle; 2],
+    /// Where the answers of the helper put a speech model.
+    pub standing: Option<Standing>,
 }
 
 impl Models {
@@ -237,14 +251,15 @@ impl Models {
     }
 }
 
-/// The lines of the table of `kind` that match the search, in the order of `sort`.
+/// The lines of the table of `kind` that match the search. The answers of the helper order the
+/// speech models, and a click on a column name the others.
 pub(super) fn lines(models: &Models, kind: ModelKind) -> Vec<Line> {
     let query = models.query();
     let used = models
         .remote_default()
         .unwrap_or_else(|| models.effective());
     let packs = models.pack_rows();
-    let mut lines: Vec<Line> = models
+    let listed: Vec<(usize, &Row)> = models
         .rows
         .iter()
         .enumerate()
@@ -253,17 +268,37 @@ pub(super) fn lines(models: &Models, kind: ModelKind) -> Vec<Line> {
                 && !packs.contains(index)
                 // A server holds speech and cleanup models, never voices.
                 && (models.remote().is_none() || models.remote_state(row).is_some())
-                && search::matches(row, query)
         })
-        .map(|(index, row)| Line {
+        .collect();
+    // The answers order the whole list, so a search never changes which model is the best one.
+    let standings = if kind == ModelKind::Speech {
+        let mut rows: Vec<Vec<&Row>> = listed.iter().map(|(_, row)| vec![*row]).collect();
+        if !packs.is_empty() {
+            rows.push(packs.iter().map(|&index| &models.rows[index]).collect());
+        }
+        helper::standings(models, &rows)
+    } else {
+        Vec::new()
+    };
+    let mut lines: Vec<Line> = listed
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, row))| search::matches(row, query))
+        .map(|(place, &(index, row))| Line {
             offer: models.offer(row),
             focus: [row.focus[INFO].clone(), row.focus[PRIMARY].clone()],
             view: row_view(index, row, &used, models),
             family: false,
+            standing: standings.get(place).copied(),
         })
         .collect();
     if kind == ModelKind::Speech {
-        lines.extend(family(models, &packs, &used));
+        lines.extend(family(models, &packs, &used).map(|line| Line {
+            standing: standings.last().copied(),
+            ..line
+        }));
+        lines.sort_by_key(|line| line.standing.map(|standing| standing.place));
+        return lines;
     }
     arrange(&mut lines, models.sort(), |line| Keys {
         name: &line.view.name,
@@ -320,6 +355,7 @@ fn family(models: &Models, packs: &[usize], used: &str) -> Option<Line> {
         offer: Offer::Packs,
         family: true,
         focus: models.packs.opener.clone(),
+        standing: None,
     })
 }
 
@@ -355,18 +391,33 @@ pub(super) fn section(
     let (title, about) = section_text(kind);
     let me = models.read(cx);
     let headed = me.of_kind(kind).1.len() > 1;
-    let rated = matches!(kind, ModelKind::Speech | ModelKind::Cleanup);
+    let rated = kind == ModelKind::Cleanup;
+    let speech = kind == ModelKind::Speech;
+    let searching = !me.query().trim().is_empty();
     let mut list = div().relative().flex().flex_col().w_full();
     if headed {
         list = list.pt(px(HEAD_HEIGHT));
     }
+    let mut under_best = false;
     for (place, line) in lines.into_iter().enumerate() {
         if place > 0 || !headed {
-            list = list.child(ui::line(palette));
+            // The fill of the best row is its edge, so no line touches it.
+            let line = ui::line(palette);
+            list = list.child(if under_best { line.opacity(0.0) } else { line });
         }
-        list = list.child(row(palette, models, line, rated));
+        under_best = line.standing.is_some_and(|standing| standing.best);
+        let index = line.view.index;
+        let row = row(palette, models, line, rated);
+        list = list.child(if speech {
+            glide(palette, index, place, searching, row).into_any_element()
+        } else {
+            row
+        });
     }
-    if headed {
+    if headed && speech {
+        let head = measured_head(palette, me.shown_length(), me.talk_language());
+        list = list.child(ui::pinned(HEAD_HEIGHT, palette.group, head));
+    } else if headed {
         let slot = ModelKind::ALL
             .iter()
             .position(|other| *other == kind)
@@ -383,8 +434,147 @@ pub(super) fn section(
             about,
             None,
         ))
+        .children(helper::shows(me, kind).then(|| helper::questions(palette, models, cx)))
         .child(list)
         .into_any_element()
+}
+
+/// A row on the way to its new place in the order. A search shows its results at once.
+fn glide(
+    palette: Palette,
+    index: usize,
+    place: usize,
+    searching: bool,
+    row: AnyElement,
+) -> impl IntoElement {
+    let id = hook::indexed("models", "glide", index);
+    let time = if searching {
+        Duration::ZERO
+    } else {
+        motion::CALM
+    };
+    motion::moving(id, place as f32, time, move |at| {
+        let away = (at - place as f32) * (ROW_HEIGHT + LINE_HEIGHT);
+        let row = div().relative().w_full().flex_none().child(row);
+        if away == 0.0 {
+            row
+        } else {
+            // Two rows pass each other, so each one covers the other.
+            row.top(px(away)).bg(palette.group)
+        }
+    })
+}
+
+/// The names of the columns of the speech models. The answers over them give the order, so there
+/// is nothing to press.
+fn measured_head(palette: Palette, length: u32, code: &str) -> impl IntoElement {
+    let length = helper::length_text(length);
+    let language = language::name(code).unwrap_or("English");
+    let cell = |part: &str, width: f32, text: String, about: Option<String>| {
+        let cell = div()
+            .id(hook::id("models", &format!("head.{part}")))
+            .test_support()
+            .flex_none()
+            .w(px(width))
+            .text_right()
+            .whitespace_nowrap()
+            .child(text);
+        match about {
+            Some(about) => ui::tooltip(cell.aria_label(about.clone()), about),
+            None => cell,
+        }
+    };
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .h(px(HEAD_HEIGHT))
+        .bg(palette.group)
+        .text_token(SECONDARY)
+        .text_color(palette.label_secondary)
+        .block_mouse_except_scroll()
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .gap(px(space::MD))
+                .px(px(size::ROW_PADDING))
+                .child(div().flex_1().min_w_0().child("Model"))
+                .child(cell(
+                    "right",
+                    WORDS_WIDTH,
+                    "Words right".to_owned(),
+                    Some(format!("Words right in {language}, in our own test")),
+                ))
+                .child(cell(
+                    "time",
+                    TIME_WIDTH,
+                    length.clone(),
+                    Some(format!(
+                        "Time to write {length} of talk, on a Mac with an M4 Pro"
+                    )),
+                ))
+                .child(cell("size", SIZE_WIDTH, "Size".to_owned(), None))
+                .child(div().flex_none().w(px(SLOT_WIDTH))),
+        )
+        .child(ui::line(palette))
+}
+
+/// The two measured columns of a speech model.
+fn measured_cells(palette: Palette, index: usize, standing: Standing) -> [AnyElement; 2] {
+    let cell = |part: &str, width: f32, text: String, label: String, known: bool| {
+        ui::value(palette)
+            .id(hook::indexed("models", part, index))
+            .test_support()
+            .aria_label(label)
+            .w(px(width))
+            .text_right()
+            .whitespace_nowrap()
+            .text_color(if known {
+                palette.label
+            } else {
+                palette.label_secondary
+            })
+            .child(text)
+            .into_any_element()
+    };
+    let (words, label, known) = match standing.words {
+        Words::Right(right) => (
+            format!("{right:.1}%"),
+            format!("{right:.1}% of the words right"),
+            true,
+        ),
+        Words::InTest => (
+            "In test".to_owned(),
+            "Our test is not done".to_owned(),
+            false,
+        ),
+        Words::NotTested => (
+            "Not tested".to_owned(),
+            "Not tested in your language".to_owned(),
+            false,
+        ),
+        Words::Unknown => (
+            "\u{2013}".to_owned(),
+            "Does not know your language".to_owned(),
+            false,
+        ),
+    };
+    let time = standing.time.map(seconds_text).unwrap_or_default();
+    [
+        cell("right", WORDS_WIDTH, words, label, known),
+        cell("time", TIME_WIDTH, time.clone(), time, true),
+    ]
+}
+
+/// Measured seconds, such as `0.42 s` and `16.1 s`.
+fn seconds_text(seconds: f32) -> String {
+    if seconds < 10.0 {
+        format!("{seconds:.2} s")
+    } else {
+        format!("{seconds:.1} s")
+    }
 }
 
 /// The names of the columns. A click on one sorts by it, and the arrow shows which way.
@@ -525,7 +715,10 @@ fn row(palette: Palette, models: &Entity<Models>, line: Line, rated: bool) -> An
         offer,
         family,
         focus,
+        standing,
     } = line;
+    let best = standing.is_some_and(|standing| standing.best);
+    let faded = standing.is_some_and(|standing| standing.faded);
     let index = view.index;
     let id = hook::indexed("models", "row", index);
     let part = |part: &str| hook::indexed("models", part, index);
@@ -576,6 +769,8 @@ fn row(palette: Palette, models: &Entity<Models>, line: Line, rated: bool) -> An
     );
     let label = if family {
         "Language packs of TinyASR".to_owned()
+    } else if best {
+        format!("Details of {}, the best for your answers", view.name)
     } else {
         format!("Details of {}", view.name)
     };
@@ -614,6 +809,8 @@ fn row(palette: Palette, models: &Entity<Models>, line: Line, rated: bool) -> An
         .px(px(size::ROW_PADDING))
         .text_token(BODY)
         .text_color(palette.label)
+        .opacity(if faded { FADED } else { 1.0 })
+        .children(best.then(|| best_fill(palette)))
         .child(ui::row_fill(&id, palette, Some(&focus[0])))
         .id(id)
         .test_support()
@@ -631,6 +828,11 @@ fn row(palette: Palette, models: &Entity<Models>, line: Line, rated: bool) -> An
         )
         .children(rated.then(|| div().flex_none().w(px(ACCURACY_WIDTH)).children(accuracy)))
         .children(rated.then(|| div().flex_none().w(px(SPEED_WIDTH)).children(speed)))
+        .children(
+            standing
+                .into_iter()
+                .flat_map(|standing| measured_cells(palette, index, standing)),
+        )
         .child(
             ui::value(palette)
                 .id(part("size"))
@@ -640,9 +842,21 @@ fn row(palette: Palette, models: &Entity<Models>, line: Line, rated: bool) -> An
                 .child(format_size(view.bytes)),
         )
         .child(slot(
-            palette, models, button_id, index, &view.name, offer, &focus[1],
+            palette, models, button_id, index, &view.name, offer, best, &focus[1],
         ))
         .into_any_element()
+}
+
+/// The soft blue under the best model, in the place of [`ui::row_fill`].
+fn best_fill(palette: Palette) -> impl IntoElement {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(size::ROW_PADDING - ui::ROW_REACH))
+        .right(px(size::ROW_PADDING - ui::ROW_REACH))
+        .rounded(px(radius::SELECTION))
+        .bg(theme::faded(palette.accent, BEST_FILL))
 }
 
 fn in_use(palette: Palette) -> (String, gpui_kit::Rgba) {
@@ -650,7 +864,9 @@ fn in_use(palette: Palette) -> (String, gpui_kit::Rgba) {
 }
 
 /// The button of a row. It is as wide and as high in every state, so nothing beside it moves,
-/// and it keeps its focus handle, so the focus stays when the state changes under the finger.
+/// and it keeps its focus handle, so the focus stays when the state changes under the finger. The
+/// way to get the best model takes the accent.
+#[expect(clippy::too_many_arguments, reason = "the parts of one button")]
 pub(super) fn slot(
     palette: Palette,
     models: &Entity<Models>,
@@ -658,10 +874,18 @@ pub(super) fn slot(
     index: usize,
     name: &str,
     offer: Offer,
+    best: bool,
     focus: &FocusHandle,
 ) -> AnyElement {
     let label = offer.label(name);
     let text = offer.text();
+    let main = best && offer == Offer::Get;
+    // As the default button does it: a deeper accent under a press and the keyboard.
+    let pressed = if main {
+        theme::faded(palette.accent, 0.7)
+    } else {
+        palette.focus()
+    };
     let element = div()
         .id(id.clone())
         .test_support()
@@ -678,7 +902,7 @@ pub(super) fn slot(
         .whitespace_nowrap()
         .text_token(BUTTON)
         .track_focus(focus)
-        .focus_visible(move |style| style.bg(palette.focus()));
+        .focus_visible(move |style| style.bg(pressed));
     if matches!(offer, Offer::InUse | Offer::Downloaded) {
         let tone = if offer == Offer::InUse {
             in_use(palette).1
@@ -693,14 +917,20 @@ pub(super) fn slot(
     }
     let enabled = !matches!(offer, Offer::Busy(_));
     hook::mark_disabled(&id, !enabled);
-    let tone = if enabled {
+    let tone = if main {
+        palette.on_accent
+    } else if enabled {
         palette.label
     } else {
         palette.label_tertiary
     };
     let mut element = element
         .role(Role::Button)
-        .bg(palette.control)
+        .bg(if main {
+            palette.accent
+        } else {
+            palette.control
+        })
         .text_color(tone);
     if let Offer::Cancel { percent, .. } = offer {
         let done = percent.unwrap_or(0) as f32 / 100.0;
@@ -713,7 +943,7 @@ pub(super) fn slot(
         element = element
             .child(ui::hover_fill(&id, palette.hover(), radius::BUTTON))
             .cursor_pointer()
-            .active(move |style| style.bg(palette.focus()))
+            .active(move |style| style.bg(pressed))
             .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                 // The row under the button opens the details.
                 cx.stop_propagation();
