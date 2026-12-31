@@ -56,7 +56,7 @@ final class ModelsModel {
             notice = "The settings file was damaged. Hushpen kept it under another name and started with the default settings. Choose your speech model again in Models."
         } else if repository.speechMoved {
             let name = repository.catalog.models().first { $0.id == repository.selectedModel }?.name
-            notice = "Your speech model was too slow to load on phones, so Hushpen no longer offers it. "
+            notice = "Your speech model was too slow to load on phones and tablets, so Hushpen no longer offers it. "
                 + (name.map { "Hushpen now uses \($0)." } ?? "Choose another one in Models.")
                 + (repository.catalog.stored().contains(where: \.retired) ? " The old file is still in Storage, where you can delete it." : "")
         }

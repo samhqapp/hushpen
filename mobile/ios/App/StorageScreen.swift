@@ -10,7 +10,7 @@ struct StorageScreen: View {
         var consequence: String {
             switch self {
             case .model: "You can download it again."
-            case .retired, .speakers: "Hushpen no longer offers this model on phones, so you cannot download it again."
+            case .retired, .speakers: "Hushpen no longer offers this model on phones and tablets, so you cannot download it again."
             case .recordings: "Their text stays."
             }
         }

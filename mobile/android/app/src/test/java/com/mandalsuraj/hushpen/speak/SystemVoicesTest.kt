@@ -61,7 +61,7 @@ class SystemVoicesTest {
     }
 
     @Test fun theNoticeNamesTheNewModelAndTheOldFileOnlyWhenTheyAreThere() {
-        assertEquals("Your speech model was too slow to load on phones, so Hushpen no longer offers it. Hushpen now uses Cohere. The old file is still in Storage, where you can delete it.", movedNotice("Cohere", true))
-        assertEquals("Your speech model was too slow to load on phones, so Hushpen no longer offers it. Choose another one in Models.", movedNotice(null, false))
+        assertEquals("Your speech model was too slow to load on phones and tablets, so Hushpen no longer offers it. Hushpen now uses Cohere. The old file is still in Storage, where you can delete it.", movedNotice("Cohere", true))
+        assertEquals("Your speech model was too slow to load on phones and tablets, so Hushpen no longer offers it. Choose another one in Models.", movedNotice(null, false))
     }
 }

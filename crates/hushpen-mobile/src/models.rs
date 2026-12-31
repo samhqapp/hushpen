@@ -397,7 +397,7 @@ impl ModelRepository {
         catalog::phone_models(self.physical_memory_bytes)
             .into_iter()
             .find(|entry| entry.id == id)
-            .ok_or_else(|| MobileError::invalid("this model is not available for this phone"))
+            .ok_or_else(|| MobileError::invalid("this model is not available for this device"))
     }
 
     fn path(&self, entry: &ModelEntry) -> PathBuf {
@@ -460,7 +460,7 @@ pub(crate) fn phone_model(id: &str) -> Result<&'static ModelEntry, MobileError> 
     catalog::phone_models(u64::MAX)
         .into_iter()
         .find(|entry| entry.kind == catalog::ModelKind::Speech && entry.id == id)
-        .ok_or_else(|| MobileError::failed("the phone catalog is missing a speech model"))
+        .ok_or_else(|| MobileError::failed("the catalog is missing a speech model"))
 }
 
 #[cfg(test)]
