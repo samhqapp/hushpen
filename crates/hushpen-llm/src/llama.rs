@@ -333,8 +333,16 @@ impl Session for LlamaSession<'_> {
 /// The characters of the reply so far, as [`clean_output`] leaves it: no think block and no space
 /// around it. A character that is still being written does not count.
 fn reply_chars(bytes: &[u8]) -> usize {
-    let whole = bytes.utf8_chunks().next().map_or("", |chunk| chunk.valid());
-    clean_output(whole).chars().count()
+    // Bytes that are no text at all count as they will show in the reply. Only a last character
+    // that can still be finished waits.
+    let unfinished = bytes
+        .utf8_chunks()
+        .last()
+        .map(|chunk| chunk.invalid())
+        .filter(|tail| std::str::from_utf8(tail).is_err_and(|error| error.error_len().is_none()))
+        .map_or(0, <[u8]>::len);
+    let whole = String::from_utf8_lossy(&bytes[..bytes.len() - unfinished]);
+    clean_output(&whole).chars().count()
 }
 
 /// The size of the next prompt chunk, from how long the last one took. It doubles while chunks
@@ -374,6 +382,16 @@ mod tests {
         // The second letter is half written.
         assert_eq!(reply_chars(&"né".as_bytes()[..2]), 1);
         assert_eq!(reply_chars(b""), 0);
+    }
+
+    #[test]
+    fn a_broken_byte_does_not_stop_the_count() {
+        let mut bytes = b"ok\xff".to_vec();
+        bytes.extend_from_slice(&[b'a'; 100]);
+        assert_eq!(reply_chars(&bytes), 103);
+        // And a half written last character still waits.
+        bytes.push(0xc3);
+        assert_eq!(reply_chars(&bytes), 103);
     }
 
     #[test]
