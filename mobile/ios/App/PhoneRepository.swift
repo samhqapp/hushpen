@@ -86,8 +86,10 @@ final class PhoneRepository: @unchecked Sendable {
         settings.speechRetired = retired
         let cleanupModels = catalog.models().filter { $0.kind == .cleanup }
         let savedCleanup = settings.cleanupModel
+        // Whoever downloaded S1-mini without picking it keeps it.
+        let kept = cleanupModels.first(where: { $0.id == "s1-mini" && $0.status == .ready })
         settings.cleanupModel = cleanupModels.contains { $0.id == savedCleanup }
-            ? savedCleanup : (cleanupModels.first(where: \.recommended) ?? cleanupModels.first)?.id
+            ? savedCleanup : (kept ?? cleanupModels.first(where: \.recommended) ?? cleanupModels.first)?.id
         engine = try Engine(dataDir: data.path)
         localCleanup = try LocalCleanup(dataDir: data.path, physicalMemoryBytes: physicalMemory)
         localCleanup.setMemoryBudget(bytes: physicalMemory)
@@ -327,9 +329,14 @@ final class PhoneRepository: @unchecked Sendable {
     func download(id: String, progress: DownloadProgress?) async throws -> Bool {
         try await Task.detached { [self] in
             guard try catalog.download(id: id, progress: progress) else { return false }
-            if catalog.models().contains(where: { $0.id == id && $0.kind == .speech }) {
+            let models = catalog.models()
+            if models.contains(where: { $0.id == id && $0.kind == .speech }) {
                 let next = try catalog.selectionAfterDownload(current: selectedModel, downloaded: id)
                 if next != selectedModel { try select(id: next) }
+            } else if models.contains(where: { $0.id == id && $0.kind == .cleanup }),
+                      // Another model that is in use and on the phone stays. The first download of the chosen one is saved.
+                      !models.contains(where: { $0.id == selectedCleanupModel && $0.id != id && $0.status == .ready }) {
+                try select(id: id)
             }
             return true
         }.value
