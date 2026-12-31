@@ -474,6 +474,9 @@ main > .sec:last-child { margin-bottom: 32px; }
 :is(.bench .bar, .bd td, .cp-tbl td)[data-p] u { min-width: 10px; background: var(--k); } .bench .bar[data-p="no"] u { min-width: 0; } .bench .bar b { color: var(--ink); } .bench .us span, .bd .us th { font-weight: 600; }
 :is(.bench .bar, .bd td)[data-p="no"] b { color: var(--co-ink); }
 p.pl.note { display: flex; flex-wrap: wrap; gap: 6px 22px; max-width: none; margin: 24px 0 0; font-size: 14px; color: var(--ink-2); } .cp-tbl + p.pl.note { justify-content: center; } .pl [data-p]::before { content: ""; display: inline-block; width: 24px; height: 8px; margin-right: 8px; border-radius: 4px; background: var(--k); vertical-align: 1px; } .pl .pl-g::before { width: 36px; background: linear-gradient(90deg, var(--b1) 33.3%, var(--b2) 0 66.6%, var(--b3) 0); }
+/* A bar that is longer than the chart has a slanted gap near its end. */
+.cut i { background: none !important; } .cut u, .pl .pl-c::before { --at: 90%; -webkit-mask: linear-gradient(115deg, #000 calc(var(--at) - 3px), transparent 0 calc(var(--at) + 3px), #000 0); mask: linear-gradient(115deg, #000 calc(var(--at) - 3px), transparent 0 calc(var(--at) + 3px), #000 0); }
+.pl .pl-c::before { --at: 55%; } .pl .pl-c { display: none; } :is(.panel, .demo-bench):has(.cut) .pl-c { display: inline; }
 /* The full table starts with the best Hushpen models. A button shows the other three. */
 .sorts:not(.all) tr.us[data-more] { display: none; } .bd-more { margin-top: 20px; } .bd-more + p.pl.note { margin-top: 20px; }
 /* "Lower is better." is a quiet label. Coral means a loss here. */
