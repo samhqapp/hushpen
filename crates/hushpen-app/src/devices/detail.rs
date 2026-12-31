@@ -49,7 +49,7 @@ pub(super) fn render(
         ui::button(
             palette,
             hook::id("devices", "remove"),
-            "Remove Device…",
+            "Remove Device",
             Kind::Plain,
             Some(&state.focus.get("remove", cx)),
             !state.busy,
@@ -68,7 +68,7 @@ pub(super) fn render(
         ui::button(
             palette,
             hook::id("devices", "share"),
-            "Share…",
+            "Share",
             Kind::Plain,
             Some(&state.focus.get("share", cx)),
             !state.busy,

@@ -188,7 +188,7 @@ fn remote(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec<AnyEleme
         ui::button(
             palette,
             hook::id("devices", &control),
-            "Set Up…",
+            "Set Up",
             Kind::Plain,
             Some(&state.focus.get(&control, cx)),
             !state.busy && !host.is_empty(),

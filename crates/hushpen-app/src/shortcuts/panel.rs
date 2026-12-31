@@ -233,7 +233,11 @@ fn shortcut_row(
         .w(px(look.field))
         .min_h(px(size::BUTTON_HEIGHT))
         .py(px(space::XXS))
-        .px(px(size::BUTTON_PADDING))
+        .px(px(if look.narrow {
+            space::SM
+        } else {
+            size::BUTTON_PADDING
+        }))
         .rounded(px(radius::BUTTON))
         // While it waits for keys the recorder keeps the focus fill (D-32: no rings).
         .bg(if row.recording {

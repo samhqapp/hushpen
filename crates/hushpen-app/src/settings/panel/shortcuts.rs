@@ -9,7 +9,7 @@ use hushpen_core::shortcut::Slot;
 
 /// The recorder field in a card of two columns, so the name of the shortcut keeps its room and
 /// "Right Option+Right Shift" still fits on one line.
-const COLUMN_FIELD: f32 = 170.0;
+const COLUMN_FIELD: f32 = 160.0;
 
 pub fn keys_off(page: &Page, cx: &mut App) -> Option<AnyElement> {
     let button = super::open_permissions(page, "shortcut.permissions");

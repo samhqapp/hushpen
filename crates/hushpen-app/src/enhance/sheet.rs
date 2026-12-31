@@ -545,7 +545,7 @@ fn footer(
                 ui::button(
                     palette,
                     id("find"),
-                    "Find best settings…",
+                    "Find best settings",
                     Kind::Plain,
                     Some(&focus.find),
                     idle,

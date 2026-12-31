@@ -693,7 +693,7 @@ fn device_section(
                 .child(ui::button(
                     palette,
                     hook::id("devices", "add"),
-                    "Add Device…",
+                    "Add Device",
                     Kind::Plain,
                     Some(&state.focus.get(focus::ADD, cx)),
                     true,
@@ -828,7 +828,7 @@ fn device_row(
             ui::button(
                 palette,
                 hook::id("devices", &key),
-                "Share…",
+                "Share",
                 Kind::Plain,
                 Some(&state.focus.get(&key, cx)),
                 state.settings.enabled && !state.busy,
@@ -1122,9 +1122,9 @@ fn row_menu(
             Action::Both => ("both", "Add to both"),
             Action::SetNoLocal(true) => ("disableLocal", "Disable models on this computer"),
             Action::SetNoLocal(false) => ("allowLocal", "Allow models on this computer"),
-            Action::Details => ("details", "Details…"),
-            Action::Share => ("share", "Share…"),
-            Action::Forget => ("forget", "Forget…"),
+            Action::Details => ("details", "Details"),
+            Action::Share => ("share", "Share"),
+            Action::Forget => ("forget", "Forget"),
             Action::Separator => {
                 menu = menu.separator();
                 continue;

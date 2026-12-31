@@ -337,7 +337,7 @@ pub(super) fn add_button(palette: Palette, devices: &Entity<Devices>, cx: &App) 
     ui::button(
         palette,
         hook::id("devices", "add-endpoint"),
-        "Add API Service…",
+        "Add API Service",
         Kind::Plain,
         Some(&state.focus.get("add-endpoint", cx)),
         true,

@@ -258,7 +258,7 @@ pub(super) fn render(
         ui::button(
             palette,
             hook::id("devices", key),
-            "Add Device…",
+            "Add Device",
             kind,
             Some(&state.focus.get(key, cx)),
             true,
