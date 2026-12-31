@@ -38,11 +38,11 @@ window.BENCH = {
   D.pareto = (el) => {
     let dots = [];
     el.innerHTML = `<div class="vz-h"><h3>Accuracy and speed compared</h3></div>
-      <p class="vz-y">Words right out of 100. Higher is better.</p><div class="vz-b"><svg></svg><div class="vz-tip" role="status" hidden></div></div><p class="vz-x">Seconds to transcribe 1 minute of talk. ${LOWER}</p>
+      <div class="vz-b"><svg></svg><div class="vz-tip" role="status" hidden></div></div>
       <p class="vz-k"><span class="k-front">The best Hushpen models for their speed</span><span class="k-back">Other apps that one of them beats or matches on both</span><span class="k-them">Other apps</span><span class="k-best">Best balance: 94 or more words right, in under 1 second</span></p>`;
     const box = el.querySelector('.vz-b'), svg = el.querySelector('svg'), tip = el.querySelector('.vz-tip');
     const draw = () => {
-      const W = box.clientWidth, slim = W < 620, H = slim ? 400 : 480, L = 34, Rr = 12, T = 26, B = 34;
+      const W = box.clientWidth, slim = W < 620, H = slim ? 452 : 512, L = slim ? 58 : 66, Rr = 12, T = 26, B = slim ? 88 : 66;
       const x0 = .3, x1 = 20, ticks = [.5, 1, 2, 4, 8, 16], y0 = 91.5, y1 = 95.4;
       const X = (v) => L + Math.log(v / x0) / Math.log(x1 / x0) * (W - L - Rr), Y = (v) => H - B - (v - y0) / (y1 - y0) * (H - T - B);
       let best = 0; const front = A.filter((a) => a.us).sort((a, b) => a.s1 - b.s1).filter((a) => a.acc > best && (best = a.acc)), P = front.map((a) => [X(a.s1), Y(a.acc)]), end = P.at(-1);
@@ -50,10 +50,16 @@ window.BENCH = {
       const kind = (a) => a.us ? 'us' : front.some((f) => f.s1 <= a.s1 && f.acc >= a.acc) ? 'them back' : 'them';
       dots = A.filter((a) => !a.us || front.includes(a)).map((a) => ({ a, x: X(a.s1), y: Y(a.acc) }));
       // The best corner: 94 or more words right, in under 1 second.
-      const bx = L + 6, bw = X(1) - bx, by = Y(94), br = slim ? 12 : 18, best94 = `<g class="best"><path class="bf" d="M${bx} ${T - 6}H${bx + bw}V${by - br}a${br} ${br} 0 0 1 ${-br} ${br}H${bx}Z"/><path class="bl" d="M${bx} ${by}H${bx + bw - br}a${br} ${br} 0 0 0 ${br} ${-br}V${T - 6}"/><text x="${bx + (slim ? 10 : 16)}" y="${T + 14}">${slim ? 'Best' : bw < 220 ? 'Best balance' : 'Best balance: fast &amp; accurate'}</text></g>`;
+      const bx = L + 6, bw = X(1) - bx, by = Y(94), br = slim ? 5 : 6, best94 = `<g class="best"><path class="bf" d="M${bx} ${T - 6}H${bx + bw}V${by - br}a${br} ${br} 0 0 1 ${-br} ${br}H${bx}Z"/><path class="bl" d="M${bx} ${by}H${bx + bw - br}a${br} ${br} 0 0 0 ${br} ${-br}V${T - 6}"/><text x="${bx + (slim ? 10 : 16)}" y="${T + 14}">${slim ? 'Best' : bw < 220 ? 'Best balance' : 'Best balance: fast &amp; accurate'}</text></g>`;
+      // An arrow along each axis points to the better side. A light runs along it slowly.
+      const arrow = (cls, a, b, words, better, down = 0) => {
+        const [x, y] = b, up = cls === 'ax-y', at = `x1="${a[0]}" y1="${a[1]}" x2="${x}" y2="${y}"`, mx = down ? W / 2 : (a[0] + x) / 2, my = (a[1] + y) / 2 + down, put = `x="${mx}" y="${my}" dy=".33em" text-anchor="middle"${up ? ` transform="rotate(-90 ${mx} ${my})"` : ''}`;
+        return `<g class="ax ${cls}"><line ${at}/><line class="run" pathLength="100" ${at}/><polyline points="${up ? `${x - 5},${y + 6} ${x},${y} ${x + 5},${y + 6}` : `${x + 6},${y - 5} ${x},${y} ${x + 6},${y + 5}`}"/><text class="gap" aria-hidden="true" ${put}>${words}, <tspan>${better}</tspan></text><text ${put}>${words}, <tspan>${better}</tspan></text></g>`; // .gap cuts the line around the words
+      };
+      const axes = arrow('ax-y', [9, H - B], [9, T - 8], 'Words right out of 100', 'higher is better') + arrow('ax-x', [W - Rr, H - B + 54], [L, H - B + 54], `Seconds ${slim ? 'for' : 'to transcribe'} 1 minute of talk`, 'lower is better', slim ? 22 : 0); // on a phone the words sit under the arrow
       svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-      svg.innerHTML = `<defs><linearGradient id="vz-front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#10b981" stop-opacity=".2"/><stop offset=".55" stop-color="#10b981" stop-opacity=".07"/><stop offset="1" stop-color="#10b981" stop-opacity="0"/></linearGradient>${[['fill', .3], ['line', .95]].map(([k, o]) => `<radialGradient id="vz-best-${k}" cx="1" cy="1" r="1"><stop offset="0" stop-color="#2f6f46" stop-opacity="${k === 'fill' ? .08 : o}"/><stop offset="${k === 'fill' ? .5 : .35}" stop-color="#2f6f46" stop-opacity="${k === 'fill' ? .035 : .6}"/><stop offset="1" stop-color="#2f6f46" stop-opacity="0"/></radialGradient>`).join('')}<clipPath id="vz-clip"><rect x="${L}" y="0" width="${W - L - Rr}" height="${H - B}"/></clipPath></defs>
-        <g class="grid">${[92, 93, 94, 95].map((v) => `<line x1="${L}" x2="${W - Rr}" y1="${Y(v)}" y2="${Y(v)}"/><text x="0" y="${Y(v) + 5}">${v}</text>`).join('')}${ticks.map((v) => `<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H - B}"/><text x="${X(v)}" y="${H - 10}" text-anchor="middle">${v} s</text>`).join('')}</g>
+      svg.innerHTML = `<defs><linearGradient id="vz-front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#10b981" stop-opacity=".2"/><stop offset=".55" stop-color="#10b981" stop-opacity=".07"/><stop offset="1" stop-color="#10b981" stop-opacity="0"/></linearGradient>${[['fill', '#0f9f6e', .3, .5, .17, .05], ['line', '#2f6f46', .95, .35, .6, 0]].map(([k, c, a, at, b, z]) => `<radialGradient id="vz-best-${k}" cx="1" cy="1" r="1"><stop offset="0" stop-color="${c}" stop-opacity="${a}"/><stop offset="${at}" stop-color="${c}" stop-opacity="${b}"/><stop offset="1" stop-color="${c}" stop-opacity="${z}"/></radialGradient>`).join('')}<clipPath id="vz-clip"><rect x="${L}" y="0" width="${W - L - Rr}" height="${H - B}"/></clipPath></defs>
+        <g class="grid">${[92, 93, 94, 95].map((v) => `<line x1="${L}" x2="${W - Rr}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${L - 12}" y="${Y(v) + 5}" text-anchor="end">${v}</text>`).join('')}${ticks.map((v) => `<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H - B}"/><text x="${X(v)}" y="${H - B + 24}" text-anchor="middle">${v} s</text>`).join('')}</g>${axes}
         <g clip-path="url(#vz-clip)"><path d="${line}L${W - Rr} ${end[1]}L${W - Rr} ${H - B}L${P[0][0]} ${H - B}Z" fill="url(#vz-front)"/></g>${best94}
         <g clip-path="url(#vz-clip)"><path class="front" d="${line}"/><path class="front more" d="M${end.join(' ')}H${W - Rr}"/></g>
         ${dots.map(({ a, x, y }, i) => {
@@ -96,11 +102,11 @@ window.BENCH = {
         <g class="grid">${Array.from({ length: Math.round(max / step) + 1 }, (_, i) => +(i * step).toFixed(2)).map((v) => `<line x1="0" x2="${W - Rr}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${W}" y="${Y(v) + 5}" text-anchor="end">${v} s</text>`).join('')}${pts.map((x, i) => `<line x1="${x}" x2="${x}" y1="${T}" y2="${H - B}"/>${slim && n > 4 && i % 2 === 0 ? '' : `<text x="${i ? x : 0}" y="${H - 10}" text-anchor="${i ? 'middle' : 'start'}">${LEN[i]}</text>`}`).join('')}</g>
         ${area(them, 'them')}${area(us, 'us')}<line class="cross" y1="${T}" y2="${H - B}" visibility="hidden"/>${name(them, 'them', us)}${name(us, 'us', them)}`;
       const k = Array.from({ length: n }, (_, i) => i).findLast((i) => us.t[i] != null && them.t[i] != null), r = them.t[k] / us.t[k], same = r > .95 && r < 1.1; // "faster" is rounded down, as on the home page
-      big.innerHTML = `<b>${same ? 'Same speed' : (r > 1 ? Math.floor(r * 10) / 10 : 1 / r).toFixed(1) + 'x'}</b> ${same ? '' : r > 1 ? 'faster' : 'slower'}<span>${us.n} and ${them.n}, ${LEN[k]} recording</span>${k < n - 1 ? `<span>${them.n} gave no text at ${LEN[n - 1]}, 3 runs of 3</span>` : ''}`;
+      big.innerHTML = `<b>${same ? 'Same speed' : (r > 1 ? Math.floor(r * 10) / 10 : 1 / r).toFixed(1) + 'x'}</b> ${same ? '' : r > 1 ? 'faster' : 'slower'}<span>${us.n} and ${them.n}, ${LEN[k]} recording</span>${k < n - 1 ? `<span>${them.n} failed at ${LEN[n - 1]}, 3 runs of 3</span>` : ''}`;
     };
     const show = (i) => {
       at = i; const c = svg.querySelector('.cross'); c.setAttribute('visibility', 'visible'); c.setAttribute('x1', pts[i]); c.setAttribute('x2', pts[i]);
-      tip.innerHTML = `<b>${LEN[i]} recording</b><dl>${[[us, 'us'], [them, 'them']].map(([a, k]) => `<div><dt class="k-${k}">${a.n}</dt><dd>${a.t[i] == null ? 'No text' : sec(a.t[i])}</dd></div>`).join('')}</dl>`; tip.hidden = false;
+      tip.innerHTML = `<b>${LEN[i]} recording</b><dl>${[[us, 'us'], [them, 'them']].map(([a, k]) => `<div><dt class="k-${k}">${a.n}</dt><dd>${a.t[i] == null ? 'Failed' : sec(a.t[i])}</dd></div>`).join('')}</dl>`; tip.hidden = false;
       placeTip(tip, box, pts[i] + (pts[i] < box.clientWidth / 2 ? 1 : -1) * (tip.offsetWidth / 2 + 14), 210);
     };
     const hide = () => { at = -1; tip.hidden = true; svg.querySelector('.cross').setAttribute('visibility', 'hidden'); };
