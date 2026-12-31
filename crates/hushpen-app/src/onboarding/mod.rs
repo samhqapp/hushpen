@@ -17,7 +17,7 @@ pub use mic_test::{MicPhase, MicTest};
 use permissions::AccessibilityWait;
 pub use permissions::{FOLLOWS_HINT, STALE_HINT};
 
-use crate::controller::{Controller, Phase};
+use crate::controller::{CancelToken, Controller, Phase};
 use crate::hook;
 use crate::mic::Mic;
 use crate::models::Models;
@@ -93,6 +93,8 @@ pub struct Onboarding {
     /// repair page if they end with a lost grant.
     waiting_for_grants: bool,
     mic_test: MicTest,
+    /// The job that reads the newest test recording.
+    mic_job: Option<Arc<CancelToken>>,
     practice: Option<String>,
     updates_on: bool,
     notice: Option<String>,
@@ -216,6 +218,7 @@ impl Onboarding {
                 verdict: None,
                 passed: false,
             },
+            mic_job: None,
             practice: None,
             updates_on,
             notice: None,

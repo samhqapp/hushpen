@@ -39,7 +39,8 @@ pub struct MicTest {
 }
 
 pub(super) enum Message {
-    Heard(Heard),
+    /// The words of a test recording, with the token of the job that read them.
+    Heard(Arc<CancelToken>, Heard),
 }
 
 impl Onboarding {
@@ -78,8 +79,9 @@ impl Onboarding {
 
     pub(super) fn handle(&mut self, message: Message, cx: &mut Context<Self>) {
         match message {
-            Message::Heard(heard) => {
-                if self.mic_test.phase != MicPhase::Checking {
+            Message::Heard(job, heard) => {
+                // A skipped test can still answer while the next one is being read.
+                if job.is_cancelled() || self.mic_test.phase != MicPhase::Checking {
                     return;
                 }
                 self.finish_mic_test(heard, cx);
@@ -127,6 +129,9 @@ impl Onboarding {
     pub(super) fn drop_mic_test(&mut self, cx: &mut Context<Self>) {
         let listening = self.mic_test.phase == MicPhase::Listening;
         self.mic_test.phase = MicPhase::Idle;
+        if let Some(job) = self.mic_job.take() {
+            job.cancel();
+        }
         if listening && let Err(error) = self.mic.update(cx, |mic, cx| mic.stop(false, cx)) {
             log::warn!("the microphone test did not end cleanly: {error}");
         }
@@ -181,10 +186,12 @@ impl Onboarding {
             prompt: None,
         };
         let messages = self.messages.clone();
+        let token = Arc::new(CancelToken::default());
+        self.mic_job = Some(Arc::clone(&token));
         let job = {
             let wav = wav.clone();
             Box::new(move || {
-                let heard = match run(spec, Arc::new(CancelToken::default())) {
+                let heard = match run(spec, Arc::clone(&token)) {
                     JobOutcome::Done(done) => Heard::Text(done.text),
                     JobOutcome::Failed(failure) if failure.code == ENGINE_NO_SPEECH => {
                         Heard::Text(String::new())
@@ -192,7 +199,7 @@ impl Onboarding {
                     JobOutcome::Failed(_) | JobOutcome::Cancelled => Heard::Failed,
                 };
                 let _ = std::fs::remove_file(&wav);
-                let _ = messages.unbounded_send(Message::Heard(heard));
+                let _ = messages.unbounded_send(Message::Heard(token, heard));
             })
         };
         if let Err(error) = spawn(job) {
