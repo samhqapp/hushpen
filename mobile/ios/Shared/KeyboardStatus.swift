@@ -43,6 +43,7 @@ enum KeyboardSetting {
     /// A keyboard without Full Access cannot open Settings, so its texts give the whole way.
     static let accessPath = "Settings > General > Keyboard > Keyboards > Hushpen > Allow Full Access"
     static let readyMinutesKey = "readyMinutes"
+    static let voicePictureKey = "keyboardVoicePicture"
     /// Opens the app on its Settings page.
     static let page = URL(string: "hushpen://settings")!
     static var defaults: UserDefaults? { UserDefaults(suiteName: FlowSessionStore.groupIdentifier) }
@@ -68,6 +69,8 @@ enum KeyboardSetting {
     static func readyMinutes(_ defaults: UserDefaults?) -> Int { defaults?.object(forKey: readyMinutesKey) as? Int ?? readyDefault }
     static let readyDefault = 5
     static let readyChoices = [0, 5, 15, 60]
+    /// What moves with the voice while the microphone listens.
+    static func voicePicture(_ defaults: UserDefaults?) -> VoicePicture { defaults?.string(forKey: voicePictureKey).flatMap(VoicePicture.init) ?? .row }
 }
 
 /// Only explicit snippets belong in the keyboard. Keep ordinary dictionary entries and prompts in the app.

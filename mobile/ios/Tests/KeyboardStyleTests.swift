@@ -41,7 +41,7 @@ final class KeyboardStyleTests: XCTestCase {
             let key = over(paint(Palette.key, style), ground)
             XCTAssertGreaterThanOrEqual(contrast(over(paint(Palette.sign, style), key), key), 4.5)
             XCTAssertGreaterThanOrEqual(contrast(paint(Palette.title, style), ground), 4.5)
-            XCTAssertGreaterThanOrEqual(contrast(paint(Palette.waiting, style), (1, 1, 1, 1)), 3)
+            XCTAssertGreaterThanOrEqual(contrast(paint(Palette.waiting, style), ground), 3)
             for fill in [Palette.key, Palette.keyPressed, Palette.padPressed] {
                 XCTAssertGreaterThanOrEqual(contrast(label, over(paint(fill, style), ground)), 4.5, "\(style.rawValue)")
             }
