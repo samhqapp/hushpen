@@ -20,12 +20,12 @@
   $$('[data-board]').forEach((el) => {
     const bs = $$('.seg button', el), body = $('tbody', el);
     const pick = (b) => {
-      const c = b.dataset.col, up = c === '0' ? -1 : 1, v = (r) => { const x = $(`[data-c="${c}"]`, r).dataset.v; return x === '' ? Infinity : x * up; };
+      const c = b.dataset.col, up = c < 2 ? -1 : 1, v = (r) => { const x = $(`[data-c="${c}"]`, r).dataset.v; return x === '' ? Infinity : x * up; };
       bs.forEach((x) => x.setAttribute('aria-pressed', x === b)); el.dataset.on = c;
       body.append(...[...body.rows].sort((x, y) => v(x) - v(y)));
     };
     bs.forEach((b) => b.addEventListener('click', () => pick(b)));
-    const more = $('.bd-more button', el); more.addEventListener('click', () => { const all = el.classList.toggle('all'); more.setAttribute('aria-expanded', all); more.textContent = all ? 'Show the best Hushpen models only' : 'Show 3 more Hushpen models'; });
+    const more = $('.bd-more button', el), closed = more.textContent; more.addEventListener('click', () => { const all = el.classList.toggle('all'); more.setAttribute('aria-expanded', all); more.textContent = all ? 'Show fewer results' : closed; });
   });
   $$('[data-heat]').forEach((el) => {
     const hs = $$('thead th', el), body = $('tbody', el);

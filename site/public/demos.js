@@ -27,7 +27,8 @@
     b.addEventListener('click', () => { i = (i + 1) % C.length; $('.keys', el).innerHTML = C[i][1]; b.textContent = C[i][0]; });
   };
   D.realtime = (el, p, { $ }) => {
-    el.innerHTML = '<div class="rt"><small>Hushpen N, listening</small><p>Can we move the design review to Thursday afternoon? I will bring the new <span>numbers</span></p></div><dl class="rt-f"><div><dt>after you stop</dt><dd>0.30 s</dd></div><div><dt>of 100 words right</dt><dd>94.5</dd></div></dl>';
+    const n = window.BENCH.apps.find((a) => a.id === 'N');
+    el.innerHTML = `<div class="rt"><small>Hushpen N, listening</small><p>Can we move the design review to Thursday afternoon? I will bring the new <span>numbers</span></p></div><dl class="rt-f"><div><dt>for a 1 minute recording</dt><dd>${n.t[3].toFixed(2)} s</dd></div><div><dt>of 100 words right</dt><dd>${n.acc.toFixed(1)}</dd></div></dl>`;
   };
   D.ai = (el, p, { $ }) => {
     const L = [['General', 'Hi team, the docs, the tests, and the numbers all look good. Can we ship Friday? Thanks.'], ['Message', 'Hi team, docs, tests, and numbers all look good. Ship Friday? Thanks'], ['Email', 'Hi team,\nThe docs, tests, and numbers all look good. Can we ship Friday?\nThanks'], ['Notes', 'All look good:\n- The docs\n- The tests\n- The numbers\nCan we ship Friday?']];
@@ -107,9 +108,9 @@
     wireSeg($('.seg', el), show); show(0);
   };
   D.bench = (el, p, { $ }) => {
-    const x = ['5 s', '15 s', '30 s', '1 min', '2 min', '5 min', '10 min', '30 min'];
-    const S = [['Hushpen C Nano', 'Cohere Transcribe 2 Nano', 1, [.1, .22, .41, .69, 1.35, 3.09, 6.21, 18.33]], ['Hushpen N', 'Nemotron Unified', 1, [.07, .16, .33, .8, 1.62, 3.84, 7.8, 23.05]], ['Hushpen P', 'Parakeet v3', 1, [.06, .14, .26, .57, 1.17, 2.89, 5.65, 16.99]], ['MacWhisper', 'Whisper Turbo', 0, [1.26, 1.73, 2.96, 4.95, 8.22, 17.37, 32.8, 95.49]], ['VoiceInk', 'Whisper Turbo', 0, [1.62, 1.76, 2.25, 4.34, 8.16, 22.34, 32.22, 94.17]], ['Buzz', 'Whisper Turbo', 0, [13.3, 13.1, 14.16, 15.36, 17.37, 22.43, 31.93, 69.03]], ['FluidVoice', 'Parakeet v3', 0, [.09, .12, .21, .37, .66, 1.53, 2.82, 8.46]], ['Handy', 'Parakeet Unified English', 0, [.06, .12, .23, .5, 1.15, 4.28, 13.86, null]]];
-    el.innerHTML = `<div class="bench-h"><h3>Transcription time by app and model</h3>${seg(x, 7, 'Length of the recording')}</div><div class="bench">${S.map((s) => `<div class="bar${s[2] ? ' us' : ''}"><span>${s[0]}<small>${s[1]}</small></span><i><u></u></i><b></b></div>`).join('')}</div>${window.PLACES}<p class="note">Tested on a MacBook Pro with M4 Pro. Every app ran its models on the Mac. These are three of the Hushpen models. <a href="/benchmarks#board">See all of them</a>.</p>`;
+    // One row for each app: its quickest model with 90% of the words right or more.
+    const { x, apps } = window.BENCH, say = (v) => v.toFixed(v < 10 ? 2 : 1), S = apps.filter((a) => a.quick).map((a) => [a.n, a.m, a.us, a.t]);
+    el.innerHTML = `<div class="bench-h"><h3>Transcription time by app and model</h3>${seg(x, 7, 'Length of the recording')}</div><div class="bench">${S.map((s) => `<div class="bar${s[2] ? ' us' : ''}"><span>${s[0]}<small>${s[1]}</small></span><i><u></u></i><b></b></div>`).join('')}</div>${window.PLACES}<p class="note">Tested on a MacBook Pro with M4 Pro. Every app ran its models on the Mac. For each app, this is its quickest model with at least 90% of the words right. <a href="/benchmarks#board">See all models</a>.</p>`;
     const rows = [...el.querySelectorAll('.bench .bar')], list = $('.bench', el), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     // All apps in one list, the quickest first. A row glides to its new place when the length changes.
     const sort = (i) => {
@@ -117,7 +118,7 @@
       list.append(...rows.map((r, k) => k).sort((a, b) => v(a) - v(b)).map((k) => rows[k]));
       if (!still) rows.forEach((r, k) => { const d = from[k] - r.offsetTop; if (d) r.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 600, easing: 'cubic-bezier(.22, .8, .24, 1)' }); });
     };
-    const show = (i) => { sort(i); const max = window.SCALE(S.map((s) => s[3][i])), place = window.PLACE(S.map((s) => ({ v: s[3][i], us: s[2] }))); rows.forEach((r, k) => { const v = S[k][3][i]; r.dataset.p = place[k]; r.querySelector('u').style.width = (v == null ? 0 : Math.min(100, Math.max(.6, v / max * 100))) + '%'; r.classList.toggle('cut', v > max); r.querySelector('b').textContent = v == null ? 'Failed' : (v < 1 ? v.toFixed(2) : v.toFixed(1)) + ' s'; }); };
+    const show = (i) => { sort(i); const max = window.SCALE(S.map((s) => s[3][i])), place = window.PLACE(S.map((s) => ({ v: s[3][i] == null ? null : +say(s[3][i]), us: s[2] }))); rows.forEach((r, k) => { const v = S[k][3][i]; r.dataset.p = place[k]; r.querySelector('u').style.width = (v == null ? 0 : Math.min(100, Math.max(.6, v / max * 100))) + '%'; r.classList.toggle('cut', v > max); r.querySelector('b').textContent = v == null ? 'Not finished' : say(v) + ' s'; }); };
     wireSeg($('.seg', el), show); show(7);
   };
 })();

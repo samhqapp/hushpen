@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>How We Benchmark Speech to Text Apps: Method | Hushpen</title>
-<meta name="description" content="The method behind the Hushpen benchmarks: setup, fairness rules, scoring, limits, and the steps to repeat the test on your own computer. 20 November 2026.">
+<meta name="description" content="The method behind the Hushpen benchmarks: setup, fairness rules, scoring, limits, and the steps to repeat the test on your own computer.">
 <link rel="canonical" href="https://hushpen.samhq.app/benchmarks-method">
 <meta name="robots" content="index,follow,max-image-preview:large">
 <meta name="theme-color" content="#F2F2F4">
@@ -13,14 +13,14 @@
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://hushpen.samhq.app/benchmarks-method">
 <meta property="og:title" content="How We Benchmark Speech to Text Apps: Method | Hushpen">
-<meta property="og:description" content="The method behind the Hushpen benchmarks: setup, fairness rules, scoring, limits, and the steps to repeat the test on your own computer. 20 November 2026.">
+<meta property="og:description" content="The method behind the Hushpen benchmarks: setup, fairness rules, scoring, limits, and the steps to repeat the test on your own computer.">
 <meta property="og:image" content="https://hushpen.samhq.app/assets/og-card.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Hushpen: open source dictation for Mac, Windows and Linux">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="How We Benchmark Speech to Text Apps: Method | Hushpen">
-<meta name="twitter:description" content="The method behind the Hushpen benchmarks: setup, fairness rules, scoring, limits, and the steps to repeat the test on your own computer. 20 November 2026.">
+<meta name="twitter:description" content="The method behind the Hushpen benchmarks: setup, fairness rules, scoring, limits, and the steps to repeat the test on your own computer.">
 <meta name="twitter:image" content="https://hushpen.samhq.app/assets/og-card.jpg">
 <meta name="twitter:image:alt" content="Hushpen: open source dictation for Mac, Windows and Linux">
 <link rel="icon" href="/assets/favicon.png">
@@ -34,7 +34,7 @@
 <script src="/site.js" defer></script>
 <script type="application/ld+json">
 {"@context":"https://schema.org","@graph":[
-{"@type":"WebPage","@id":"https://hushpen.samhq.app/benchmarks-method#page","url":"https://hushpen.samhq.app/benchmarks-method","name":"How We Benchmark Speech to Text Apps: Method | Hushpen","description":"The method behind the Hushpen benchmarks: setup, fairness rules, scoring, limits, and the steps to repeat the test on your own computer. 20 November 2026.","inLanguage":"en","isPartOf":{"@id":"https://hushpen.samhq.app/#website"},"about":{"@id":"https://hushpen.samhq.app/benchmarks#dataset"},"dateModified":"2026-12-30","breadcrumb":{"@id":"https://hushpen.samhq.app/benchmarks-method#crumbs"}},
+{"@type":"WebPage","@id":"https://hushpen.samhq.app/benchmarks-method#page","url":"https://hushpen.samhq.app/benchmarks-method","name":"How We Benchmark Speech to Text Apps: Method | Hushpen","description":"The method behind the Hushpen benchmarks: setup, fairness rules, scoring, limits, and the steps to repeat the test on your own computer.","inLanguage":"en","isPartOf":{"@id":"https://hushpen.samhq.app/#website"},"about":{"@id":"https://hushpen.samhq.app/benchmarks#dataset"},"dateModified":"2027-01-01","breadcrumb":{"@id":"https://hushpen.samhq.app/benchmarks-method#crumbs"}},
 {"@type":"BreadcrumbList","@id":"https://hushpen.samhq.app/benchmarks-method#crumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"Hushpen","item":"https://hushpen.samhq.app/"},{"@type":"ListItem","position":2,"name":"Benchmarks","item":"https://hushpen.samhq.app/benchmarks"},{"@type":"ListItem","position":3,"name":"Method","item":"https://hushpen.samhq.app/benchmarks-method"}]},
 {"@type":"SoftwareApplication","@id":"https://hushpen.samhq.app/#app","name":"Hushpen","alternateName":"Hushpen dictation","url":"https://hushpen.samhq.app/","description":"Offline dictation app. Press a shortcut, talk, and Hushpen types clean text into any app. Speech to text runs on your own computer with TinyASR, Nemotron Unified, Parakeet v3, Cohere Transcribe 2 and Whisper models, so it works offline.","applicationCategory":"UtilitiesApplication","applicationSubCategory":"Dictation and speech to text","operatingSystem":"macOS, Windows, Linux, Android","softwareRequirements":"macOS 13 or later on Apple silicon, Windows x64 (preview), Linux x64 or arm64 with an X11 session, or Android 10 or later","isAccessibleForFree":true,"license":"https://www.gnu.org/licenses/agpl-3.0.html","offers":{"@type":"Offer","price":"0","priceCurrency":"USD","availability":"https://schema.org/InStock","url":"https://hushpen.samhq.app/#pricing"},"downloadUrl":["https://github.com/samhqapp/hushpen/releases/download/v2.8.0/Hushpen-2.8.0-macos-arm64.dmg","https://github.com/samhqapp/hushpen/releases/download/v2.8.0/Hushpen-2.8.0-windows-x64-setup.exe","https://github.com/samhqapp/hushpen/releases/download/v2.8.0/Hushpen-2.8.0-linux-x64.AppImage","https://github.com/samhqapp/hushpen/releases/download/v2.8.0/Hushpen-2.8.0-linux-arm64.AppImage","https://github.com/samhqapp/hushpen/releases/download/v2.8.0/Hushpen-2.8.0-android.apk"],"image":"https://hushpen.samhq.app/assets/icon-512.webp","screenshot":["https://hushpen.samhq.app/assets/shots/home-light.webp","https://hushpen.samhq.app/assets/shots/models-light.webp","https://hushpen.samhq.app/assets/shots/files-light.webp"],"featureList":["No subscription, account or word limit","Open source under AGPL-3.0-or-later","Speech to text on your own computer with TinyASR, Nemotron Unified, Parakeet v3, Cohere Transcribe 2 and Whisper (whisper.cpp)","100% offline dictation after model download","Android voice keyboard","Optional local AI cleanup","Dictionary and word packs","Read Aloud with local Kokoro voices on desktop","Audio file transcription with TXT, SRT, VTT and JSON export","Homebrew install on Mac: brew install --cask samhqapp/tap/hushpen"],"author":{"@id":"https://hushpen.samhq.app/#author"},"sameAs":["https://github.com/samhqapp/hushpen"],"softwareVersion":"2.8.0","installUrl":"https://github.com/samhqapp/hushpen/releases/latest","releaseNotes":"https://hushpen.samhq.app/patchnotes"}
 ]}
@@ -53,10 +53,10 @@
     </div><i class="hairline" aria-hidden="true"><u></u></i><div class="nav-p" hidden><a href="/#speed">Speed</a><a href="/#features">Features</a><a href="/#compare">Compare</a><a href="/#platforms">Platforms</a><a href="/benchmarks">Benchmarks</a></div></header>
 <main class="in" id="content" tabindex="-1">
   <article class="paper">
-    <header class="paper-top"><p class="paper-kick">Hushpen benchmarks</p><h1>How we test dictation apps, so you can check us</h1><p class="paper-by">Suraj Mandal · 20 November 2026 · <a href="/benchmarks">See the results</a></p></header>
+    <header class="paper-top"><p class="paper-kick">Hushpen benchmarks</p><h1>How we test dictation apps, so you can check us</h1><p class="paper-by">Suraj Mandal · <!--b:updated-->1 January 2027<!--/b--> · <a href="/benchmarks">See the results</a></p></header>
     <section class="paper-abs" aria-labelledby="abs">
       <h2 id="abs">The short version</h2>
-      <p>We put 10 speech to text setups through the same test on one Mac: Hushpen with 5 speech models, Handy 0.10.1, FluidVoice 1.6.13, MacWhisper 15.11, VoiceInk 2.27 and Buzz 1.4.5. Each one wrote out the same 36 clips from TED talks, spoken in 19 English accents. Then we checked every transcript word by word against the talk's human-made captions. Buzz got the most words right, 95.1 out of 100, and Hushpen with Whisper Turbo got 95.0. FluidVoice wrote out one minute of audio in 0.37s, quicker than anyone else. Hushpen N got 94.5 words right and took 0.80s. In the real Hushpen app it types while you talk, so the text was done 0.30s after the speaker stopped (0.29-0.33s, 3 runs). Hushpen P got 93.6, and it's the one to pick for long recordings: 30 minutes in 17.0s, against 23.1s for Hushpen N. On 8 December 2026 we added Hushpen C and C Nano, built on Cohere Transcribe 2, to the same test: 94.6 and 94.2 words right. Hushpen C Nano took 0.69s for one minute of audio. New installations now start with Telegram TinyASR, which is not in this test. The results page lists the <a href="/benchmarks#other-models">scores its authors published</a>. Below you'll find the full method, how we kept it fair, what the test can't tell you, and how to run it yourself.</p>
+      <p>We put <!--b:pairs-->28<!--/b--> pairs of app and speech model through the same test on one Mac on <!--b:tested-->31 December 2026 and 1 January 2027<!--/b-->. Each one wrote out the same 36 clips from TED talks, spoken in 19 English accents, and 17 clips from book recordings. Then we checked every transcript word by word against the right text. <!--b:short-->Buzz, FluidVoice and Handy got the most words right in the talks, 95.1 out of 100. The best Hushpen model there is Hushpen C with 94.6. In the book recordings Hushpen P got 99.3. Handy with Parakeet TDT-CTC 110M was the quickest on 1 minute of audio, 0.21 s. Hushpen P Mini is our quickest and took 0.39 s.<!--/b--> Below you'll find the full method, how we kept it fair, what the test can't tell you, and how to run it yourself.</p>
     </section>
     <section aria-labelledby="m1">
       <h2 id="m1"><span>1</span>Setup</h2>
@@ -65,25 +65,27 @@
         <caption class="sr">Method</caption>
         <colgroup><col style="width:24%"><col></colgroup>
         <tbody>
-          <tr><th scope="row">Clips</th><td>36 scored clips from TED talks, 25 to 30s each, about 1 minute into each talk, with no laughter or applause inside. The full list with links is below. No audio is published.</td></tr>
+          <tr><th scope="row">Talk clips</th><td>36 scored clips from TED talks, 25 to 30s each, about 1 minute into each talk, with no laughter or applause inside, 2,419 words in all. The full list with links is below. No audio is published.</td></tr>
+          <tr><th scope="row">Book clips</th><td>17 clips from LibriSpeech, a public set of people reading books aloud in English, 961 words in all.</td></tr>
           <tr><th scope="row">Accents</th><td>19 English accents, 2 speakers each. Filipino and Russian have one speaker each.</td></tr>
-          <tr><th scope="row">Truth text</th><td>The talks' human-made English captions. Auto captions were never used. Each clip starts and ends on caption edges. The captions leave out some "uh"s and repeated words, so every model loses a few points for words the speaker really said.</td></tr>
+          <tr><th scope="row">Truth text</th><td>For books, the text that comes with LibriSpeech. For talks, their human-made English captions. Auto captions were never used. Each clip starts and ends on caption edges. The captions leave out some "uh"s and repeated words, so every model loses a few points for words the speaker really said.</td></tr>
           <tr><th scope="row">Score</th><td>Both sides go through the Whisper English text normalizer (lowercase, no punctuation, numbers and spellings made the same, fillers such as "um" removed). Then word error rate with jiwer over all words. Words right is 100 minus the word error rate.</td></tr>
-          <tr><th scope="row">Speed</th><td>Median of 3 runs for each length. Every app ran with its model already loaded, except Buzz: its command line starts the app and loads the model for every file, about 13s, and its times include that. Each app's row below says what its time includes.</td></tr>
-          <tr><th scope="row">Wait after you stop talking</th><td>Hushpen only. The full app on this Mac, default settings, cue sounds off. A 26.6s TED clip with 1s of silence in front was played into the app at real speed while the dictation key was held. The clock ran from the end of speech (taken from the clip, not from the app) until the last text was in a TextEdit document in the background. The text in TextEdit matched the app's history exactly. Median of 3 runs with the model loaded; load time measured on its own. Other apps were not timed this way, so their rows show a dash.</td></tr>
-          <tr><th scope="row">This Mac</th><td>Apple M4 Pro, 14 cores, 24 GB, macOS. Metal GPU on for every app.</td></tr>
-          <tr><th scope="row">Memory in use</th><td>Hushpen only. The most memory each model took on this Mac during the dictation test, rounded. It is the number behind the model list in the app. Longer recordings and other computers can use more.</td></tr>
+          <tr><th scope="row">Speed</th><td>Median of 5 runs for recordings up to 2 minutes, and of 3 runs for 5, 10 and 30 minutes. Every app ran with its model loaded and warmed up, except Buzz, which loads its model for every file. Its times include that. Each app's row below says what its time includes.</td></tr>
+          <tr><th scope="row">Control run</th><td>Right before and right after each app, Hushpen P wrote out the same 1 minute file. If its two times were more than 5% apart, we ran that app again. In the results we kept, they were at most 2.9% apart. No other heavy work ran on the Mac.</td></tr>
+          <tr><th scope="row">This Mac</th><td>MacBook Pro with Apple M4 Pro, 14 cores and 24 GB, macOS 27.3.1, on mains power.</td></tr>
+          <tr><th scope="row">Memory in use</th><td>Hushpen only. The most memory each model took on this Mac during the speed runs of up to 30 minutes, rounded. Other computers can use more. The "after loading" numbers in the model guide are from an earlier test.</td></tr>
           <tr><th scope="row">Linux machines</th><td>Hushpen only, CPU only, 3 threads: two Arm Neoverse-N1 servers with 4 cores, and an AMD Ryzen 3 2200G desktop with 4 cores. Accuracy there came out within 1 point of the Mac.</td></tr>
-          <tr><th scope="row">Hushpen</th><td>Built from master on 20 November 2026. A small bench program calls Hushpen's own speech loader and transcribe call with the app's defaults: Silero speech detection, Auto threads, language Detect. Hushpen N was scored and timed through the same transcribe call. Its wait after you stop talking comes from its live text engine in the full app.</td></tr>
-          <tr><th scope="row">Hushpen C and C Nano</th><td>Cohere Transcribe 2 (Q4_K) and Cohere Transcribe 2 Nano (Q8_0), added on 8 December 2026 with the same 36 clips on the same Mac. Nano went through the same bench program as the other Hushpen models. On 24 December 2026 we ran Nano's 36 clips again with the newest Hushpen build and timed it on the short lengths and on 10 minutes. Its words right and its accent scores are from that day. Hushpen C was timed with the model's own runner, without Hushpen around it.</td></tr>
-          <tr><th scope="row">Other languages</th><td>Added on 9 December 2026. For each language, the first 15 recordings of the FLEURS test set (German, Spanish, French, Japanese, Hindi and English), joined into one file with 1s of silence after each. Hushpen C Nano, P and Turbo ran through the same bench program, language left on Detect, one run each, on a 4 core Arm Linux server CPU. Truth text is FLEURS's own text, scored with jiwer as above. Japanese has no spaces, so it is scored by characters instead of words. Hushpen P does not know Japanese or Hindi, and C Nano does not know Hindi. In English, 10 of the 15 recordings are very quiet (about 60 dB under full level). Hushpen's speech detector used to skip most of them; since 9 December, Hushpen lifts quiet stretches before the detector hears them, and the English numbers are from that build.</td></tr>
-          <tr><th scope="row">Hushpen P Mini</th><td>NVIDIA Parakeet TDT-CTC 110M (Q8_0, converted by mudler for parakeet.cpp), added on 9 December 2026 with the same 36 clips on the same Mac, through the same bench program. English only. Accuracy came out the same on the Mac and on the AMD desktop: 93.8.</td></tr>
-          <tr><th scope="row">FluidVoice 1.6.13</th><td>The installed app's local API: a WAV file sent to POST /v1/transcribe on loopback. Default model, Parakeet TDT v3 (Multilingual).</td></tr>
-          <tr><th scope="row">Handy 0.10.1</th><td>The official Apple silicon release, command line --transcribe-file, built-in transcribe-cpp on Metal. Model Parakeet Unified English 0.6B Q8_0, the first choice in its English catalog.</td></tr>
-          <tr><th scope="row">MacWhisper 15.11</th><td>The free version, through its bundled mw command line tool, with the app hidden. Model Whisper Large v3 Turbo (WhisperKit, Core ML), the model the app recommended for this Mac. Its Parakeet v3 model needs a Pro license. Time is the wall clock of one mw call, model already loaded.</td></tr>
-          <tr><th scope="row">VoiceInk 2.27</th><td>Files added to the app's Transcribe queue in the background, then Start pressed once. Model Whisper Large v3 Turbo from its model list, whisper.cpp engine. Time runs from Start to the saved result, then from one saved result to the next. The model stays loaded, so model load is not in the time. Language left at the app default, Auto.</td></tr>
-          <tr><th scope="row">Buzz 1.4.5</th><td>Its command line with the window hidden: Buzz add --hide-gui, whisper.cpp engine, Whisper Large v3 Turbo with the Core ML encoder. Buzz cannot keep a model loaded this way, so every time includes the app start and model load, about 13s.</td></tr>
-          <tr><th scope="row">Other apps</th><td>Superwhisper, Wispr Flow, Aqua Voice, Willow Voice and Spokenly were not tested in this round. Their own claims are on the results page.</td></tr>
+          <tr><th scope="row"><!--b:version-->Hushpen 2.8.0<!--/b--></th><td>The speech program inside the app, called the same way the app calls it, with the app's default settings and the language on Detect. <!--b:versions--><!--/b-->Time runs from the request until the text is back. Model files: TinyASR English INT4, Parakeet TDT-CTC 110M Q8, Parakeet v3 Q4, Nemotron Unified Q8, Cohere Transcribe 2 Nano Q8, Cohere Transcribe 2 Q4, Whisper Large v3 Turbo Q5, Whisper Small Q5 and Whisper Base Q5.</td></tr>
+          <tr><th scope="row">Other languages</th><td>Added on 9 December 2026. For each language, the first 15 recordings of the FLEURS test set (German, Spanish, French, Japanese, Hindi and English), joined into one file with 1s of silence after each. Hushpen C Nano, P and Turbo ran through Hushpen's own transcribe call, language left on Detect, one run each, on a 4 core Arm Linux server CPU. Truth text is FLEURS's own text, scored with jiwer as above. Japanese has no spaces, so it is scored by characters instead of words. Hushpen P does not know Japanese or Hindi, and C Nano does not know Hindi. In English, 10 of the 15 recordings are very quiet (about 60 dB under full level). Hushpen's speech detector used to skip most of them; since 9 December, Hushpen lifts quiet stretches before the detector hears them, and the English numbers are from that build.</td></tr>
+          <tr><th scope="row">Handy 0.10.3</th><td>Its own command line, --transcribe-file with --repeat. Time is what Handy prints for each run. The first run of each file is dropped. All its model files are Q8.</td></tr>
+          <tr><th scope="row">FluidVoice 1.6.16</th><td>The app's local API. Time runs from the request until the text is back.</td></tr>
+          <tr><th scope="row">TypeWhisper 1.9.2</th><td>The app's local API with its Parakeet plug-in. Time runs from the request until the text is back.</td></tr>
+          <tr><th scope="row">OpenSuperWhisper 0.1.0</th><td>Files put in the app's own list. Time runs from one saved result to the next, so its file handling is inside.</td></tr>
+          <tr><th scope="row">OpenWhispr 1.12.8</th><td>The two speech programs that come with the app, started with the app's own settings. Files over 5 minutes are cut into parts, as the app does it.</td></tr>
+          <tr><th scope="row">Vibe 3.4.0</th><td>The speech program that comes with the app, with the app's default settings: English, 4 threads, beam search 5.</td></tr>
+          <tr><th scope="row">Buzz 1.4.5</th><td>Its command line with the window hidden. Time is Buzz's own start and end time of each task, and the model load is inside. Starting the command takes about 14s more, and that is not inside.</td></tr>
+          <tr><th scope="row">Apple</th><td>SpeechTranscriber and DictationTranscriber, the speech engines of macOS 27.3.1, through a small program of ours. Time runs from giving the file until the last text is back.</td></tr>
+          <tr><th scope="row">No internet</th><td>The other apps ran one at a time in a closed space with no internet and an empty home folder. Hushpen ran outside it. Inside it, Hushpen P was 1.4% to 3.9% quicker, so it did not slow the other apps down.</td></tr>
         </tbody>
       </table>
     </div>
@@ -91,13 +93,15 @@
     <section aria-labelledby="m2">
       <h2 id="m2"><span>2</span>How we kept it fair</h2>
       <ol class="paper-list">
-        <li><b>Same clips for every app.</b> Every setup got the same 37 WAV files, 16 kHz mono, cut once by a script. No app saw a different copy.</li>
+        <li><b>Same clips for every app.</b> Every app got the same WAV files, 16 kHz mono, cut once by a script. No app saw a different copy.</li>
         <li><b>Default settings.</b> No custom words, no prompt and no language hint beyond each app's default.</li>
+        <li><b>The same rule for every app in the charts.</b> We keep the models with at least 90% of the words right in talks. Of those, the charts show the ones that no other model of the same app beats on both speed and accuracy, or only the quickest one. The full table has every model.</li>
         <li><b>Nothing tuned on the test clips.</b> The clips were picked by fixed rules (about 1 minute into each talk, whole caption lines, no laughter or applause) before any app ran. No setting was changed after we saw a score.</li>
         <li><b>No best-of picks.</b> Accuracy is one run per clip, scored as it came out.</li>
-        <li><b>Warm model, load time left out.</b> The model is loaded before the clock starts. Load time is measured on its own and not added to the speed numbers.</li>
-        <li><b>Median of 3 runs.</b> Each speed number is the middle of 3 runs on the same file, so one slow run does not change the result.</li>
-        <li><b>One scoring path.</b> Every transcript and every caption goes through the same text normalizer and the same word error rate code.</li>
+        <li><b>Warm model, load time left out.</b> The model is loaded before the clock starts, for every app except Buzz.</li>
+        <li><b>Middle run, never the best.</b> Each speed number is the middle of 5 or 3 runs on the same file, so one slow run does not change the result.</li>
+        <li><b>Ratios rounded down.</b> When we say that Hushpen is 1.5x faster than an app, it is at least 1.5x faster on 5, 10 and 30 minutes.</li>
+        <li><b>One scoring path.</b> Every transcript and every right text goes through the same text normalizer and the same word error rate code.</li>
       </ol>
     </section>
     <section aria-labelledby="m3">
@@ -105,9 +109,9 @@
       <p>It all comes down to one question: of the words the speaker said, how many did the app get right?</p>
       <ol class="paper-list">
         <li><b>Normalize both sides.</b> The Whisper English text normalizer makes text lowercase, removes punctuation, writes numbers and spellings the same way, and removes fillers such as "um".</li>
-        <li><b>Word error rate.</b> jiwer counts the words that were swapped, dropped or added, over all clips together, and divides by the number of caption words.</li>
+        <li><b>Word error rate.</b> jiwer counts the words that were swapped, dropped or added, over all clips together, and divides by the number of words in the right text. Talks and books are counted apart.</li>
         <li><b>Words right.</b> 100 minus the word error rate. 95 words right means about 5 mistakes in every 100 words.</li>
-        <li><b>Speed.</b> Seconds to write out one minute of audio, from a 1 minute file. The speed files are the clips joined into one recording, then cut to 5s,15s,30s,1 min, 2 min and 5 min, and looped to 10 and 30 min.</li>
+        <li><b>Speed.</b> Seconds to write out a file of 5s, 15s, 30s, 1 min, 2 min, 5 min, 10 min and 30 min. The speed files are the talk clips joined into one recording and cut to length. The 10 and 30 minute files repeat the 5 minute file.</li>
       </ol>
     </section>
     <section aria-labelledby="m4">
@@ -116,35 +120,62 @@
     <div class="cp-tbl num">
       <table>
         <caption class="sr">Words right and speed for each setup</caption>
-        <thead><tr><th scope="col">Setup</th><th scope="col">Words right out of 100</th><th scope="col">Text appears after you stop talking</th><th scope="col">Write out a 1 minute recording</th></tr></thead>
+        <!--b:method--><thead><tr><th scope="col">App and model</th><th scope="col">Words right, talks</th><th scope="col">Words right, books</th><th scope="col">1 minute of talk</th><th scope="col">30 minutes of talk</th></tr></thead>
         <tbody>
-          <tr><th scope="row"><span class="">Buzz 1.4.5</span><small>Whisper Large v3 Turbo</small></th><td data-l="Words right out of 100">95.1</td><td data-l="Text appears after you stop talking"><span class="bx-gap">N/A</span></td><td data-l="Write out a 1 minute recording">15.36s</td></tr>
-          <tr class="us"><th scope="row"><span class="us">Hushpen</span><small>Whisper Large v3 Turbo Q5</small></th><td data-l="Words right out of 100">95.0</td><td data-l="Text appears after you stop talking">1.69s<small>1.68-1.69s, 3 runs</small></td><td data-l="Write out a 1 minute recording">2.76s</td></tr>
-          <tr><th scope="row"><span class="">MacWhisper 15.11</span><small>Whisper Large v3 Turbo</small></th><td data-l="Words right out of 100">95.0</td><td data-l="Text appears after you stop talking"><span class="bx-gap">N/A</span></td><td data-l="Write out a 1 minute recording">4.95s</td></tr>
-          <tr><th scope="row"><span class="">Handy 0.10.1</span><small>Parakeet Unified English 0.6B Q8</small></th><td data-l="Words right out of 100">94.7</td><td data-l="Text appears after you stop talking"><span class="bx-gap">N/A</span></td><td data-l="Write out a 1 minute recording">0.50s</td></tr>
-          <tr class="us"><th scope="row"><span class="us">Hushpen</span><small>Cohere Transcribe 2 Q4_K</small></th><td data-l="Words right out of 100">94.6</td><td data-l="Text appears after you stop talking"><span class="bx-gap">N/A</span></td><td data-l="Write out a 1 minute recording">1.14s</td></tr>
-          <tr class="us"><th scope="row"><span class="us">Hushpen</span><small>Nemotron Unified ASR 0.6B Q8</small></th><td data-l="Words right out of 100">94.5</td><td data-l="Text appears after you stop talking">0.30s<small>0.29-0.33s, 3 runs</small></td><td data-l="Write out a 1 minute recording">0.80s</td></tr>
-          <tr class="us"><th scope="row"><span class="us">Hushpen</span><small>Cohere Transcribe 2 Nano Q8_0</small></th><td data-l="Words right out of 100">94.2</td><td data-l="Text appears after you stop talking"><span class="bx-gap">N/A</span></td><td data-l="Write out a 1 minute recording">0.69s</td></tr>
-          <tr class="us"><th scope="row"><span class="us">Hushpen</span><small>Parakeet TDT-CTC 110M Q8_0</small></th><td data-l="Words right out of 100">93.8</td><td data-l="Text appears after you stop talking"><span class="bx-gap">N/A</span></td><td data-l="Write out a 1 minute recording">0.42s</td></tr>
-          <tr class="us"><th scope="row"><span class="us">Hushpen</span><small>Parakeet v3 Q4</small></th><td data-l="Words right out of 100">93.6</td><td data-l="Text appears after you stop talking">0.48s<small>0.46-0.51s, 3 runs</small></td><td data-l="Write out a 1 minute recording">0.57s</td></tr>
-          <tr><th scope="row"><span class="">FluidVoice 1.6.13</span><small>Parakeet TDT v3</small></th><td data-l="Words right out of 100">93.5</td><td data-l="Text appears after you stop talking"><span class="bx-gap">N/A</span></td><td data-l="Write out a 1 minute recording">0.37s</td></tr>
-          <tr><th scope="row"><span class="">VoiceInk 2.27</span><small>Whisper Large v3 Turbo</small></th><td data-l="Words right out of 100">92.1</td><td data-l="Text appears after you stop talking"><span class="bx-gap">N/A</span></td><td data-l="Write out a 1 minute recording">4.34s</td></tr>
-          <tr class="us"><th scope="row"><span class="us">Hushpen</span><small>Whisper Small Q5</small></th><td data-l="Words right out of 100">75.4</td><td data-l="Text appears after you stop talking"><span class="bx-gap">N/A</span></td><td data-l="Write out a 1 minute recording">1.51s</td></tr>
-          <tr class="us"><th scope="row"><span class="us">Hushpen</span><small>Whisper Base Q5</small></th><td data-l="Words right out of 100">71.5</td><td data-l="Text appears after you stop talking"><span class="bx-gap">N/A</span></td><td data-l="Write out a 1 minute recording">0.66s</td></tr>
-        </tbody>
+          <tr><th scope="row">Buzz<small>Whisper Large v3 Turbo</small></th><td data-l="Words right, talks">95.1</td><td data-l="Words right, books">98.4</td><td data-l="1 minute of talk">8.73 s</td><td data-l="30 minutes of talk">62.1 s</td></tr>
+          <tr><th scope="row">FluidVoice<small>Whisper Large v3 Turbo</small></th><td data-l="Words right, talks">95.1</td><td data-l="Words right, books">97.8</td><td data-l="1 minute of talk">1.88 s</td><td data-l="30 minutes of talk">42.0 s</td></tr>
+          <tr><th scope="row">Handy<small>Whisper Large v3 Turbo</small></th><td data-l="Words right, talks">95.1</td><td data-l="Words right, books">97.7</td><td data-l="1 minute of talk">1.89 s</td><td data-l="30 minutes of talk">41.9 s</td></tr>
+          <tr><th scope="row">OpenWhispr<small>Whisper Large v3 Turbo</small></th><td data-l="Words right, talks">95.0</td><td data-l="Words right, books">97.8</td><td data-l="1 minute of talk">2.38 s</td><td data-l="30 minutes of talk">44.1 s</td></tr>
+          <tr><th scope="row">Vibe<small>Whisper Large v3 Turbo</small></th><td data-l="Words right, talks">94.8</td><td data-l="Words right, books">97.5</td><td data-l="1 minute of talk">2.84 s</td><td data-l="30 minutes of talk">76.8 s</td></tr>
+          <tr><th scope="row">OpenSuperWhisper<small>Whisper Large v3 Turbo</small></th><td data-l="Words right, talks">94.7</td><td data-l="Words right, books">96.2</td><td data-l="1 minute of talk">1.57 s</td><td data-l="30 minutes of talk">67.8 s</td></tr>
+          <tr><th scope="row">Handy<small>Parakeet Unified 0.6B</small></th><td data-l="Words right, talks">94.7</td><td data-l="Words right, books">98.7</td><td data-l="1 minute of talk">0.44 s</td><td data-l="30 minutes of talk">Not finished</td></tr>
+          <tr class="us"><th scope="row">Hushpen C<small>Cohere Transcribe 2</small></th><td data-l="Words right, talks">94.6</td><td data-l="Words right, books">99.2</td><td data-l="1 minute of talk">1.32 s</td><td data-l="30 minutes of talk">39.7 s</td></tr>
+          <tr><th scope="row">Handy<small>Parakeet v3</small></th><td data-l="Words right, talks">94.6</td><td data-l="Words right, books">99.0</td><td data-l="1 minute of talk">0.47 s</td><td data-l="30 minutes of talk">13.4 s</td></tr>
+          <tr><th scope="row">OpenWhispr<small>Ribbon 1</small></th><td data-l="Words right, talks">94.5</td><td data-l="Words right, books">98.3</td><td data-l="1 minute of talk">1.39 s</td><td data-l="30 minutes of talk">38.4 s</td></tr>
+          <tr class="us"><th scope="row">Hushpen N<small>Nemotron Unified</small></th><td data-l="Words right, talks">94.5</td><td data-l="Words right, books">98.9</td><td data-l="1 minute of talk">0.77 s</td><td data-l="30 minutes of talk">22.2 s</td></tr>
+          <tr><th scope="row">Handy<small>Cohere Transcribe 2 Nano</small></th><td data-l="Words right, talks">94.3</td><td data-l="Words right, books">98.9</td><td data-l="1 minute of talk">0.44 s</td><td data-l="30 minutes of talk">11.7 s</td></tr>
+          <tr><th scope="row">Vibe<small>Parakeet v3</small></th><td data-l="Words right, talks">94.3</td><td data-l="Words right, books">98.9</td><td data-l="1 minute of talk">0.80 s</td><td data-l="30 minutes of talk">22.6 s</td></tr>
+          <tr class="us"><th scope="row">Hushpen C Nano<small>Cohere Transcribe 2 Nano</small></th><td data-l="Words right, talks">94.2</td><td data-l="Words right, books">98.9</td><td data-l="1 minute of talk">0.66 s</td><td data-l="30 minutes of talk">18.8 s</td></tr>
+          <tr><th scope="row">Handy<small>Parakeet TDT-CTC 110M</small></th><td data-l="Words right, talks">94.0</td><td data-l="Words right, books">97.2</td><td data-l="1 minute of talk">0.21 s</td><td data-l="30 minutes of talk">6.07 s</td></tr>
+          <tr class="us"><th scope="row">Hushpen P Mini<small>Parakeet TDT-CTC 110M</small></th><td data-l="Words right, talks">93.9</td><td data-l="Words right, books">97.1</td><td data-l="1 minute of talk">0.39 s</td><td data-l="30 minutes of talk">11.7 s</td></tr>
+          <tr><th scope="row">TypeWhisper<small>Parakeet v3</small></th><td data-l="Words right, talks">93.7</td><td data-l="Words right, books">89.4</td><td data-l="1 minute of talk">0.47 s</td><td data-l="30 minutes of talk">14.0 s</td></tr>
+          <tr><th scope="row">OpenWhispr<small>Parakeet v3</small></th><td data-l="Words right, talks">93.6</td><td data-l="Words right, books">95.0</td><td data-l="1 minute of talk">0.28 s</td><td data-l="30 minutes of talk">8.87 s</td></tr>
+          <tr class="us"><th scope="row">Hushpen P<small>Parakeet v3</small></th><td data-l="Words right, talks">93.5</td><td data-l="Words right, books">99.3</td><td data-l="1 minute of talk">0.60 s</td><td data-l="30 minutes of talk">17.8 s</td></tr>
+          <tr><th scope="row">FluidVoice<small>Parakeet v3</small></th><td data-l="Words right, talks">93.5</td><td data-l="Words right, books">86.7</td><td data-l="1 minute of talk">0.33 s</td><td data-l="30 minutes of talk">7.85 s</td></tr>
+          <tr><th scope="row">OpenSuperWhisper<small>Parakeet v3</small></th><td data-l="Words right, talks">93.5</td><td data-l="Words right, books">86.5</td><td data-l="1 minute of talk">0.30 s</td><td data-l="30 minutes of talk">7.72 s</td></tr>
+          <tr class="us"><th scope="row">Hushpen Turbo<small>Whisper Large v3 Turbo</small></th><td data-l="Words right, talks">92.3</td><td data-l="Words right, books">98.0</td><td data-l="1 minute of talk">2.75 s</td><td data-l="30 minutes of talk">67.6 s</td></tr>
+          <tr><th scope="row">Apple<small>SpeechTranscriber</small></th><td data-l="Words right, talks">92.1</td><td data-l="Words right, books">97.3</td><td data-l="1 minute of talk">0.74 s</td><td data-l="30 minutes of talk">18.4 s</td></tr>
+          <tr class="us"><th scope="row">Hushpen TinyASR<small>Telegram TinyASR</small></th><td data-l="Words right, talks">91.7</td><td data-l="Words right, books">93.0</td><td data-l="1 minute of talk">0.63 s</td><td data-l="30 minutes of talk">25.4 s</td></tr>
+          <tr><th scope="row">Apple<small>DictationTranscriber</small></th><td data-l="Words right, talks">88.5</td><td data-l="Words right, books">92.9</td><td data-l="1 minute of talk">2.57 s</td><td data-l="30 minutes of talk">60.6 s</td></tr>
+          <tr class="us"><th scope="row">Hushpen Small<small>Whisper Small</small></th><td data-l="Words right, talks">76.4</td><td data-l="Words right, books">96.6</td><td data-l="1 minute of talk">1.46 s</td><td data-l="30 minutes of talk">36.6 s</td></tr>
+          <tr class="us"><th scope="row">Hushpen Base<small>Whisper Base</small></th><td data-l="Words right, talks">76.1</td><td data-l="Words right, books">95.7</td><td data-l="1 minute of talk">0.66 s</td><td data-l="30 minutes of talk">17.3 s</td></tr>
+          <tr><th scope="row">Buzz<small>Whisper Tiny</small></th><td data-l="Words right, talks">68.5</td><td data-l="Words right, books">93.8</td><td data-l="1 minute of talk">6.62 s</td><td data-l="30 minutes of talk">27.1 s</td></tr>
+        </tbody><!--/b-->
       </table>
     </div>
     </section>
     <section aria-labelledby="m5">
       <h2 id="m5"><span>5</span>What this test can't tell you</h2>
       <ul class="paper-list">
-        <li><b>Paid apps were not tested.</b> Superwhisper, Wispr Flow, Aqua Voice, Willow Voice and Spokenly have no numbers here.</li>
+        <li><b>The same model is not the same file.</b> Each app brings its own file of a model, with its own precision. For example, Parakeet v3 is Q4 in Hushpen and Q8 in Handy, and Whisper Large v3 Turbo is Q5 in Hushpen and Q8 in Handy. That changes speed and sometimes a few words.</li>
+        <li><b>One book recording is missing words in four apps.</b> With Parakeet v3, FluidVoice, OpenSuperWhisper, TypeWhisper and OpenWhispr left out 28 to 99 of the 161 words of one book clip. That is a large part of their lower score for books. Each clip ran once.</li>
+        <li><b>One time is missing.</b> We ended the 30 minute run of Handy with Parakeet Unified 0.6B twice, because the Mac ran low on memory. Handy itself used 1.2 GB.</li>
+        <li><b>Detect can pick the wrong language.</b> With the language on Detect, Hushpen Small and Base each wrote 6 of the 36 talk clips in another language, and Hushpen Turbo wrote 1 in Japanese. Those clips count as wrong.</li>
+        <li><b>The wait after you stop talking is not in this test.</b> The times are for recordings, not for live dictation.</li>
         <li><b>The captions skip some words.</b> TED captions leave out some "uh"s and repeated words, so every setup loses a few points for words the speaker really said.</li>
-        <li><b>Each app is timed at its own edge.</b> Hushpen time is its transcribe call. FluidVoice time runs from sending the file to its local API to getting the text back. Handy time is the inference time its command line tool reports.</li>
-        <li><b>Only Hushpen was timed from when you stop talking.</b> The other apps have no end to end time here. Their speed is the time to write out a file.</li>
+        <li><b>Each app is timed in its own way.</b> The apps do not offer one common way in, so the clock starts and stops at slightly different points. The setup table says where for each app.</li>
         <li><b>One machine.</b> All Mac numbers come from one Apple M4 Pro with 24 GB. Other Macs will be faster or slower.</li>
         <li><b>The part by part wait comes from a slower computer.</b> We played the joined clips into Hushpen at real speed, as a microphone would, and timed from the end of the talk until the text came back. Before is the same recording written out whole after the end. This ran on a Linux PC with a 4-core CPU and no GPU, one run each, not on the Mac.</li>
         <li><b>Hushpen N has two paths.</b> When you dictate, its live text engine writes the text while you speak. A recording file runs through the transcribe call. Its words right and file speeds come from the transcribe call.</li>
+      </ul>
+      <p>These apps are not in the test:</p>
+      <ul class="paper-list">
+        <li><b>MacWhisper.</b> Version 16.5 did not find its model files when we started it without internet.</li>
+        <li><b>Superwhisper.</b> Transcribing a file needs its paid plan.</li>
+        <li><b>VoiceInk and Voicetypr.</b> They store data in the Keychain of the Mac, and we gave no app access to it.</li>
+        <li><b>Hex and Whispering.</b> Hex takes speech only from the microphone, and Whispering takes files only through its window.</li>
+        <li><b>Wispr Flow, Aqua Voice and Willow.</b> They work in the cloud and need an account.</li>
+        <li><b>Spokenly.</b> We did not look at it.</li>
       </ul>
     </section>
     <section aria-labelledby="m6">

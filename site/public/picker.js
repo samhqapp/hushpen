@@ -1,19 +1,22 @@
 // "Which model should you use?" on the home page and the Benchmarks page. Three answers pick one Hushpen model, and a click on the chart picks one by hand.
-// D.picker(el, params, helpers), the same contract as demos.js. The numbers come from benchmarks.html and charts.js.
+// D.picker(el, params, helpers), the same contract as demos.js. The numbers come from bench.js.
 (() => {
-  const D = window.DEMOS ??= {}, LEN = [5, 15, 30, 60, 120, 300, 600, 1800], full = (n) => Object.fromEntries(window.BENCH.apps.find((a) => a.n === 'Hushpen ' + n).t.map((t, i) => [LEN[i], t]));
+  const D = window.DEMOS ??= {}, LEN = [5, 15, 30, 60, 120, 300, 600, 1800];
   const EU = ['English', 'German', 'Spanish', 'French'], LANG = [...EU, 'Japanese'];
-  // t: seconds for each length we timed. right: words right in %, by language. ram: memory at its peak in MB, from the model list in the app.
-  const M = () => [
-    { id: 'P Mini', by: 'Parakeet TDT-CTC 110M', right: { English: 93.8 }, t: { 60: .42, 1800: 11.6 }, ram: 490, knows: ['English'], side: 'r' },
-    { id: 'P', by: 'Parakeet v3', right: { English: 93.6, German: 96.6, Spanish: 97.2, French: 91.1 }, t: full('P'), ram: 685, knows: EU, side: 'l' },
-    { id: 'C Nano', by: 'Cohere Transcribe 2 Nano', right: { English: 94.2, German: 97.9, Spanish: 97.8, French: 92.9, Japanese: 93.7 }, t: full('C Nano'), ram: 1155, knows: LANG, side: 'l' },
-    { id: 'N', by: 'Nemotron Unified', right: { English: 94.5 }, t: full('N'), ram: 1320, knows: EU, side: 'r' },
-    { id: 'C', by: 'Cohere Transcribe 2', right: { English: 94.6 }, t: { 60: 1.14, 1800: 26.1 }, ram: 1995, knows: LANG, side: 'l' },
-    { id: 'Turbo', by: 'Whisper Large v3 Turbo', right: { English: 95, German: 91.8, Spanish: 88.5, French: 88.6, Japanese: 84.9 }, t: full('Turbo'), ram: 970, knows: LANG, side: 'r' },
-    { id: 'Small', by: 'Whisper Small', right: { English: 75.4 }, t: { 60: 1.51, 1800: 34.5 }, ram: 580, knows: LANG, side: 'r' },
-    { id: 'Base', by: 'Whisper Base', right: { English: 71.5 }, t: { 60: .66, 1800: 16.1 }, ram: 380, knows: LANG, side: 'r' },
-  ];
+  // Languages each model knows, the side of its label, and words right in % for the other languages on the Benchmarks page.
+  const MORE = {
+    'P Mini': { knows: ['English'], side: 'r' },
+    P: { knows: EU, side: 'r', right: { German: 96.6, Spanish: 97.2, French: 91.1 } },
+    TinyASR: { knows: ['English'], side: 'r' },
+    'C Nano': { knows: LANG, side: 'r', right: { German: 97.9, Spanish: 97.8, French: 92.9, Japanese: 93.7 } },
+    N: { knows: EU, side: 'l' },
+    C: { knows: LANG, side: 'l' },
+    Turbo: { knows: LANG, side: 'r', right: { German: 91.8, Spanish: 88.5, French: 88.6, Japanese: 84.9 } },
+    Small: { knows: LANG, side: 'r' },
+    Base: { knows: LANG, side: 'r' },
+  };
+  // t: seconds for each length we timed. right: words right in %, by language. ram: the most memory in MB during the test. All from bench.js.
+  const M = () => window.BENCH.apps.filter((a) => a.us).map((a) => ({ id: a.id, by: a.m, t: Object.fromEntries(a.t.map((t, i) => [LEN[i], t])), ram: a.ram, ...MORE[a.id], right: { English: a.acc, ...MORE[a.id].right } }));
   // The bar runs from 10 seconds to 30 minutes, and equal steps multiply the time, so short talk has room too.
   // The bar itself is smooth, the time beside it moves in round steps. Both ends are open: about 10 seconds, and 30 minutes or more.
   const STEPS = [10, 15, 20, 30, 45, 60, 120, 180, 300, 600, 900, 1200, 1800], secs = (v) => { const s = 10 * 180 ** (v / 100); return STEPS.reduce((a, b) => Math.abs(Math.log(b / s)) < Math.abs(Math.log(a / s)) ? b : a); };
@@ -28,14 +31,16 @@
   const LOW = 700; // MB a model may use when you worry about RAM
 
   D.picker = (el) => {
-    const models = M(), S = { goal: 1, ram: 0, v: 28, lang: 'English', own: null }, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const models = M(), acc = models.map((m) => m.right.English), t1 = models.map((m) => m.t[60]), up = acc.filter((a) => a > 90), down = acc.filter((a) => a <= 90);
+    const hi = [Math.max(...up), Math.max(...down)], lo = [Math.min(...up), Math.min(...down, hi[1] - 1)], fast = Math.min(...t1), slow = Math.max(...t1); // the edges of the chart
+    const S ={ goal: 1, ram: 0, v: 28, lang: 'English', own: null }, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const seg = (k, label, items) => `<div><h3 id="pk-${k}">${label}</h3><div class="seg" role="group" aria-labelledby="pk-${k}" data-k="${k}">${items.map((t, i) => `<button type="button" data-v="${i}">${t}</button>`).join('')}</div></div>`;
     const tick = [10, 30, 60, 300, 600, 1800].map((s) => `<span style="left:${(Math.log(s / 10) / Math.log(180) * 100).toFixed(1)}%">${s === 10 || s === 1800 ? step(s) : short(s)}</span>`).join('');
     el.innerHTML = `<div class="pk-q">${seg('goal', 'What matters more?', ['Speed', 'Balanced', 'Accuracy'])}${seg('ram', 'Do you worry about RAM?', ['No', 'Yes'])}
       <div class="pk-t"><div class="pk-th"><h3 id="pk-time">On average, how long do you talk?</h3><b></b></div><div class="lq"><i class="lq-2"></i><i class="lq-f"></i><i class="lq-1"></i><i class="lq-a lq-l"></i><i class="lq-a lq-r"></i><input type="range" min="0" max="100" step="any" aria-labelledby="pk-time"></div><div class="lq-k" aria-hidden="true">${tick}</div></div></div>
-      <div class="pk-b"><div class="pk-c"><canvas aria-hidden="true"></canvas><span class="pk-y">Accuracy</span><span class="pk-x">Speed</span>${[95, 94, 75].map((y) => `<span class="pk-g" data-y="${y}">${y}%</span>`).join('')}${models.map((m, i) => `<button type="button" class="pk-m pk-${m.side}" data-i="${i}" aria-label="Hushpen ${m.id}"><i></i><span>${m.id}</span></button>`).join('')}</div>
+      <div class="pk-b"><div class="pk-c"><canvas aria-hidden="true"></canvas><span class="pk-y">Accuracy</span><span class="pk-x">Speed</span>${[94, 92, Math.floor(hi[1])].map((y) => `<span class="pk-g" data-y="${y}">${y}%</span>`).join('')}${models.map((m, i) => `<button type="button" class="pk-m pk-${m.side}" data-i="${i}" aria-label="Hushpen ${m.id}"><i></i><span>${m.id}</span></button>`).join('')}</div>
       <div class="pk-a"><label>For <select aria-label="Language you dictate in">${LANG.map((l) => `<option>${l}</option>`).join('')}</select></label><div aria-live="polite"><h3></h3><p class="pk-by"></p></div>
-        <dl><div><dt>Words right</dt><dd></dd></div><div><dt></dt><dd></dd></div><div><dt>Memory in use</dt><dd></dd></div></dl><p class="pk-2"></p></div></div>`;
+        <dl><div><dt>Words right</dt><dd></dd></div><div><dt></dt><dd></dd></div><div><dt>Most memory in use</dt><dd></dd></div></dl><p class="pk-2"></p></div></div>`;
     const $ = (q) => el.querySelector(q), $$ = (q) => [...el.querySelectorAll(q)], box = $('.pk-c'), cv = $('canvas'), bar = $('.lq'), range = $('input'), dots = $$('.pk-m'), dd = $$('dd'), dt = $$('dt');
 
     // Speed counts more for long talk, because there you wait longer. Models far below the best score come last.
@@ -50,10 +55,17 @@
     // The models never move: right is quicker (1 minute of talk), up is more accurate. Small and Base sit under a cut, far below the rest.
     let G = null, now = null, tone = calm ? 1 : 0;
     const place = () => {
-      const W = box.clientWidth, H = box.clientHeight; if (!W) return; const slim = W < 460, L = 50, R = slim ? 58 : 84, cut = H - 116, X = (m) => L + 44 + (W - L - 44 - R) * (1 - Math.log(m.t[60] / .42) / Math.log(2.76 / .42));
-      const Y = (a) => a > 90 ? 48 + (95 - a) / 1.4 * (cut - 100) : cut + 24 + (75.4 - a) / 3.9 * 38;
+      const W = box.clientWidth, H = box.clientHeight; if (!W) return; const slim = W < 460, L = 50, R = slim ? 58 : 84, cut = H - 116, X = (m) => L + 44 + (W - L - 44 - R) * (1 - Math.log(m.t[60] / fast) / Math.log(slow / fast));
+      const Y = (a) => a > 90 ? 48 + (hi[0] - a) / (hi[0] - lo[0]) * (cut - 100) : cut + 24 + (hi[1] - a) / (hi[1] - lo[1]) * 38;
       G = { W, H, L, cut, rx: slim ? 74 : 104, ry: slim ? 60 : 76, p: models.map((m) => [X(m), Y(m.right.English)]) };
       dots.forEach((b, i) => { b.style.left = G.p[i][0] + 'px'; b.style.top = G.p[i][1] + 'px'; }); $$('.pk-g').forEach((g) => { g.style.top = Y(+g.dataset.y) + 'px'; });
+      // A name goes to its usual side, or to the first side where it touches no dot and no other name.
+      const used = G.p.map(([x, y]) => [x - 11, y - 11, x + 11, y + 11]);
+      dots.forEach((b, i) => {
+        const [x, y] = G.p[i], w = b.querySelector('span').offsetWidth + 4, side = { r: [x + 12, y - 10, x + w, y + 10], l: [x - w, y - 10, x - 12, y + 10], up: [x - w / 2 + 10, y - 32, x + w / 2 - 10, y - 12], dn: [x - w / 2 + 10, y + 12, x + w / 2 - 10, y + 32] };
+        const open = [models[i].side, 'r', 'l', 'up', 'dn'].find((k) => side[k][0] > L && side[k][2] <= W && !used.some((u) => side[k][0] < u[2] && side[k][2] > u[0] && side[k][1] < u[3] && side[k][3] > u[1])) ?? models[i].side;
+        used.push(side[open]); for (const k in side) b.classList.toggle('pk-' + k, k === open);
+      });
       const d = Math.min(2, devicePixelRatio); cv.width = Math.round(W * d); cv.height = Math.round(H * d); cv.getContext('2d').setTransform(d, 0, 0, d, 0, 0);
     };
     // The dots behind the models: one green region that travels to your model.
@@ -76,7 +88,7 @@
       dots.forEach((b, i) => { const x = models[i], no = !x.knows.includes(S.lang); b.disabled = no; b.setAttribute('aria-pressed', String(x === m)); b.classList.toggle('dim', no || (!!S.ram && x.ram >= LOW && x !== m)); });
       if (m !== shown) { const first = !shown; shown = m; $('.pk-a h3').textContent = 'Hushpen ' + m.id; $('.pk-by').textContent = m.by; if (!first && !calm) $('.pk-a h3').parentElement.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.22,.8,.24,1)' }); }
       $('.pk-y').textContent = S.lang === 'English' ? 'Accuracy' : 'Accuracy in English'; // the models keep their place, so the axis says which test it shows
-      const t = m.t[len]; dd[0].textContent = m.right[S.lang] ? m.right[S.lang].toFixed(1) + '%' : 'Not tested'; dt[1].textContent = `Time for ${say(len)} of talk`; dd[1].textContent = (t < 10 ? t.toFixed(2) : t.toFixed(1)) + ' s'; dd[2].textContent = m.ram < 995 ? m.ram + ' MB' : (m.ram / 1000).toFixed(1) + ' GB';
+      const t = m.t[len]; dd[0].textContent = m.right[S.lang] ? m.right[S.lang].toFixed(1) + '%' : 'Not tested'; dt[1].textContent = `Time for ${say(len)} of talk`; dd[1].textContent = (t < 10 ? t.toFixed(2) : t.toFixed(1)) + ' s'; dd[2].textContent = m.ram < 995 ? Math.round(m.ram / 10) * 10 + ' MB' : (m.ram / 1000).toFixed(1) + ' GB';
       $('.pk-2').textContent = !next ? '' : m === r[0] ? `Second choice: Hushpen ${next.id}` : `Best for your answers: Hushpen ${r[0].id}`;
       if (calm) paint(0);
     };
