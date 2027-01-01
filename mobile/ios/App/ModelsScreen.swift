@@ -212,7 +212,8 @@ private struct PackRow: View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.packName)
-                if let languages = model.languages[entry.id], !languages.isEmpty { Text(languages.joined(separator: ", ")).font(.subheadline).foregroundStyle(.secondary) }
+                // Many packs are named after their only language, which needs no second line.
+                if let languages = model.languages[entry.id], !languages.isEmpty, languages != [entry.packName] { Text(languages.joined(separator: ", ")).font(.subheadline).foregroundStyle(.secondary) }
                 Text(line).font(.footnote).monospacedDigit().foregroundStyle(entry.status == .damaged ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
             }
             Spacer(minLength: 8)

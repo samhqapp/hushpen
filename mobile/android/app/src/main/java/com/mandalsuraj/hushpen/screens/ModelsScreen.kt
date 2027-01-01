@@ -230,12 +230,13 @@ private fun PacksSheet(packs: List<Model>, selected: String, work: ModelWork, on
 private fun PackRow(entry: Model, selected: String, work: ModelWork) {
     val ios = LocalIos.current
     val now = doing(entry, selected, work)
-    val languages = remember(entry.id) { work.model.languages(entry.id).joinToString(", ") }
+    // Many packs are named after their only language, which needs no second line.
+    val languages = remember(entry.id) { work.model.languages(entry.id).joinToString(", ").takeIf { it.isNotEmpty() && it != packName(entry) } }
     val anchor = remember { Anchor() }
     var asking by remember { mutableStateOf(false) }
     ListRow(
         packName(entry), Modifier.testTag("packs.${entry.id}").then(if (now.ready && !now.inUse) Modifier.clickable(role = Role.Button) { work.model.select(entry.id) } else Modifier),
-        detail = languages.ifEmpty { null },
+        detail = languages,
         below = { Fact(now.news ?: if (entry.recommended) "${sizeLabel(entry.bytes)} \u00B7 Recommended" else sizeLabel(entry.bytes), if (now.broken) ios.red else ios.secondary, Modifier.padding(top = 2.dp)) },
     ) {
         Spacer(Modifier.width(12.dp))
