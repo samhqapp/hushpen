@@ -47,6 +47,22 @@ fn gpu_disabled() -> bool {
     std::env::var_os("HUSHPEN_DISABLE_GPU").is_some_and(|value| !value.is_empty() && value != "0")
 }
 
+// S1-mini needs about 220 MiB beyond its file size on the RX 570. Leave room
+// for the context and scratch buffers. An undersized Vulkan buffer can abort
+// ggml on the first decode even after the model and context both loaded.
+#[cfg(all(windows, feature = "vulkan"))]
+fn cleanup_fits(spec: &LoadSpec) -> bool {
+    if spec.family != PromptFamily::S1Mini {
+        return true;
+    }
+    let Ok(file) = spec.path.metadata() else {
+        return false;
+    };
+    let (free, block) = pageout::gpu_capacity();
+    let weights = file.len();
+    block as u64 >= weights && free as u64 >= weights.saturating_add(256 * 1024 * 1024)
+}
+
 /// The process-wide llama.cpp backend. Create it once.
 pub struct LlamaRuntime {
     backend: LlamaBackend,
@@ -98,6 +114,10 @@ impl Backend for LlamaRuntime {
         } else {
             0
         };
+        #[cfg(all(windows, feature = "vulkan"))]
+        if layers > 0 && !cleanup_fits(spec) {
+            layers = 0;
+        }
         let load = |layers: u32| {
             pageout::track(&spec.path, || {
                 LlamaModel::load_from_file(
