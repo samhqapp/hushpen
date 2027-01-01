@@ -137,6 +137,9 @@
 
 ### Fixed
 
+- **Parakeet 110M finishes dictation on the first try.** On phones, Windows,
+  Linux and Intel Macs, Hushpen could start the recording over after you stopped
+  speaking, leaving you waiting for the text.
 - **What you say in the practice step of the first steps is kept.** It is in your
   last dictations and in History, as your history setting says. Before, Home
   showed it once and it was in neither list.
