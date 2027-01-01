@@ -165,6 +165,8 @@ pub enum Scene {
     ModelsNoMatch,
     /// Models with S1-mini downloaded: "Ready" sits in the AI model row, with no row of its own.
     ModelsCleanupReady,
+    /// The add-on for long recordings under its model, as a Mac with enough memory shows it.
+    ModelsLongRecordings,
     /// The Hugging Face token sheet, opened by the download of NeuTTS.
     ModelsAccess,
     /// The sheet of the voices made from a recording, over Read aloud.
@@ -453,6 +455,7 @@ impl Scene {
             Scene::ModelsSearch => "models-search".into(),
             Scene::ModelsNoMatch => "models-search-empty".into(),
             Scene::ModelsCleanupReady => "models-cleanup-ready".into(),
+            Scene::ModelsLongRecordings => "models-long-recordings".into(),
             Scene::ModelsAccess => "models-access".into(),
             Scene::Voices(shot) => shot.key().into(),
             Scene::Menu(shot) => format!("menu-{}", shot.key()),
@@ -513,6 +516,7 @@ impl Scene {
             Scene::ModelsSearch,
             Scene::ModelsNoMatch,
             Scene::ModelsCleanupReady,
+            Scene::ModelsLongRecordings,
             Scene::ModelsAccess,
             Scene::About,
             Scene::AboutBottom,
@@ -1499,6 +1503,13 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
         | Scene::ModelsHead
         | Scene::ModelsSearch
         | Scene::ModelsNoMatch => seed_models(&storage),
+        Scene::ModelsLongRecordings => {
+            seed_models(&storage);
+            let model = hushpen_core::catalog::embedded()
+                .whisper(hushpen_core::catalog::SPEECH_DEFAULT)
+                .expect("the model of the add-on in the catalog");
+            seed_speech(&storage, model);
+        }
         Scene::ModelsCleanupReady => {
             seed_models(&storage);
             let catalog = hushpen_core::catalog::embedded();
@@ -1591,6 +1602,8 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                     models::Machine {
                         opener: Rc::new(SystemOpener),
                         speakers: true,
+                        long_recordings: matches!(scene, Scene::ModelsLongRecordings)
+                            .then(|| Arc::new(hushpen_store::parakeet_encoder::start) as _),
                     },
                     models::production_transfer(Arc::clone(&storage.secrets)),
                     models::thread_spawner(),
@@ -2228,6 +2241,11 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
         }
         Scene::Models | Scene::ModelsCleanupReady => {
             open_place(cx, handle, "models");
+            rest_pointer(cx, handle);
+        }
+        Scene::ModelsLongRecordings => {
+            open_place(cx, handle, "models");
+            scroll_by(cx, handle, -300.0);
             rest_pointer(cx, handle);
         }
         Scene::ModelsBottom => {

@@ -1,6 +1,7 @@
 //! The library under test: a data folder in a temp dir, worker jobs queued to run on the test
 //! thread, and an opener that records.
 
+use super::long_recordings::Fetch;
 use super::{Catalog, Machine, Models, Opened, Spawner, Transfer};
 use crate::storage::{self, Storage};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
@@ -66,6 +67,17 @@ pub(crate) fn rig(
     transfer: Arc<Transfer>,
     prepare: impl FnOnce(&Storage),
 ) -> Rig {
+    rig_on(cx, catalog, transfer, None, prepare)
+}
+
+/// As [`rig`], on a computer that gets the add-on for long recordings with `long_recordings`.
+pub(super) fn rig_on(
+    cx: &mut TestAppContext,
+    catalog: &'static Catalog,
+    transfer: Arc<Transfer>,
+    long_recordings: Option<Arc<Fetch>>,
+    prepare: impl FnOnce(&Storage),
+) -> Rig {
     let tmp = tempfile::tempdir().unwrap();
     let storage = Rc::new(storage::open(DataDir::open(tmp.path().join("data")).unwrap()).unwrap());
     prepare(&storage);
@@ -74,6 +86,7 @@ pub(crate) fn rig(
     let machine = Machine {
         opener: opened.clone(),
         speakers: true,
+        long_recordings,
     };
     let models = cx.new(|cx| {
         Models::new(

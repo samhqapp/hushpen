@@ -10,6 +10,7 @@ mod details;
 pub(crate) mod files;
 mod helper;
 mod in_use;
+pub mod long_recordings;
 mod order;
 pub mod packs;
 pub mod panel;
@@ -76,6 +77,8 @@ pub struct Machine {
     pub opener: Rc<dyn Opener>,
     /// Whether this install can run a speaker model. Without it, none is offered.
     pub speakers: bool,
+    /// Gets the add-on for long recordings. Without it, none is offered.
+    pub long_recordings: Option<Arc<long_recordings::Fetch>>,
 }
 
 /// The slots of [`Row::focus`].
@@ -121,6 +124,7 @@ pub struct Models {
     storage: Rc<Storage>,
     opener: Rc<dyn Opener>,
     transfer: Arc<Transfer>,
+    long_recordings: Option<Arc<long_recordings::Fetch>>,
     spawn: Spawner,
     engine: Option<Rc<EngineHost>>,
     events: UnboundedSender<ModelEvent>,
@@ -203,8 +207,13 @@ impl Models {
         sweep_retired_speech(&storage, catalog);
         sweep_retired_voice_files(&storage.data.tts_models_dir());
         let offered = catalog.offered_llm();
+        let add_on = machine
+            .long_recordings
+            .as_ref()
+            .map(|_| long_recordings::entry());
         let rows = speech_order(catalog)
             .into_iter()
+            .chain(&add_on)
             .chain(offered)
             .chain(&catalog.voice)
             .chain(&catalog.voice_extras)
@@ -221,6 +230,7 @@ impl Models {
             storage,
             opener: machine.opener,
             transfer,
+            long_recordings: machine.long_recordings,
             spawn,
             engine,
             events,
@@ -548,6 +558,11 @@ impl Models {
             && done.remove_files
         {
             download.discard();
+            if self.rows[index].entry.kind == ModelKind::SpeechExtra
+                && let Err(error) = files::remove(&self.storage.data, &self.rows[index].entry)
+            {
+                log::warn!("MODELS_CANCEL could not remove {id}: {error}");
+            }
         }
         self.rows[index].updating = false;
         if let Some(state) = done.state {
@@ -686,6 +701,9 @@ impl Models {
     pub fn download(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let index = self.index_or_err(id)?;
         self.rows[index].state.download(id)?;
+        if self.waits_for_its_model(&self.rows[index]) {
+            return Err(self.what_it_waits_for());
+        }
         let entry = self.rows[index].entry.clone();
         if let Some(state) = self.downloads.queue_restart(id, entry.bytes()) {
             self.rows[index].state = state;
@@ -714,6 +732,13 @@ impl Models {
         }
         let number = self.downloads.next_job();
         let total = specs.iter().map(|spec| spec.bytes).sum();
+        // The add-on puts its own files in place, so there is nothing to fetch the usual way.
+        let add_on = self
+            .long_recordings
+            .clone()
+            .filter(|_| entry.kind == ModelKind::SpeechExtra);
+        let specs = if add_on.is_some() { Vec::new() } else { specs };
+        let data = self.storage.data.clone();
         let download = Arc::new(
             files::Download::new(folder, specs, updating)
                 .map_err(|error| format!("cannot prepare model download: {error}"))?,
@@ -733,9 +758,12 @@ impl Models {
                     step,
                 });
             };
-            let result = worker.run(&entry, &*transfer, &mut report, |dir| {
-                voices.check_kokoro(dir)
-            });
+            let result = match add_on {
+                Some(fetch) => long_recordings::run(&*fetch, &data, &worker.cancel, &mut report),
+                None => worker.run(&entry, &*transfer, &mut report, |dir| {
+                    voices.check_kokoro(dir)
+                }),
+            };
             let _ = events.unbounded_send(ModelEvent::Finished {
                 id: model,
                 job: number,
@@ -753,12 +781,16 @@ impl Models {
     }
 
     /// Stops a download. The model shows as not downloaded at once; the worker removes the
-    /// partial file as soon as it sees the flag.
+    /// partial file as soon as it sees the flag. The add-on for long recordings keeps its
+    /// partial files, so the next try goes on from there.
     pub fn cancel(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let index = self.index_or_err(id)?;
         self.rows[index].state = self.downloads.cancel(id)?;
         if let Some(download) = self.cancels.get(id) {
             download.cancel.store(true, Ordering::Relaxed);
+        }
+        if self.rows[index].entry.kind == ModelKind::SpeechExtra {
+            hushpen_store::parakeet_encoder::cancel(&self.storage.data);
         }
         self.storage.voice_models.set_updating(id, false);
         self.rows[index].updating = false;
@@ -769,15 +801,18 @@ impl Models {
     }
 
     /// Deletes the files and their stamps. Deleting the default speech model makes another
-    /// downloaded one the default, and the add-ons of a voice model go with it.
+    /// downloaded one the default, and the add-ons of a model go with it.
     pub fn delete(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let index = self.index_or_err(id)?;
         self.rows[index].state.delete(id)?;
         let extras: Vec<(String, ModelState)> = self
-            .of_kind(ModelKind::VoiceExtra)
-            .1
+            .rows
             .iter()
-            .filter(|row| row.entry.id != id && row.entry.voice_folder() == id)
+            .filter(|row| match row.entry.kind {
+                ModelKind::SpeechExtra => id == hushpen_core::catalog::SPEECH_DEFAULT,
+                ModelKind::VoiceExtra => row.entry.id != id && row.entry.voice_folder() == id,
+                _ => false,
+            })
             .map(|row| (row.entry.id.clone(), row.state))
             .collect();
         for (extra, state) in extras {
@@ -898,6 +933,7 @@ impl Models {
             "helper": self.answers_json(),
             "packs": self.packs.state_json(),
             "models": list(ModelKind::Speech),
+            "speech_extras": list(ModelKind::SpeechExtra),
             "llm_models": list(ModelKind::Cleanup),
             "access": self.access_model(),
             "has_token": self.has_token(),
@@ -1061,6 +1097,7 @@ impl Machine {
         Self {
             opener: Rc::new(Opened::default()),
             speakers: true,
+            long_recordings: None,
         }
     }
 }

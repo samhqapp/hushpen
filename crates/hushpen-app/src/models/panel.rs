@@ -450,6 +450,9 @@ pub(super) fn row_view(index: usize, row: &Row, default: &str, models: &Models) 
     {
         view.detail.clone_from(&info.recommended_for);
     }
+    if models.waits_for_its_model(row) {
+        view.detail = models.what_it_waits_for();
+    }
     view
 }
 
@@ -1055,7 +1058,7 @@ pub fn format_size(bytes: u64) -> String {
 /// had before.
 pub(super) fn section_names(kind: ModelKind) -> &'static [&'static str] {
     match kind {
-        ModelKind::Speech => &["speech to text", "speech recognition"],
+        ModelKind::Speech | ModelKind::SpeechExtra => &["speech to text", "speech recognition"],
         ModelKind::Cleanup => &["text cleanup"],
         ModelKind::Voice => &["text to speech", "voices"],
         ModelKind::VoiceExtra => &["neutts add-ons", "text to speech", "voices"],

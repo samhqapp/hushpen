@@ -64,6 +64,10 @@
   number of word errors.
 - **Hushpen P transcribes files faster on a Mac,** with the same words and less
   memory. A 30 minute file took 11.7 seconds instead of 18.8 in our test.
+- **Get the add-on for long recordings in Models.** It is under Hushpen P on a Mac
+  with Apple silicon, 24 GB of memory and macOS 14 or later. It is 446 MB and only
+  downloads when you ask for it. A 30 minute recording took 5.3 seconds instead
+  of 12.1 in our test. Delete it in its details.
 
 ### Changed
 

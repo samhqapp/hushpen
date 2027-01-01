@@ -322,7 +322,8 @@ fn selected_view(scene: Scene) -> Option<View> {
         | Scene::ModelsHead
         | Scene::ModelsSearch
         | Scene::ModelsNoMatch
-        | Scene::ModelsCleanupReady => Some(View::Models),
+        | Scene::ModelsCleanupReady
+        | Scene::ModelsLongRecordings => Some(View::Models),
         Scene::Devices | Scene::DevicesBottom => Some(View::Devices),
         // The scrim dims the whole window, so the shell colors do not hold under a sheet.
         Scene::ModelsDetails
@@ -534,6 +535,7 @@ fn speech_models_match_their_approved_baselines() {
         Scene::ModelsSearch,
         Scene::ModelsNoMatch,
         Scene::ModelsCleanupReady,
+        Scene::ModelsLongRecordings,
         Scene::ModelsAccess,
         Scene::ModelsDevice,
     ];
