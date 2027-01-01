@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -138,6 +139,9 @@ private fun PanelHeader(board: Board, title: String, back: (() -> Unit)?, close:
 /** The room for a finger beside an icon. Out by this much the icon itself ends on the panel's edge. */
 private val Outward = 10.dp
 
+/** From this width every title of the settings fits beside its switch in three columns. A tablet held upright has two. */
+private val ThreeColumns = 920.dp
+
 @Composable
 internal fun Group(board: Board, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(GroupRadius)).background(board.style.controls.item), content = content)
@@ -268,11 +272,20 @@ private fun QuickPanel(
         ) {
             if (!wide) speech()
             ToolTray(state, model, board, drag, prefs.pins, wide, run)
-            if (wide) {
+            if (wide) BoxWithConstraints {
+                val three = maxWidth >= ThreeColumns
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.weight(1.2f)) { speech() }
-                    Box(Modifier.weight(1f)) { keys() }
-                    Box(Modifier.weight(1.6f)) { look() }
+                    if (three) {
+                        Box(Modifier.weight(1.2f)) { speech() }
+                        Box(Modifier.weight(1f)) { keys() }
+                        Box(Modifier.weight(1.6f)) { look() }
+                    } else {
+                        Column(Modifier.weight(1f), Arrangement.spacedBy(10.dp)) {
+                            speech()
+                            look()
+                        }
+                        Box(Modifier.weight(1f)) { keys() }
+                    }
                 }
             } else {
                 keys()

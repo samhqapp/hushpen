@@ -36,6 +36,8 @@
 - **A long name stays on one line in the settings of the phone keyboard.** What
   you chose for Spelling or Language and for Cleanup Preset takes the free room of
   its row, and ends in three dots when it is still too long.
+- **No title is cut in the keyboard settings of an upright Android tablet.** They
+  stand in two columns there.
 - **The Liquid voice picture grows as tall as Running Bars** when you speak up.
 
 ### Faster
