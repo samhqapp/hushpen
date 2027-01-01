@@ -70,7 +70,7 @@ enum KeyboardSetting {
     static let readyDefault = 5
     static let readyChoices = [0, 5, 15, 60]
     /// What moves with the voice while the microphone listens.
-    static func voicePicture(_ defaults: UserDefaults?) -> VoicePicture { defaults?.string(forKey: voicePictureKey).flatMap(VoicePicture.init) ?? .row }
+    static func voicePicture(_ defaults: UserDefaults?) -> VoicePicture { defaults?.string(forKey: voicePictureKey).flatMap(VoicePicture.init) ?? .liquid }
 }
 
 /// Only explicit snippets belong in the keyboard. Keep ordinary dictionary entries and prompts in the app.

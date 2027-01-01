@@ -3,12 +3,12 @@ import UIKit
 
 /// What moves with the voice in the keyboard while the microphone listens.
 enum VoicePicture: String, CaseIterable, Sendable {
-    case row, liquid, pulse, bars
+    case liquid, row, pulse, bars
 
     var title: String {
         switch self {
-        case .row: "Whole Row"
         case .liquid: "Liquid"
+        case .row: "Whole Row"
         case .pulse: "Thick Pulse"
         case .bars: "Running Bars"
         }

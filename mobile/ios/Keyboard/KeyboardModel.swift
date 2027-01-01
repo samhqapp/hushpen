@@ -69,7 +69,7 @@ final class KeyboardModel {
 
     /// Dictate on the left, the tools on the right.
     var leftHanded = false
-    var voicePicture = VoicePicture.row
+    var voicePicture = VoicePicture.liquid
     var haptics = HapticStrength.medium
     var cleanup = false
     var suggests = true

@@ -147,17 +147,17 @@ final class TypingTests: XCTestCase {
         XCTAssertTrue(KeyboardSetting.readyChoices.contains(KeyboardSetting.readyDefault))
     }
 
-    func testTheVoicePictureIsTheWholeRowUnlessAPersonChoseAnother() throws {
+    func testTheVoicePictureIsLiquidUnlessAPersonChoseAnother() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "picture-test"))
         defer { defaults.removePersistentDomain(forName: "picture-test") }
-        XCTAssertEqual(KeyboardSetting.voicePicture(defaults), .row)
+        XCTAssertEqual(KeyboardSetting.voicePicture(defaults), .liquid)
         for picture in VoicePicture.allCases {
             defaults.set(picture.rawValue, forKey: KeyboardSetting.voicePictureKey)
             XCTAssertEqual(KeyboardSetting.voicePicture(defaults), picture)
         }
         defaults.set("fireworks", forKey: KeyboardSetting.voicePictureKey)
-        XCTAssertEqual(KeyboardSetting.voicePicture(defaults), .row)
-        XCTAssertEqual(VoicePicture.allCases, [.row, .liquid, .pulse, .bars], "the order of the setting")
+        XCTAssertEqual(KeyboardSetting.voicePicture(defaults), .liquid)
+        XCTAssertEqual(VoicePicture.allCases, [.liquid, .row, .pulse, .bars], "the order of the setting")
     }
 
     func testTheVoicePicturesFollowTheVoiceAndCalmDown() {

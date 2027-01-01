@@ -56,7 +56,7 @@ data class KeyboardPrefs(
     val inputGain: Int = 100,
     /** The GIF search asks a service on the internet, so it waits for the user's yes. */
     val gifs: Boolean = false,
-    val voicePicture: VoicePicture = VoicePicture.Row,
+    val voicePicture: VoicePicture = VoicePicture.Liquid,
 ) {
     fun togglePin(item: ToolbarItem) = copy(pins = if (item in pins) pins - item else pins + item)
 

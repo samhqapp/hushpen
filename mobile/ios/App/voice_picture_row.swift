@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Every voice picture at work on a small piece of the keyboard, with a made-up voice.
 struct VoicePicturePicker: View {
-    @AppStorage(KeyboardSetting.voicePictureKey, store: KeyboardSetting.defaults) private var chosen = VoicePicture.row
+    @AppStorage(KeyboardSetting.voicePictureKey, store: KeyboardSetting.defaults) private var chosen = VoicePicture.liquid
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

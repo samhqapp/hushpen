@@ -10,7 +10,7 @@
 - **Models shows what your phone is too small for.** Those models are gray, at the
   end of the list, and say how much memory they need.
 - **Choose what moves while you speak to the phone keyboard.** Voice Picture in
-  the keyboard settings has Whole Row, Liquid, Thick Pulse and Running Bars, each
+  the keyboard settings has Liquid, Whole Row, Thick Pulse and Running Bars, each
   with a small moving preview.
 
 ### Improved
