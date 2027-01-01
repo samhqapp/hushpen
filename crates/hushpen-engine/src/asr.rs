@@ -270,6 +270,7 @@ pub trait AsrEngine {
             partial,
             detector.as_mut(),
             &mut |part, options| self.transcribe_stream(part, options, cancel, &mut |_| {}),
+            &mut |_| {},
             min_part,
             &|| started.elapsed(),
         )
