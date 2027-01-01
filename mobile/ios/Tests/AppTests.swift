@@ -506,6 +506,17 @@ final class AppTests: XCTestCase {
         XCTAssertTrue(phone.localCleanup.ready())
     }
 
+    func testASavedCleanupModelThatIsNotOnThePhoneGivesWayToS1Mini() async throws {
+        let root = folder.appendingPathComponent("absent", isDirectory: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("config"), withIntermediateDirectories: true)
+        try Data("{\"speechModel\":\"\",\"cleanup\":true,\"cleanupModel\":\"kirinki-edit-14m\"}".utf8).write(to: root.appendingPathComponent("config/phone.json"))
+        try installS1Mini(in: root)
+        let phone = try await Task.detached { try PhoneRepository(data: root, physicalMemory: 6_000_000_000) }.value
+        defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
+        XCTAssertEqual(phone.selectedCleanupModel, "s1-mini")
+        XCTAssertTrue(phone.localCleanup.ready())
+    }
+
     func testADownloadedCleanupModelIsSelected() async throws {
         let root = folder.appendingPathComponent("download", isDirectory: true)
         let phone = try await Task.detached { try PhoneRepository(data: root, physicalMemory: 6_000_000_000) }.value

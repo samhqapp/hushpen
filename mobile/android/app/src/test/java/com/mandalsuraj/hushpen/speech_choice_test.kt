@@ -28,6 +28,17 @@ class SpeechChoiceTest {
         assertEquals(base.id, unsavedSpeech(listOf(tiny, base))?.id)
     }
 
+    @Test fun aSavedCleanupModelThatIsNotOnThePhoneGivesWayToS1Mini() {
+        fun cleanup(id: String, status: ModelStatus) = Model(id, id, ModelKind.CLEANUP, 1u, id == "kirinki-edit-14m", status)
+        val missing = listOf("kirinki-edit-14m", "s1-mini", "qwen3.5-2b").map { cleanup(it, ModelStatus.MISSING) }
+        val small = missing.map { if (it.id == "s1-mini") it.copy(status = ModelStatus.READY) else it }
+        assertEquals("s1-mini", startCleanup(small, "kirinki-edit-14m")?.id)
+        assertEquals("s1-mini", startCleanup(small, "")?.id)
+        assertEquals("kirinki-edit-14m", startCleanup(missing, "qwen3.5-2b")?.id)
+        val both = small.map { if (it.id == "qwen3.5-2b") it.copy(status = ModelStatus.NEEDS_VERIFICATION) else it }
+        assertEquals("A file that waits for its check is on the phone.", "qwen3.5-2b", startCleanup(both, "qwen3.5-2b")?.id)
+    }
+
     @Test fun thePackInUseStandsForAllPacksAndWithoutOneTheRecommendedPackDoes() {
         val packs = listOf(speech("tinyasr-fr"), tiny, speech("tinyasr-hi", ready = true))
         assertEquals("tinyasr-hi", frontPack(packs, "tinyasr-hi")?.id)

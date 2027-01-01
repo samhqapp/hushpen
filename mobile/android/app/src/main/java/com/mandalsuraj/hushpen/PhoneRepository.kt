@@ -222,13 +222,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             catalog.setLanguages(spokenLanguages(mutableDictation.value.language))
             dictionary = Dictionary(data)
             mutableWords.value = dictionary.list()
-            val cleanupModels = catalog.models().filter { it.kind == ModelKind.CLEANUP }
-            val cleanupModel = cleanupModels.firstOrNull { it.id == mutableSelectedCleanup.value }
-                // Whoever downloaded S1-mini without picking it keeps it.
-                ?: cleanupModels.firstOrNull { it.id == "s1-mini" && it.status == ModelStatus.READY }
-                ?: cleanupModels.firstOrNull { it.recommended }
-                ?: cleanupModels.firstOrNull()
-            mutableSelectedCleanup.value = cleanupModel?.id.orEmpty()
+            mutableSelectedCleanup.value = startCleanup(catalog.models(), mutableSelectedCleanup.value)?.id.orEmpty()
             nativeSystem = NativeSystemLlm().also {
                 it.enabled = mutableCleanup.value
                 it.foreground = activityVisible
@@ -1255,6 +1249,19 @@ internal fun unsavedSpeech(models: List<Model>): Model? {
         ?: EarlierDefaults.firstNotNullOfOrNull { id -> here.firstOrNull { it.id == id } }
         ?: here.lastOrNull()
         ?: speech.firstOrNull { it.recommended }
+}
+
+/**
+ * The cleanup model to start with: the [saved] one while it is on the phone, else S1-mini, else the recommended one.
+ * An older version saved its default model even when only S1-mini was downloaded.
+ */
+internal fun startCleanup(models: List<Model>, saved: String): Model? {
+    val cleanup = models.filter { it.kind == ModelKind.CLEANUP }
+    val here = cleanup.filter { it.status == ModelStatus.READY || it.status == ModelStatus.NEEDS_VERIFICATION }
+    return here.firstOrNull { it.id == saved }
+        ?: here.firstOrNull { it.id == "s1-mini" }
+        ?: cleanup.firstOrNull { it.recommended }
+        ?: cleanup.firstOrNull()
 }
 
 /** The downloaded TinyASR pack for [language], or null when the model in use stays. [packs] has the languages of each. */

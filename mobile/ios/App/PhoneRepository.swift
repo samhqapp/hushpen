@@ -90,10 +90,10 @@ final class PhoneRepository: @unchecked Sendable {
         settings.speechRetired = retired
         let cleanupModels = catalog.models().filter { $0.kind == .cleanup }
         let savedCleanup = settings.cleanupModel
-        // Whoever downloaded S1-mini without picking it keeps it.
-        let kept = cleanupModels.first(where: { $0.id == "s1-mini" && $0.status == .ready })
-        settings.cleanupModel = cleanupModels.contains { $0.id == savedCleanup }
-            ? savedCleanup : (kept ?? cleanupModels.first(where: \.recommended) ?? cleanupModels.first)?.id
+        let here = cleanupModels.filter { $0.status == .ready || $0.status == .needsVerification }
+        // An older version saved its default model even when only S1-mini was downloaded.
+        let kept = here.first { $0.id == savedCleanup } ?? here.first { $0.id == "s1-mini" }
+        settings.cleanupModel = (kept ?? cleanupModels.first(where: \.recommended) ?? cleanupModels.first)?.id
         engine = try Engine(dataDir: data.path)
         localCleanup = try LocalCleanup(dataDir: data.path, physicalMemoryBytes: physicalMemory)
         localCleanup.setMemoryBudget(bytes: physicalMemory)
