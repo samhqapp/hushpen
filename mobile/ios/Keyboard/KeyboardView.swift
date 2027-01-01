@@ -10,7 +10,8 @@ struct KeyboardView: View {
     var body: some View {
         VStack(spacing: 0) {
             Bar(model: model).padding(.top, model.metrics.barTop).padding(.bottom, model.metrics.barFoot).frame(height: model.metrics.bar)
-                .background { WholeRow(model: model) }
+                // It goes on behind the gap over the keys, so it ends at them and not in a line above.
+                .background { WholeRow(model: model).padding(.bottom, -model.metrics.rowGap / 2) }
             if model.query != nil {
                 SearchResults(model: model).frame(height: model.resultsHeight)
             }
@@ -140,7 +141,7 @@ private struct Strip: View {
                 Part(order: 1) {
                     HStack(spacing: 14) {
                         Elapsed(since: model.listeningSince)
-                        if model.voicePicture != .row { VoiceFace(model: model).frame(maxWidth: 168).frame(height: 30).accessibilityHidden(true) }
+                        if model.voicePicture != .row { VoiceFace(model: model).frame(maxWidth: model.voicePicture == .pulse ? 94 : 168).frame(height: 30).accessibilityHidden(true) }
                     }
                     .frame(maxWidth: .infinity)
                 }

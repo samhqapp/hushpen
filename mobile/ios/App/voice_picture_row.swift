@@ -24,7 +24,7 @@ struct VoicePicturePicker: View {
                     .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
                     .background(Color(.systemGray5))
                     .clipShape(shape)
-                    .overlay { if on { shape.strokeBorder(.tint, lineWidth: 2) } }
+                    .overlay { shape.strokeBorder(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator), lineWidth: on ? 2 : 1) }
                 HStack(spacing: 5) {
                     if on { Image(systemName: "checkmark").font(.footnote.weight(.semibold)) }
                     Text(picture.title).font(.subheadline)
