@@ -17,6 +17,47 @@ pub(crate) fn default_host() -> Arc<cpal::Host> {
     }
 }
 
+/// The connection that one player keeps to itself while its output is open.
+///
+/// PulseAudio ties the outputs of one connection together, because CPAL gives them all the same
+/// sync id. Starting one starts the others too, such as the resting output of the cue sounds,
+/// and while one plays the server refuses the next one with "Invalid argument".
+pub(crate) struct OutputHost(Arc<cpal::Host>);
+
+/// Connections of closed players. Each new one would count against the server's client limit.
+#[cfg(target_os = "linux")]
+static SPARE: std::sync::Mutex<Vec<Arc<cpal::Host>>> = std::sync::Mutex::new(Vec::new());
+
+impl OutputHost {
+    pub(crate) fn take() -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            let spare = SPARE.lock().unwrap_or_else(|p| p.into_inner()).pop();
+            Self(spare.unwrap_or_else(|| Arc::new(cpal::default_host())))
+        }
+        #[cfg(not(target_os = "linux"))]
+        Self(default_host())
+    }
+}
+
+impl std::ops::Deref for OutputHost {
+    type Target = cpal::Host;
+
+    fn deref(&self) -> &cpal::Host {
+        &self.0
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for OutputHost {
+    fn drop(&mut self) {
+        SPARE
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(Arc::clone(&self.0));
+    }
+}
+
 /// Reads the format of `device`, and returns the device to open with it.
 ///
 /// Windows opens "the default device" on the thread that also reports device changes. When a
@@ -45,6 +86,14 @@ pub(crate) fn with_config<C>(
 pub(crate) fn stream_goes_on(error: &cpal::Error) -> bool {
     use cpal::ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};
     matches!(error.kind(), DeviceChanged | Xrun | RealtimeDenied)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn each_open_player_has_a_connection_of_its_own() {
+    let (one, two, cues) = (OutputHost::take(), OutputHost::take(), default_host());
+    assert!(!Arc::ptr_eq(&one.0, &two.0));
+    assert!(!Arc::ptr_eq(&one.0, &cues) && !Arc::ptr_eq(&two.0, &cues));
 }
 
 #[cfg(test)]
@@ -136,5 +185,26 @@ mod tests {
             );
         }
         drop(pulse);
+    }
+
+    #[test]
+    #[ignore = "needs a real PulseAudio server, pactl, and timeout"]
+    fn players_sound_at_the_same_time_and_use_their_connections_again() {
+        let play = || {
+            let mut player = crate::Player::from_samples(24_000, vec![0.0; 48_000]).unwrap();
+            player.play();
+            player
+        };
+        for round in 1..=10 {
+            let players = [play(), play()];
+            std::thread::sleep(Duration::from_millis(700));
+            for player in &players {
+                assert_eq!(player.error(), None, "round {round}");
+                assert!(player.position_ms() > 0, "round {round}");
+            }
+            drop(players);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        assert!(client_count() <= 2, "each round opened new connections");
     }
 }
