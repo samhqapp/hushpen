@@ -6,7 +6,7 @@ use crate::{Workers, lock};
 pub(crate) use hushpen_core::audio_http::{Head, multipart, read_head};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
