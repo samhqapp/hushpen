@@ -15,7 +15,7 @@ use crate::{hook, motion};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Toggled, Window, div,
     px, svg,
 };
@@ -118,7 +118,10 @@ fn strip(palette: Palette, page: &Entity<AgentsPage>, cx: &App) -> AnyElement {
         Some(key) => (key.clone(), "Hide the key", "Hide"),
         None => (DOTS.to_owned(), "Show the key", "Show"),
     };
-    let copy = |name: &'static str, label: &'static str, focus, press| {
+    let copy = |name: &'static str,
+                label: &'static str,
+                focus: &FocusHandle,
+                press: fn(&mut AgentsPage, &mut Context<AgentsPage>)| {
         ui::swap_icon_button(
             palette,
             id(&format!("{name}.copy")),
