@@ -1598,6 +1598,10 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
         Scene::Talk(shot) => {
             seed_model(&storage);
             if shot == TalkShot::Recent {
+                // The fixed date of the rows is old, and the audio of an old row goes at a start.
+                settings
+                    .set("history.audioRetention", json!("forever"))
+                    .expect("keep the audio");
                 seed_reads(&storage);
             }
             if shot.mixes() {
