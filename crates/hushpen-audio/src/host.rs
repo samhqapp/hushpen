@@ -9,12 +9,27 @@ pub(crate) fn default_host() -> Arc<cpal::Host> {
         // CPAL's PulseAudio reactor can outlive its last client handle. Creating a host on
         // every device poll exhausts the server's client limit. All audio users share one.
         static HOST: std::sync::OnceLock<Arc<cpal::Host>> = std::sync::OnceLock::new();
-        Arc::clone(HOST.get_or_init(|| Arc::new(cpal::default_host())))
+        Arc::clone(HOST.get_or_init(|| Arc::new(connect())))
     }
     #[cfg(not(target_os = "linux"))]
     {
         Arc::new(cpal::default_host())
     }
+}
+
+/// Opens the sound system. CPAL takes ALSA without a word when PulseAudio does not answer, and the
+/// app then stays with it, so ask twice.
+#[cfg(target_os = "linux")]
+fn connect() -> cpal::Host {
+    if cpal::available_hosts().contains(&cpal::HostId::PulseAudio) {
+        for _ in 0..2 {
+            match cpal::host_from_id(cpal::HostId::PulseAudio) {
+                Ok(host) => return host,
+                Err(error) => log::warn!("PulseAudio did not answer: {error}"),
+            }
+        }
+    }
+    cpal::default_host()
 }
 
 /// The connection that one player keeps to itself while its output is open.
@@ -33,7 +48,7 @@ impl OutputHost {
         #[cfg(target_os = "linux")]
         {
             let spare = SPARE.lock().unwrap_or_else(|p| p.into_inner()).pop();
-            Self(spare.unwrap_or_else(|| Arc::new(cpal::default_host())))
+            Self(spare.unwrap_or_else(|| Arc::new(connect())))
         }
         #[cfg(not(target_os = "linux"))]
         Self(default_host())
