@@ -1,5 +1,6 @@
 //! Pure Hushpen logic. No IO, no native libraries.
 
+pub mod audio_http;
 pub mod cancel;
 pub mod catalog;
 pub mod cleanup;

@@ -14,6 +14,35 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::time::Instant;
 
+// The desktop owns the upload path and creates it in this reserved directory.
+// Enforce the limit in the decoder even if duration metadata is absent or wrong.
+fn agent_upload(path: &Path) -> bool {
+    path.parent().is_some_and(|p| p.ends_with("cache/agents"))
+        && path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("upload_"))
+}
+fn check_length(agent: bool, samples: u64) -> Result<(), EngineError> {
+    if agent && samples > u64::from(TARGET_RATE) * 600 {
+        return Err(EngineError::Decode {
+            code: "IMPORT_AGENT_LIMIT",
+            text: "Agent audio is limited to ten minutes.".into(),
+        });
+    }
+    Ok(())
+}
+#[cfg(test)]
+#[test]
+fn agents_cap_decoded_samples_even_without_a_duration() {
+    let end = u64::from(TARGET_RATE) * 600;
+    assert!(agent_upload(Path::new("data/cache/agents/upload_abc.wav")));
+    assert!(!agent_upload(Path::new("music/upload_abc.wav")));
+    assert!(check_length(true, end).is_ok());
+    assert!(check_length(true, end + 1).is_err());
+    assert!(check_length(false, end + 1).is_ok());
+}
+
 /// Runs one import. Every `Progress` and `Segment` event goes to `emit`; the event that ends the
 /// job is returned.
 pub(crate) fn run(
@@ -29,11 +58,19 @@ pub(crate) fn run(
     };
     let mut source = match guarded(|| FileDecoder::open(path)) {
         Ok(decoder) => FileSource {
+            agent: agent_upload(path),
             decoder,
             samples: 0,
         },
         Err(failure) => return failed(job, &decode_error(failure)),
     };
+    if source.agent && source.decoder.duration_ms().is_some_and(|n| n > 600_000) {
+        return Event::error(
+            Some(job),
+            "IMPORT_AGENT_LIMIT",
+            "Agent audio is limited to ten minutes.",
+        );
+    }
     // The first report carries the length from the headers, so the app never parses the file.
     emit(Event::Progress {
         job,
@@ -68,6 +105,7 @@ pub(crate) fn run(
 
 /// The decoder of the file as the engine reads it, counting the samples it gave.
 struct FileSource {
+    agent: bool,
     decoder: FileDecoder,
     samples: u64,
 }
@@ -81,6 +119,7 @@ impl PcmSource for FileSource {
         let before = out.len();
         let more = guarded(|| self.decoder.read(out)).map_err(decode_error)?;
         self.samples += (out.len() - before) as u64;
+        check_length(self.agent, self.samples)?;
         Ok(more)
     }
 
