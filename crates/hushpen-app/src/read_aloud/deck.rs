@@ -393,7 +393,12 @@ impl Pieces {
         };
         let part = self.ends.partition_point(|end| *end <= ms).min(last);
         let (start, end) = (self.start_of(part), self.end_of(part, speed));
-        let share = ms.saturating_sub(start) as f64 / end.saturating_sub(start).max(1) as f64;
+        // A last part with no sound is over as soon as it is reached.
+        let share = if end > start {
+            ms.saturating_sub(start) as f64 / (end - start) as f64
+        } else {
+            1.0
+        };
         let bytes = &self.parts[part];
         bytes.start + ((bytes.len() as f64 * share.min(1.0)) as usize).min(bytes.len() - 1)
     }
