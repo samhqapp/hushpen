@@ -82,6 +82,17 @@ fn only_a_complete_verified_folder_becomes_visible() {
     assert!(fetch(Source::Interrupted, &mut |_| {}).is_err());
     assert!(!bundle.exists());
     assert_eq!(fs::read(partial(&data, &pins[0])).unwrap(), b"da");
+    assert_eq!(
+        fetch(Source::Resumed, &mut |progress| {
+            if matches!(progress, Progress::Bytes { done: 2, .. }) {
+                cancel(&data);
+            }
+        })
+        .unwrap(),
+        Outcome::Cancelled
+    );
+    assert!(!bundle.exists());
+    assert_eq!(fs::read(partial(&data, &pins[0])).unwrap(), b"da");
     assert_eq!(fetch(Source::Resumed, &mut |_| {}).unwrap(), Outcome::Done);
     assert!(complete(&bundle, &pins));
     fs::remove_file(bundle.join(&pins[0].file)).unwrap();
