@@ -6,7 +6,10 @@ use super::{Page, settings_id};
 use crate::motion;
 use crate::settings::pages::{Place, SettingsPage};
 use crate::settings::{AiStatus, Settings, slots};
-use crate::theme::{self, BODY, Palette, SECONDARY, StyledType, size, space};
+use crate::theme::trial::{self, Blocked};
+use crate::theme::{
+    self, BODY, BUTTON, HEADING, Palette, SECONDARY, StyledType, radius, size, space,
+};
 use crate::ui;
 use crate::views::View;
 use gpui_kit::TestSupportExt as _;
@@ -96,6 +99,16 @@ impl Step {
             State::On | State::Off => self.home(),
         }
     }
+
+    /// What a click on the step does about a fault there, in one word.
+    fn remedy(self, state: State) -> &'static str {
+        match (self, state) {
+            (_, State::Broken(PERMISSIONS)) => "Allow",
+            (Step::Key, _) => "Change",
+            (Step::Cleanup, _) => "Download",
+            _ => "Choose",
+        }
+    }
 }
 
 const PERMISSIONS: Place = Place::Page(SettingsPage::Permissions);
@@ -130,14 +143,19 @@ impl Facts {
     fn step(&self, step: Step) -> (State, String) {
         let on = |value: &str| (State::On, value.to_owned());
         let broken = |fix: Place, value: &str| (State::Broken(fix), value.to_owned());
+        let blocked = if trial::on() {
+            "Needs permission"
+        } else {
+            "Blocked. Allow it"
+        };
         match step {
-            Step::Key if self.keys_blocked => broken(PERMISSIONS, "Blocked. Allow it"),
+            Step::Key if self.keys_blocked => broken(PERMISSIONS, blocked),
             Step::Key if self.key_taken => broken(step.home(), "Used by another app"),
             Step::Key => match &self.key {
                 Some(key) => on(key),
                 None => (State::Off, "Off".to_owned()),
             },
-            Step::Microphone if self.mic_blocked => broken(PERMISSIONS, "Blocked. Allow it"),
+            Step::Microphone if self.mic_blocked => broken(PERMISSIONS, blocked),
             Step::Microphone if self.mic_missing => broken(step.home(), "Not connected"),
             Step::Microphone => on(&self.mic),
             Step::Model if self.speech_elsewhere => on("On another device"),
@@ -210,6 +228,7 @@ fn facts(page: &Page, cx: &App) -> Facts {
     facts.mic_blocked |= mic
         .notice()
         .is_some_and(|notice| notice.code == hushpen_core::error::MIC_PERMISSION);
+    facts.mic_blocked &= !trial::microphone_allowed();
     facts.mic_missing = mic.listed() && mic.devices().is_empty();
     facts.mic = if mic.saved() == hushpen_audio::DEFAULT_ID {
         mic.default_name()
@@ -242,13 +261,84 @@ pub(super) fn path(page: &Page, cx: &mut App) -> AnyElement {
         after: read.get(index + 1).map(|(next, _)| *next == State::Off),
         compact: !page.wide,
     });
-    ui::group_frame(settings_id("path"), page.palette)
+    let frame = ui::group_frame(settings_id("path"), page.palette);
+    let fault = Step::ALL
+        .into_iter()
+        .zip(read.iter())
+        .find(|(_, (state, _))| matches!(state, State::Broken(_)))
+        .filter(|_| trial::blocked(page.palette.appearance) == Blocked::Line);
+    if let Some((step, (state, value))) = fault {
+        let steps = div()
+            .flex()
+            .px(px(space::SM + space::XXS))
+            .pt(px(space::MD + space::XXS))
+            .pb(px(space::SM))
+            .children(stops);
+        return frame
+            .child(steps)
+            .child(ui::line(page.palette))
+            .child(fault_line(page.palette, step, *state, value))
+            .into_any_element();
+    }
+    frame
         .flex_row()
         .px(px(space::SM + space::XXS))
         .pt(px(space::MD + space::XXS))
         .pb(px(space::MD))
         .children(stops)
         .into_any_element()
+}
+
+/// The line under the path that says which step does not work, with the button that fixes it.
+fn fault_line(palette: Palette, step: Step, state: State, value: &str) -> Div {
+    let words = match (step, state) {
+        (Step::Key, State::Broken(PERMISSIONS)) => {
+            "Hushpen needs permission to notice your shortcut key.".to_owned()
+        }
+        (Step::Microphone, State::Broken(PERMISSIONS)) => {
+            "Hushpen needs permission to hear your microphone.".to_owned()
+        }
+        _ => format!("{}: {}", step.name(), value.to_lowercase()),
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(ui::ROW_GAP))
+        .px(px(size::ROW_PADDING))
+        .py(px(space::SM))
+        .child(
+            svg()
+                .path(IconName::CircleAlert.path())
+                .flex_none()
+                .size(px(size::NAV_ICON))
+                .text_color(palette.error_sign),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_token(BODY)
+                .text_color(palette.label)
+                .child(words),
+        )
+        .child(remedy_button(palette, step.remedy(state)))
+}
+
+/// A button to look at: the step around it takes the click.
+fn remedy_button(palette: Palette, word: &'static str) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(px(size::BUTTON_HEIGHT))
+        .px(px(size::BUTTON_PADDING))
+        .rounded(px(radius::BUTTON))
+        .bg(palette.control)
+        .text_token(BUTTON)
+        .text_color(palette.label)
+        .child(word)
 }
 
 /// The room of a tile, and the space a line leaves on each side of it.
@@ -278,7 +368,23 @@ impl RenderOnce for Stop {
         let name = self.step.name();
         let broken = matches!(self.state, State::Broken(_));
         let (place, settings) = (self.step.opens(self.state), self.settings);
-        let word = if broken { "Fix it" } else { "Change" };
+        let look = trial::blocked(palette.appearance);
+        let fault = broken && look != Blocked::Red;
+        let word = match broken {
+            true if trial::on() => self.step.remedy(self.state),
+            true => "Fix it",
+            false => "Change",
+        };
+        // A step with a button says what to do there, so its name stays.
+        let at_word = if fault { 0.0 } else { at };
+        let short = fault && look == Blocked::Short;
+        let button = (fault && look != Blocked::Line)
+            .then(|| remedy_button(palette, self.step.remedy(self.state)).mt(px(space::XS)));
+        let name_shown = if short {
+            format!("{name}: {}", self.value.to_lowercase())
+        } else {
+            name.to_owned()
+        };
         let value = div()
             .w_full()
             .text_center()
@@ -287,9 +393,11 @@ impl RenderOnce for Stop {
             .text_color(match self.state {
                 State::On => palette.label,
                 State::Off => palette.label_secondary,
+                State::Broken(_) if fault => palette.label,
                 State::Broken(_) => palette.error,
             })
             .child(self.value.clone());
+        let value = (!short).then_some(value);
         div()
             .id(id)
             .test_support()
@@ -328,18 +436,26 @@ impl RenderOnce for Stop {
                     .child(
                         div()
                             .truncate()
-                            .text_color(theme::faded(palette.label_secondary, 1.0 - at))
-                            .child(name),
+                            .text_color(theme::faded(
+                                if short {
+                                    palette.label
+                                } else {
+                                    palette.label_secondary
+                                },
+                                1.0 - at_word,
+                            ))
+                            .child(name_shown),
                     )
-                    .children((at > 0.0).then(|| {
+                    .children((at_word > 0.0).then(|| {
                         div()
                             .absolute()
                             .inset_0()
-                            .text_color(theme::faded(palette.label, at))
+                            .text_color(theme::faded(palette.label, at_word))
                             .child(word)
                     })),
             )
-            .child(value)
+            .children(value)
+            .children(button)
     }
 }
 
@@ -350,14 +466,16 @@ fn tile(palette: Palette, step: Step, state: State, at: f32) -> Div {
         .justify_center()
         .size(px(TILE))
         .rounded(px(11.0));
+    let marked = trial::blocked(palette.appearance) != Blocked::Red;
     // Pointed at, the tile gets as dark as a control with the keyboard focus.
     let (rest, tone) = match state {
-        State::On => (palette.control, palette.label),
-        State::Off => (theme::faded(palette.control, 0.0), palette.label_secondary),
-        State::Broken(_) => (theme::faded(palette.error, 0.12), palette.error),
+        State::On => (palette.tile, palette.label),
+        State::Off => (theme::faded(palette.tile, 0.0), palette.label_secondary),
+        State::Broken(_) if marked => (palette.tile, palette.label),
+        State::Broken(_) => (palette.blocked_tile, palette.error),
     };
     let pointed = match state {
-        State::Broken(_) => theme::faded(palette.error, 0.2),
+        State::Broken(_) if !marked => palette.blocked_tile_pointed,
         _ => palette.focus(),
     };
     let tile = tile.bg(motion::blend(rest, pointed, at)).child(
@@ -369,22 +487,64 @@ fn tile(palette: Palette, step: Step, state: State, at: f32) -> Div {
     if state == State::Off {
         tile.border(px(LINE))
             .border_dashed()
-            .border_color(palette.label_tertiary)
+            .border_color(palette.connector)
+    } else if marked && matches!(state, State::Broken(_)) {
+        tile.relative().child(mark(palette))
     } else {
         tile
     }
 }
 
+/// The small red sign at the corner of the tile of a step that cannot work.
+fn mark(palette: Palette) -> Div {
+    const MARK: f32 = 16.0;
+    div()
+        .absolute()
+        .top(px(-5.0))
+        .right(px(-5.0))
+        .size(px(MARK + 2.0 * 2.0))
+        .rounded_full()
+        // A ring in the color of the card cuts the sign out of the tile.
+        .bg(palette.group)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(MARK))
+                .rounded_full()
+                .bg(palette.error_sign)
+                .text_token(HEADING)
+                .line_height(px(MARK))
+                .text_size(px(12.0))
+                .text_color(palette.content)
+                .child("!"),
+        )
+}
+
 /// The half of a line between two tiles that lies in the cell of one of them: from the edge of
 /// the cell to the tile, `before` it or after it. The half that arrives has the arrow head.
 fn half_line(palette: Palette, dashed: bool, before: bool) -> Div {
-    let tone = palette.label_tertiary;
-    let line = div()
-        .flex_1()
-        .h(px(0.0))
-        .border_t(px(LINE))
-        .border_color(tone);
-    let line = if dashed { line.border_dashed() } else { line };
+    let tone = palette.connector;
+    let line = if trial::on() && palette.appearance.is_dark() {
+        // A line with no height of its own is not drawn on a screen with one pixel per point.
+        let line = div().flex_1().h(px(2.0));
+        if dashed {
+            line.border_t(px(LINE)).border_dashed().border_color(tone)
+        } else {
+            line.bg(tone)
+        }
+    } else {
+        let line = div()
+            .flex_1()
+            .h(px(0.0))
+            .border_t(px(LINE))
+            .border_color(tone);
+        if dashed { line.border_dashed() } else { line }
+    };
     let half = div()
         .absolute()
         .top(px(0.0))

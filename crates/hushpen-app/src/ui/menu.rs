@@ -720,12 +720,7 @@ fn panel(
                     .w_full()
                     .my(px(space::XS))
                     .px(px(space::SM))
-                    .child(
-                        div()
-                            .h(theme::hairline())
-                            .bg(palette.separator)
-                            .opacity(0.5),
-                    )
+                    .child(div().h(theme::hairline()).bg(palette.line).opacity(0.5))
                     .into_any_element(),
             );
         }
@@ -762,7 +757,7 @@ fn panel(
         .p(px(sizes.padding))
         .rounded(px(radius::MENU))
         .border(theme::hairline())
-        .border_color(palette.separator)
+        .border_color(palette.menu_edge)
         .bg(if actions {
             Rgba {
                 a: 1.0,
@@ -889,7 +884,7 @@ fn option_row(
         .size(px(size::GLYPH))
         .flex_none()
         .text_color(if selected && about.is_some() {
-            palette.accent
+            palette.accent_text
         } else if selected {
             palette.label
         } else {

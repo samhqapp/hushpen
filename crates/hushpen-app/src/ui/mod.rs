@@ -29,8 +29,8 @@ pub use controls::{
 };
 pub use fade::{FADE_DEPTH, card_fade, edge_fade, scroll_handle};
 pub use group::{
-    CARD_END, advanced, card, card_head, columns, fold, group, group_frame, heading, line, section,
-    titled_section,
+    CARD_END, advanced, card, card_head, columns, edged, fold, group, group_frame, heading, line,
+    section, titled_section,
 };
 pub use hover::{ROW_REACH, hover_fill, row_fill};
 pub use list::{ListRow, list};

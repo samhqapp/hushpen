@@ -589,11 +589,15 @@ struct Etch {
 impl Etch {
     fn of(dark: bool, text: Rgba) -> Self {
         let rgba = theme::rgba_of;
+        let trial = theme::trial::color_or;
         if dark {
             Self {
-                light: rgba(0x363636FF),
-                shadow: rgba(0x161616FF),
-                plate: (rgba(0x2E2E2EFF), rgba(0x383838FF)),
+                light: trial("etch_light", 0x363636FF),
+                shadow: trial("etch_shadow", 0x161616FF),
+                plate: (
+                    trial("etch_top", 0x2E2E2EFF),
+                    trial("etch_bottom", 0x383838FF),
+                ),
                 text,
                 engrave: (rgba(0x000000B3), -1.0),
             }
@@ -841,7 +845,7 @@ pub(super) fn meter(
 ) -> impl IntoElement + use<> {
     let text = format!("{label}: {}", scale(halves, words));
     // Much dimmer than a filled gray Speed dot, so 3 of 5 never reads as 5 in Dark.
-    let empty = palette.separator;
+    let empty = palette.dot_empty;
     let dots = (0..5u8).map(|dot| {
         let background: Background = match halves.saturating_sub(dot * 2) {
             0 => empty.into(),

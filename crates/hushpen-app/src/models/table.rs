@@ -747,7 +747,7 @@ fn tile(palette: Palette, name: &str, side: f32) -> impl IntoElement + use<> {
         .justify_center()
         .size(px(side))
         .rounded(px(radius::SELECTION))
-        .bg(palette.control)
+        .bg(palette.tile)
         .child(
             svg()
                 .path(crate::assets::model_icon(name))

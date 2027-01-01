@@ -613,6 +613,47 @@ pub struct Palette {
     pub menu: Rgba,
     pub shadow: Rgba,
     pub on_accent: Rgba,
+    // Colors named by their job. Each one starts as the shared token that did the job before, so
+    // Light and Dark look as they did until one of them gets a value of its own.
+    /// The stroke around a card.
+    pub card_edge: Rgba,
+    /// The thin light along the top of a card, in a look that has one.
+    pub card_top: Option<Rgba>,
+    /// The line between two rows of a card.
+    pub line: Rgba,
+    /// The stroke around an open menu.
+    pub menu_edge: Rgba,
+    /// The square behind the icon of a step or a model.
+    pub tile: Rgba,
+    /// The empty part of a slider and of a progress bar.
+    pub track: Rgba,
+    /// A day with no words on the map of Home. It stays darker than a day with few words.
+    pub map_empty: Rgba,
+    /// The empty dots of a meter.
+    pub dot_empty: Rgba,
+    /// A switch that is off, and the knob of a switch or a slider.
+    pub switch_off: Rgba,
+    pub knob: Rgba,
+    /// The arrow between two steps, and the dashes around a step that is off.
+    pub connector: Rgba,
+    /// Blue words, such as a link. A fill needs a deeper blue than words do.
+    pub accent_text: Rgba,
+    /// The small mark on something that does not work.
+    pub error_sign: Rgba,
+    /// The square of a step that does not work, at rest and under the pointer.
+    pub blocked_tile: Rgba,
+    pub blocked_tile_pointed: Rgba,
+    /// A row or a control under the pointer, and a control under a press or the keyboard.
+    pub hover_fill: Rgba,
+    pub focus_fill: Rgba,
+    /// The row of the sidebar that is open.
+    pub nav_selection: Rgba,
+    /// A fill of our own over the native sidebar material of macOS.
+    pub sidebar_fill: Option<Rgba>,
+    /// The face of a key, its stroke, and the darker lip under it.
+    pub key_face: Rgba,
+    pub key_edge: Rgba,
+    pub key_lip: Rgba,
 }
 
 impl Palette {
@@ -639,24 +680,186 @@ impl Palette {
                     menu: rgba($set::MENU),
                     shadow: rgba($set::SHADOW),
                     on_accent: rgba(chrome::ON_ACCENT),
+                    card_edge: rgba($set::SEPARATOR),
+                    card_top: None,
+                    line: rgba($set::SEPARATOR),
+                    menu_edge: rgba($set::SEPARATOR),
+                    tile: rgba($set::CONTROL),
+                    track: rgba($set::CONTROL),
+                    map_empty: rgba($set::CONTROL),
+                    dot_empty: rgba($set::SEPARATOR),
+                    switch_off: rgba($set::LABEL_TERTIARY),
+                    knob: rgba(chrome::ON_ACCENT),
+                    connector: rgba($set::LABEL_TERTIARY),
+                    accent_text: rgba($set::ACCENT),
+                    error_sign: rgba($set::ERROR),
+                    blocked_tile: faded(rgba($set::ERROR), 0.12),
+                    blocked_tile_pointed: faded(rgba($set::ERROR), 0.2),
+                    hover_fill: faded(rgba($set::SELECTION), 0.6),
+                    focus_fill: faded(rgba($set::CONTROL), 2.0),
+                    nav_selection: rgba($set::SELECTION),
+                    sidebar_fill: None,
+                    key_face: rgba($set::SEGMENT),
+                    key_edge: rgba($set::SEPARATOR),
+                    key_lip: rgba($set::LABEL_TERTIARY),
                 }
             };
         }
         match appearance {
-            Appearance::Dark => palette!(dark),
+            Appearance::Dark => trial::dark(palette!(dark)),
             Appearance::Light => palette!(light),
         }
     }
 
     /// The fill of a row under the pointer: half the selection fill.
     pub fn hover(&self) -> Rgba {
-        faded(self.selection, 0.6)
+        self.hover_fill
     }
 
     /// The fill of a control under keyboard focus: twice the control fill, a step above hover.
     /// No control draws a focus ring (D-32).
     pub fn focus(&self) -> Rgba {
-        faded(self.control, 2.0)
+        self.focus_fill
+    }
+}
+
+/// Dark looks the owner compares (#466). The start variable `HUSHPEN_DARK_LOOK` names a file of
+/// `token = RRGGBBAA` lines and words such as `step = button`. Only the test build reads it; in
+/// every other build nothing here changes a color or a word.
+pub mod trial {
+    use super::{Appearance, Palette};
+
+    /// How a step that cannot work shows in the path of Settings.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Blocked {
+        /// The look of 2.8: a red tile and red words.
+        Red,
+        /// A mark on the tile, the reason in plain words, and a button under it.
+        Button,
+        /// A mark on the tile, and the button in the place of the value.
+        Short,
+        /// A mark on the tile, and one line with a button under the whole path.
+        Line,
+    }
+
+    /// How the keys of a shortcut show.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Keys {
+        /// Words in a field.
+        Words,
+        /// One key shape for each key, in the field.
+        Caps,
+        /// The same with no field around them.
+        Bare,
+        /// The whole field is one key.
+        Whole,
+    }
+
+    #[cfg(feature = "test-automation")]
+    fn words() -> Option<&'static std::collections::HashMap<String, String>> {
+        use std::collections::HashMap;
+        use std::sync::OnceLock;
+        static LOOK: OnceLock<Option<HashMap<String, String>>> = OnceLock::new();
+        LOOK.get_or_init(|| {
+            let path = std::env::var_os("HUSHPEN_DARK_LOOK").filter(|path| !path.is_empty())?;
+            let text = std::fs::read_to_string(path).expect("read the dark look");
+            let lines = text.lines().filter(|line| !line.starts_with('#'));
+            let pair = |line: &str| {
+                let (name, value) = line.split_once('=')?;
+                Some((name.trim().to_owned(), value.trim().to_owned()))
+            };
+            Some(lines.filter_map(pair).collect())
+        })
+        .as_ref()
+    }
+
+    /// Whether a look is on trial, in Light too: the plain words of a blocked step are for both.
+    pub fn on() -> bool {
+        !word("step").is_empty()
+    }
+
+    /// Whether the pictures show the microphone as allowed. The test copy has no permission of
+    /// its own, and two blocked steps say less than one.
+    pub fn microphone_allowed() -> bool {
+        word("microphone") == "allowed"
+    }
+
+    #[cfg(feature = "test-automation")]
+    fn word(name: &str) -> &'static str {
+        words()
+            .and_then(|words| words.get(name))
+            .map_or("", String::as_str)
+    }
+
+    #[cfg(not(feature = "test-automation"))]
+    fn word(_name: &str) -> &'static str {
+        ""
+    }
+
+    /// The color `name` of the look on trial, for a part that has colors of its own in Dark.
+    pub fn color_or(name: &str, token: u32) -> super::Rgba {
+        let value = u32::from_str_radix(word(name), 16);
+        super::rgba(value.unwrap_or(token))
+    }
+
+    pub fn blocked(appearance: Appearance) -> Blocked {
+        match word("step") {
+            _ if !appearance.is_dark() => Blocked::Red,
+            "button" => Blocked::Button,
+            "short" => Blocked::Short,
+            "line" => Blocked::Line,
+            _ => Blocked::Red,
+        }
+    }
+
+    pub fn keys(appearance: Appearance) -> Keys {
+        match word("keys") {
+            _ if !appearance.is_dark() => Keys::Words,
+            "caps" => Keys::Caps,
+            "bare" => Keys::Bare,
+            "whole" => Keys::Whole,
+            _ => Keys::Words,
+        }
+    }
+
+    #[cfg(not(feature = "test-automation"))]
+    pub(super) fn dark(palette: Palette) -> Palette {
+        palette
+    }
+
+    #[cfg(feature = "test-automation")]
+    pub(super) fn dark(mut palette: Palette) -> Palette {
+        let Some(words) = words() else {
+            return palette;
+        };
+        macro_rules! take {
+            ($($name:ident)*; $($maybe:ident)*) => {
+                $(if let Some(color) = color(words, stringify!($name)) {
+                    palette.$name = color;
+                })*
+                $(if let Some(color) = color(words, stringify!($maybe)) {
+                    palette.$maybe = Some(color);
+                })*
+            };
+        }
+        fn color(
+            words: &std::collections::HashMap<String, String>,
+            name: &str,
+        ) -> Option<super::Rgba> {
+            let value = words.get(name)?;
+            let token = u32::from_str_radix(value, 16)
+                .unwrap_or_else(|_| panic!("{name} = {value} is not RRGGBBAA"));
+            Some(super::rgba(token))
+        }
+        take!(
+            content sidebar group selection control label label_secondary label_tertiary separator
+            accent success warning error scrim segment menu shadow on_accent card_edge line
+            menu_edge tile track map_empty dot_empty switch_off knob connector accent_text error_sign
+            blocked_tile blocked_tile_pointed hover_fill focus_fill nav_selection key_face
+            key_edge key_lip;
+            card_top sidebar_fill
+        );
+        palette
     }
 }
 
@@ -920,6 +1123,38 @@ mod tests {
                 (key == field).then(|| value.trim().trim_matches('"').to_string())
             })
             .unwrap_or_else(|| panic!("DESIGN.md has no {name}.{field}"))
+    }
+
+    /// A color with a job of its own starts as the shared token that did the job before, so
+    /// naming it changed no picture, in Light above all.
+    #[test]
+    fn a_color_named_by_its_job_looks_as_it_did_before() {
+        for look in [Appearance::Light, Appearance::Dark] {
+            let palette = Palette::of(look);
+            for (job, before) in [
+                (palette.card_edge, palette.separator),
+                (palette.line, palette.separator),
+                (palette.menu_edge, palette.separator),
+                (palette.dot_empty, palette.separator),
+                (palette.tile, palette.control),
+                (palette.track, palette.control),
+                (palette.map_empty, palette.control),
+                (palette.switch_off, palette.label_tertiary),
+                (palette.connector, palette.label_tertiary),
+                (palette.knob, palette.on_accent),
+                (palette.accent_text, palette.accent),
+                (palette.error_sign, palette.error),
+                (palette.blocked_tile, faded(palette.error, 0.12)),
+                (palette.blocked_tile_pointed, faded(palette.error, 0.2)),
+                (palette.hover(), faded(palette.selection, 0.6)),
+                (palette.focus(), faded(palette.control, 2.0)),
+                (palette.nav_selection, palette.selection),
+            ] {
+                assert_eq!(job, before, "{look:?}");
+            }
+            assert_eq!(palette.card_top, None);
+            assert_eq!(palette.sidebar_fill, None);
+        }
     }
 
     #[test]

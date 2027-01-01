@@ -212,7 +212,7 @@ fn drop_zone(
         return card
             .border_1()
             .border_dashed()
-            .border_color(palette.label_tertiary)
+            .border_color(palette.connector)
             .child(
                 svg()
                     .path(IconName::AudioLines.path())
@@ -543,7 +543,7 @@ impl Render for DragOut {
             .rounded(px(radius::GROUP))
             .bg(self.palette.group)
             .border_1()
-            .border_color(self.palette.separator)
+            .border_color(self.palette.card_edge)
             .text_token(BODY)
             .text_color(self.palette.label)
             .child(

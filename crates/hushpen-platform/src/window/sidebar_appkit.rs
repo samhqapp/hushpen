@@ -60,12 +60,39 @@ pub(super) fn add(view: usize, width: f64) -> Result<(), ChromeError> {
     effect.setMaterial(NSVisualEffectMaterial::Sidebar);
     effect.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
     // Active, not FollowsWindowActiveState: the sidebar stays blurred while the window is not key.
-    effect.setState(NSVisualEffectState::Active);
+    effect.setState(if follows_the_window() {
+        NSVisualEffectState::FollowsWindowActiveState
+    } else {
+        NSVisualEffectState::Active
+    });
     effect.setAutoresizingMask(
         NSAutoresizingMaskOptions::ViewHeightSizable | NSAutoresizingMaskOptions::ViewMaxXMargin,
     );
     host.addSubview_positioned_relativeTo(&effect, NSWindowOrderingMode::Below, Some(view));
+    #[cfg(feature = "test-automation")]
+    place_for_pictures(view);
     Ok(())
+}
+
+/// Whether the sidebar turns flat while the window is not in front, as in the apps of Apple: one
+/// of the dark looks to compare (#466), in the test build only.
+fn follows_the_window() -> bool {
+    cfg!(feature = "test-automation")
+        && std::env::var_os("HUSHPEN_SIDEBAR").is_some_and(|value| value == "follows")
+}
+
+/// Puts the window of a test copy where it can be pictured with another window behind it, from
+/// `HUSHPEN_TEST_PLACE=x,y` in AppKit coordinates. It never takes the focus.
+#[cfg(feature = "test-automation")]
+fn place_for_pictures(view: &NSView) {
+    let Ok(place) = std::env::var("HUSHPEN_TEST_PLACE") else {
+        return;
+    };
+    let mut numbers = place.split(',').filter_map(|part| part.trim().parse().ok());
+    if let (Some(x), Some(y), Some(window)) = (numbers.next(), numbers.next(), view.window()) {
+        window.setFrameOrigin(NSPoint::new(x, y));
+        window.orderFrontRegardless();
+    }
 }
 
 /// The material behind the GPUI view: `sidebar`, `other` for any other effect view, or `None`.

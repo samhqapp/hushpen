@@ -454,7 +454,7 @@ pub fn switch<F: Fn(&mut Window, &mut App) + 'static>(
             .size(px(size::SWITCH_KNOB))
             .flex_none()
             .rounded(px(radius::FULL))
-            .bg(palette.on_accent);
+            .bg(palette.knob);
         let track = div()
             .w(px(size::SWITCH_WIDTH))
             .h(px(size::SWITCH_HEIGHT))
@@ -468,11 +468,11 @@ pub fn switch<F: Fn(&mut Window, &mut App) + 'static>(
         let track = if at >= 1.0 {
             track.bg(palette.accent).justify_end().child(knob)
         } else if at <= 0.0 {
-            track.bg(palette.label_tertiary).justify_start().child(knob)
+            track.bg(palette.switch_off).justify_start().child(knob)
         } else {
             track
                 .relative()
-                .bg(palette.label_tertiary)
+                .bg(palette.switch_off)
                 .justify_start()
                 .child(
                     div()
@@ -572,7 +572,7 @@ pub(super) fn slider<F: Fn(f32, &mut App) + 'static>(
                 .w_full()
                 .h(px(size::TRACK_HEIGHT))
                 .rounded(px(radius::FULL))
-                .bg(palette.control)
+                .bg(palette.track)
                 .child(
                     div()
                         .h_full()
@@ -590,7 +590,7 @@ pub(super) fn slider<F: Fn(f32, &mut App) + 'static>(
                 .rounded(px(radius::FULL))
                 .border_1()
                 .border_color(palette.separator)
-                .bg(palette.on_accent),
+                .bg(palette.knob),
         );
     // The rail's place on screen, from the frame that drew it, maps a pointer to a value.
     let rail_bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
@@ -956,7 +956,7 @@ pub fn track(palette: Palette, fraction: f32) -> Div {
         .w_full()
         .h(px(size::TRACK_HEIGHT))
         .rounded(px(radius::FULL))
-        .bg(palette.control)
+        .bg(palette.track)
         .child(
             div()
                 .h_full()
