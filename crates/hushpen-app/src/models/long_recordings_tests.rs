@@ -221,7 +221,10 @@ fn the_real_download_goes_on_from_where_it_stopped(cx: &mut TestAppContext) {
         let mut from = None;
         let result = encoder::start(data, &mut |step| {
             if let Progress::Bytes { done, .. } = step {
-                from.get_or_insert(done);
+                // The small files come first. The last one is almost the whole download.
+                if done > 2_000_000 {
+                    from.get_or_insert(done);
+                }
                 if first && done > quarter {
                     encoder::cancel(data);
                 }
@@ -241,7 +244,8 @@ fn the_real_download_goes_on_from_where_it_stopped(cx: &mut TestAppContext) {
         assert_eq!(now(cx, &rig).0, after);
     }
     let starts = starts.lock().unwrap().clone();
-    assert!(starts[1] > starts[0], "it started over: {starts:?}");
+    assert!(starts[0] < quarter, "{starts:?}");
+    assert!(starts[1] > quarter, "it started over: {starts:?}");
     rig.models
         .update(cx, |models, cx| models.delete(ID, cx))
         .unwrap();
