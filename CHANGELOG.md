@@ -9,6 +9,9 @@
   languages and its size, and there you download, use, or delete one.
 - **Models shows what your phone is too small for.** Those models are gray, at the
   end of the list, and say how much memory they need.
+- **Choose what moves while you speak to the phone keyboard.** Voice Picture in
+  the keyboard settings has Whole Row, Liquid, Thick Pulse and Running Bars, each
+  with a small moving preview.
 
 ### Improved
 
@@ -19,6 +22,12 @@
   cards on Home, History, Settings, and Models now match it.
 - **The tab bar is at the bottom on Android tablets,** as on a phone. The sidebar
   is gone, and the list beside the page stays.
+- **The icons over the phone keyboard are one even row.** They have one size and
+  one line weight, and the gaps are the same from the settings icon to the
+  microphone, with a few tools or with all of them.
+- **The microphone of the phone keyboard is a plain icon.** It is empty, with a
+  faint light that crosses it, until the speech model is loaded, and then it is
+  filled.
 
 ### Faster
 

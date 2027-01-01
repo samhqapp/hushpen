@@ -264,7 +264,7 @@ class KeyboardPartsTest {
         assertTrue(canStart(KeyboardState().voicePhase))
         for (phase in listOf("idle", "done", "cancelled", "failed")) assertEquals(Strip.Working, strip(works.copy(phase = phase), passing = false, search = false))
         assertEquals("Cleaning up", voiceState(works))
-        assertEquals("The microphone cannot start meanwhile.", VoiceGlyph.Busy, voiceLook(works, KeyboardStyle.Light).glyph)
+        assertEquals("The microphone cannot start meanwhile.", VoiceGlyph.Busy, voiceLook(works).glyph)
         assertEquals("Cleaned up", barNotice(CLEANED))
         assertEquals("Cleaning up", voiceState(works.copy(part = 1, parts = 1)))
         assertEquals("Cleaning up, 2 of 5", voiceState(works.copy(part = 2, parts = 5)))

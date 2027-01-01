@@ -147,6 +147,34 @@ final class TypingTests: XCTestCase {
         XCTAssertTrue(KeyboardSetting.readyChoices.contains(KeyboardSetting.readyDefault))
     }
 
+    func testTheVoicePictureIsTheWholeRowUnlessAPersonChoseAnother() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "picture-test"))
+        defer { defaults.removePersistentDomain(forName: "picture-test") }
+        XCTAssertEqual(KeyboardSetting.voicePicture(defaults), .row)
+        for picture in VoicePicture.allCases {
+            defaults.set(picture.rawValue, forKey: KeyboardSetting.voicePictureKey)
+            XCTAssertEqual(KeyboardSetting.voicePicture(defaults), picture)
+        }
+        defaults.set("fireworks", forKey: KeyboardSetting.voicePictureKey)
+        XCTAssertEqual(KeyboardSetting.voicePicture(defaults), .row)
+        XCTAssertEqual(VoicePicture.allCases, [.row, .liquid, .pulse, .bars], "the order of the setting")
+    }
+
+    func testTheVoicePicturesFollowTheVoiceAndCalmDown() {
+        var motion = VoiceMotion()
+        for _ in 0..<6 { motion.advance(by: 1 / 60, loud: 1) }
+        XCTAssertGreaterThan(motion.level, 0.9, "speech shows at once")
+        let time = motion.time
+        motion.advance(by: 600, loud: 1)
+        XCTAssertEqual(motion.time, time + 0.1, accuracy: 0.01, "a closed keyboard goes on from where it was")
+        for _ in 0..<60 { motion.advance(by: 1 / 60, loud: 0) }
+        XCTAssertLessThan(motion.level, 0.05)
+        XCTAssertEqual(motion.before(500), 0)
+        let voice = (0...1200).map { VoiceMotion.madeUpVoice(CGFloat($0) / 60) }
+        XCTAssertTrue(voice.allSatisfy { (0...1).contains($0) })
+        XCTAssertGreaterThan(voice.max() ?? 0, 0.8)
+    }
+
     func testTheWaveformHoldsWhatWasMeasured() {
         var trace = LevelTrace(count: 12)
         _ = trace.advance(to: 100, level: 0)

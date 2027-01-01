@@ -2,19 +2,21 @@ package com.mandalsuraj.hushpen.ime
 
 import android.content.Intent
 import android.os.SystemClock
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -32,21 +35,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerId
@@ -80,19 +77,14 @@ import com.mandalsuraj.hushpen.ui.IosSpinner
 import com.mandalsuraj.hushpen.ui.evenDigits
 import com.mandalsuraj.hushpen.ui.readable
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.StateFlow
-import kotlin.math.PI
-import kotlin.math.exp
-import kotlin.math.sin
 
 private const val HOLD_ONLY_MS = 150L
 private const val PASSING_MS = 4_000L
-private const val RESTING_WAVE = .2f
 internal val FlowPhases = setOf("listening", "transcribing", "cleaning", "inserting", "cancelled")
 
 internal enum class Strip { Tools, Words, Search, Listening, Working, Cancelled, Inserted, Notice }
 
-/** What the bar shows left of the voice pill. [passing] is true for a few seconds after a result or notice. */
+/** What the bar shows left of the microphone.[passing] is true for a few seconds after a result or notice. */
 internal fun strip(state: KeyboardState, passing: Boolean, search: Boolean): Strip = when {
     state.phase == "listening" -> Strip.Listening
     state.cleaning -> Strip.Working
@@ -106,7 +98,7 @@ internal fun strip(state: KeyboardState, passing: Boolean, search: Boolean): Str
     else -> Strip.Tools
 }
 
-/** The row over the keys. The voice pill at its right end stays one node, so a hold keeps going while the rest swaps. */
+/** The row over the keys. The microphone at its right end stays one node, so a hold keeps going while the rest swaps. */
 @Composable
 internal fun BoardBar(
     opening: Opening,
@@ -128,20 +120,37 @@ internal fun BoardBar(
         delay(noticeMs(state.notice))
         passed = event
     }
-    Row(
-        Modifier.fillMaxWidth().height(board.metrics.barRoom).padding(top = board.metrics.barTop, bottom = board.metrics.barFoot).padding(horizontal = board.metrics.edge),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Pages(opening, strip(state, event != passed, search != null), fadeIn(tween(180, 100)), fadeOut(tween(150)), Modifier.weight(1f).fillMaxHeight()) { shown ->
-            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+    val metrics = board.metrics
+    val strip = strip(state, event != passed, search != null)
+    BoxWithConstraints(Modifier.fillMaxWidth().height(metrics.barRoom)) {
+        val step = toolStep(maxWidth - metrics.edge * 2, (drag.order ?: prefs.pins).size)
+        AnimatedVisibility(
+            prefs.voicePicture == VoicePicture.Row && state.phase == "listening", Modifier.matchParentSize(),
+            enter = fadeIn(tween(220)), exit = fadeOut(tween(180)),
+        ) {
+            // It goes on behind the gap over the keys, so it ends at them and not in a line above.
+            val room = Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).height(metrics.barRoom + metrics.rowGap / 2)
+            VoiceCanvas(VoicePicture.Row, style.voice, room) { heard(model.level.value) }
+        }
+        Pages(
+            opening, strip, fadeIn(tween(180, 100)), fadeOut(tween(150)),
+            Modifier.fillMaxSize().padding(start = metrics.edge, top = metrics.barTop, end = metrics.edge, bottom = metrics.barFoot),
+        ) { shown ->
+            val gear = @Composable {
+                BarButton(
+                    board, if (panel == Panel.Quick) R.drawable.f7_gear_alt_fill else R.drawable.f7_gear_alt, "Keyboard settings",
+                    on = panel == Panel.Quick, onClick = quick,
+                )
+            }
+            if (shown == Strip.Tools) Box(Modifier.fillMaxSize()) {
+                ToolStrip(state, model, board, drag, prefs.pins, panel, step, run)
+                gear()
+            } else Row(Modifier.fillMaxSize().padding(end = VoiceRoom), verticalAlignment = Alignment.CenterVertically) {
                 when (shown) {
-                    Strip.Tools, Strip.Search -> {
-                        BarButton(
-                            board, if (panel == Panel.Quick) R.drawable.f7_gear_alt_fill else R.drawable.f7_gear_alt, "Keyboard settings",
-                            on = panel == Panel.Quick, onClick = quick,
-                        )
-                        if (shown == Strip.Search) search?.invoke(this)
-                        else ToolStrip(state, model, board, drag, prefs.pins, panel, run, Modifier.weight(1f).padding(start = 8.dp).fillMaxHeight())
+                    Strip.Tools -> Unit
+                    Strip.Search -> {
+                        gear()
+                        search?.invoke(this)
                     }
                     Strip.Words -> state.words.forEach { word ->
                         Box(
@@ -157,14 +166,14 @@ internal fun BoardBar(
                         }
                     }
                     Strip.Listening -> {
-                        RoundAction(board, "Cancel", R.drawable.f7_xmark, Modifier.rise(0), model::cancel)
-                        Listening(model, style)
+                        BarButton(board, R.drawable.f7_xmark, "Cancel", Modifier.rise(0), onClick = model::cancel)
+                        Listening(model, style, prefs.voicePicture)
                     }
+                    // The microphone is a spinner meanwhile.
                     Strip.Working -> Centered {
-                        Wave(null, style.tint, Modifier.rise(0))
-                        BarText(workingName(state), style.hint, Modifier.rise(1))
+                        BarText(workingName(state), style.hint, Modifier.rise(0))
                         // A long text can take minutes.
-                        if (state.cleaning) RoundAction(board, "Cancel", R.drawable.f7_xmark, Modifier.rise(2), model::cancelCleaning)
+                        if (state.cleaning) RoundAction(board, "Cancel", R.drawable.f7_xmark, Modifier.rise(1), model::cancelCleaning)
                     }
                     Strip.Cancelled -> Centered {
                         BarText("Cancelled", style.hint, Modifier.rise(0))
@@ -175,7 +184,7 @@ internal fun BoardBar(
                         BarText("Inserted", style.label, Modifier.rise(1))
                         if (state.canUndo) RoundAction(board, "Undo", R.drawable.f7_arrow_uturn_left, Modifier.rise(2), board.actions.undo)
                     }
-                    Strip.Notice -> Centered {
+                    Strip.Notice -> Centered(8.dp) {
                         BarText(barNotice(state.notice) ?: "Dictation failed", style.label, Modifier.rise(0).weight(1f, fill = false))
                         if (state.notice.startsWith(CLEANED)) {
                             if (state.canUndo) RoundAction(board, "Undo", R.drawable.f7_arrow_uturn_left, Modifier.rise(1), board.actions.undo)
@@ -190,9 +199,24 @@ internal fun BoardBar(
                 }
             }
         }
-        VoicePill(state, prefs.micMode, model, board)
+        VoiceButton(state, prefs.micMode, model, board, if (strip == Strip.Tools) step else maxWidth, Modifier.align(Alignment.BottomEnd))
     }
 }
+
+/** From the left end of the bar to the middle of the gear, and from its right end to the middle of the microphone. */
+private val EndIcon = 22.dp
+
+/** What the other strips leave free for the microphone. */
+private val VoiceRoom = 56.dp
+
+/** How far the icons of a bar [width] wide are apart: the gear at the left end, the microphone at the right end and the [tools] evenly between them. */
+internal fun toolStep(width: Dp, tools: Int): Dp = (width - EndIcon * 2) / (tools + 1)
+
+/** From the left end of the bar to the first tool's slot, which is a [step] wide. */
+internal fun toolLead(step: Dp): Dp = EndIcon + step / 2
+
+/** How far left of its middle the microphone takes a finger. It is as far as there is room, and never over the icon beside it. */
+internal fun voiceReach(step: Dp): Dp = (step - 14.dp).coerceIn(12.dp, VoiceRoom - EndIcon)
 
 /** Each part of a new strip rises a little, one after the other, as in our iPhone keyboard. */
 @Composable
@@ -208,10 +232,11 @@ private fun Modifier.rise(order: Int): Modifier {
     }
 }
 
+/** In the middle of the whole bar, unless a long text needs the room at its [start]. */
 @Composable
-private fun RowScope.Centered(content: @Composable RowScope.() -> Unit) {
+private fun RowScope.Centered(start: Dp = VoiceRoom, content: @Composable RowScope.() -> Unit) {
     Row(
-        Modifier.weight(1f).padding(horizontal = 8.dp),
+        Modifier.weight(1f).padding(start = start),
         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
@@ -225,11 +250,11 @@ private fun BarText(text: String, color: Color, modifier: Modifier = Modifier) {
 
 /** An icon of the bar: 44 wide to the finger, gray while pressed, blue while its panel is open. */
 @Composable
-internal fun BarButton(board: Board, icon: Int, description: String, on: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun BarButton(board: Board, icon: Int, description: String, modifier: Modifier = Modifier, on: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val style = board.style
     Box(
-        Modifier
-            .size(44.dp, 40.dp)
+        modifier
+            .size(44.dp, board.metrics.barHeight)
             .actionSemantics(description, enabled, onClick)
             .clip(RoundedCornerShape(KeyMetrics.Radius))
             .clickable(enabled = enabled, role = Role.Button) {
@@ -281,25 +306,25 @@ internal fun Modifier.actionSemantics(description: String, enabled: Boolean, onC
 }
 
 @Composable
-private fun RowScope.Listening(model: KeyboardViewModel, style: KeyboardStyle) {
+private fun RowScope.Listening(model: KeyboardViewModel, style: KeyboardStyle, picture: VoicePicture) {
     val partial by model.partial.collectAsState()
     val silent by model.silent.collectAsState()
     Row(
-        Modifier.weight(1f).padding(end = 12.dp),
+        Modifier.weight(1f).padding(start = VoiceRoom - 44.dp),
         horizontalArrangement = Arrangement.spacedBy(if (partial.isBlank()) 20.dp else 12.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Elapsed(model.since, style.hint, Modifier.rise(1))
-        if (silent) {
-            BarText(Silence.NOTICE, style.label, Modifier.weight(1f, fill = false))
-        } else if (partial.isBlank()) {
-            Wave(model.level, style.tint, Modifier.rise(2))
-        } else {
-            Text(
-                partial, color = style.label, fontSize = 15.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.StartEllipsis,
-                modifier = Modifier.weight(1f, fill = false).clearAndSetSemantics {},
-            )
+        // The whole row lies behind all of this. The others share the middle with the words that are heard so far.
+        if (!silent && picture != VoicePicture.Row) {
+            val room = if (partial.isBlank()) picture.wide else 56.dp
+            VoiceCanvas(picture, style.voice, Modifier.rise(2).weight(1f, fill = false).width(room).height(30.dp)) { heard(model.level.value) }
         }
+        if (silent) BarText(Silence.NOTICE, style.label, Modifier.weight(1f, fill = false))
+        else if (partial.isNotBlank()) Text(
+            partial, color = style.label, fontSize = 15.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.StartEllipsis,
+            modifier = Modifier.weight(3f, fill = false).clearAndSetSemantics {},
+        )
     }
 }
 
@@ -317,87 +342,62 @@ private fun Elapsed(start: Long, color: Color, modifier: Modifier) {
     Text(evenDigits("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"), modifier, color = color, fontSize = 13.sp)
 }
 
-/** One blue line that swings with the voice. Without a [level] it rests at a low swing. */
-@Composable
-private fun Wave(level: StateFlow<Float>?, color: Color, modifier: Modifier = Modifier) {
-    val path = remember { Path() }
-    var time by remember { mutableLongStateOf(0L) }
-    var swing by remember { mutableFloatStateOf(RESTING_WAVE) }
-    LaunchedEffect(level) {
-        val start = withFrameNanos { it }
-        var last = start
-        while (true) {
-            withFrameNanos { now ->
-                val step = (now - last) / 1e9f
-                last = now
-                swing += ((level?.value ?: RESTING_WAVE) - swing) * (1 - exp(-12 * step))
-                time = now - start
-            }
-        }
-    }
-    Canvas(modifier.size(96.dp, 28.dp)) {
-        val line = 2.dp.toPx()
-        val shift = time / 1e9f * .8f
-        val reach = (size.height / 2 - line) * (.1f + .9f * swing.coerceIn(0f, 1f))
-        path.rewind()
-        val points = 48
-        for (index in 0..points) {
-            val x = index / points.toFloat()
-            val y = sin(PI * x) * sin(2 * PI * (2.5 * x - shift)) * reach
-            if (index == 0) path.moveTo(0f, size.height / 2) else path.lineTo(x * size.width, size.height / 2 + y.toFloat())
-        }
-        drawPath(path, color, style = Stroke(line, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
-}
-
 internal enum class VoiceGlyph { Mic, Check, Busy }
 
-/** The voice key and the voice pill show the same thing: a gray microphone until the model is ready, then a blue one. */
-internal class VoiceLook(val glyph: VoiceGlyph, val ink: Color, val loading: Boolean = false) {
-    /** While listening the checkmark stays visible even if the model is still warming. */
-    val on get() = glyph == VoiceGlyph.Check
-    fun fill(state: KeyboardState, style: KeyboardStyle, idle: Color) = when {
-        !on -> idle
-        state.voice == Voice.Ready && state.canDictate -> style.action
-        else -> style.waiting
-    }
-}
+/**
+ * What the microphone of the bar and the key beside the space bar show. It has no color of its own: an empty microphone with a faint
+ * light over it until the model is loaded, then a [filled] one like the other icons.
+ */
+internal data class VoiceLook(val glyph: VoiceGlyph, val filled: Boolean = false, val shines: Boolean = false, val off: Boolean = false)
 
-internal fun voiceLook(state: KeyboardState, style: KeyboardStyle) = when {
-    state.phase == "listening" -> VoiceLook(VoiceGlyph.Check, style.onAction)
-    state.cleaning || !canStart(state.phase) -> VoiceLook(VoiceGlyph.Busy, style.waiting)
-    !state.canDictate -> VoiceLook(VoiceGlyph.Mic, style.waiting.copy(alpha = .5f))
-    state.voice == Voice.Ready -> VoiceLook(VoiceGlyph.Mic, style.tint)
-    else -> VoiceLook(VoiceGlyph.Mic, style.waiting, state.voice == Voice.Loading || state.voice == Voice.Downloading)
+internal fun voiceLook(state: KeyboardState) = when {
+    state.phase == "listening" -> VoiceLook(VoiceGlyph.Check)
+    state.cleaning || !canStart(state.phase) -> VoiceLook(VoiceGlyph.Busy)
+    !state.canDictate -> VoiceLook(VoiceGlyph.Mic, off = true)
+    // Another computer has its model ready.
+    state.voice == Voice.Ready || state.voice == Voice.Remote -> VoiceLook(VoiceGlyph.Mic, filled = true)
+    else -> VoiceLook(VoiceGlyph.Mic, shines = true)
 }
 
 @Composable
-private fun VoiceMark(look: VoiceLook, pressed: Boolean, style: KeyboardStyle, size: Dp) {
-    val ink = if (pressed && look.on) style.label else look.ink
-    Crossfade(look.glyph, Modifier.shimmer(look.loading, style.shimmer), tween(150), label = "voice") { glyph ->
+private fun VoiceMark(look: VoiceLook, style: KeyboardStyle, size: Dp) {
+    val filled = animateFloatAsState(if (look.filled) 1f else 0f, tween(220), label = "filled")
+    Crossfade(look.glyph, animationSpec = tween(150), label = "voice") { glyph ->
         Box(Modifier.size(size), contentAlignment = Alignment.Center) {
             when (glyph) {
-                VoiceGlyph.Mic -> Icon(painterResource(R.drawable.f7_mic_fill), contentDescription = null, tint = ink, modifier = Modifier.size(size))
-                VoiceGlyph.Check -> Icon(painterResource(R.drawable.f7_checkmark_bold), contentDescription = null, tint = ink, modifier = Modifier.size(size * .85f))
-                VoiceGlyph.Busy -> IosSpinner(ink, Modifier.size(size * .8f))
+                VoiceGlyph.Mic -> {
+                    // The filled one comes over the empty one, which leaves only then, so the icon is never thinner in between.
+                    Box(Modifier.graphicsLayer { alpha = if (filled.value == 1f) 0f else if (look.off) .3f else 1f }) {
+                        Icon(
+                            painterResource(R.drawable.f7_mic), contentDescription = null, tint = if (look.off) style.icon else style.waiting,
+                            modifier = Modifier.size(size).shine(look.shines, style.shimmer),
+                        )
+                    }
+                    Icon(
+                        painterResource(R.drawable.bar_mic_fill), contentDescription = null, tint = style.icon,
+                        modifier = Modifier.size(size).graphicsLayer { alpha = filled.value },
+                    )
+                }
+                VoiceGlyph.Check -> Icon(painterResource(R.drawable.f7_checkmark), contentDescription = null, tint = style.icon, modifier = Modifier.size(size))
+                VoiceGlyph.Busy -> IosSpinner(style.waiting, Modifier.size(size * .8f))
             }
         }
     }
 }
 
+/** The microphone at the right end of the bar: an icon like the others, with more room for the finger. */
 @Composable
-private fun VoicePill(state: KeyboardState, micMode: MicMode, model: KeyModel, board: Board) {
+private fun VoiceButton(state: KeyboardState, micMode: MicMode, model: KeyModel, board: Board, step: Dp, modifier: Modifier) {
     val style = board.style
-    val look = voiceLook(state, style)
+    val metrics = board.metrics
     val phase by rememberUpdatedState(state.voicePhase)
     val mode by rememberUpdatedState(micMode)
     val touch = remember { KeyTouch() }
     var pressed by remember { mutableStateOf(false) }
-    val fill = look.fill(state, style, style.key)
     Box(
-        Modifier
-            .width(56.dp)
-            .fillMaxHeight()
+        modifier
+            .width(voiceReach(step) + EndIcon + metrics.edge)
+            .height(metrics.barHeight + metrics.barFoot)
             .onGloballyPositioned { touch.cell = it.boundsInRoot() }
             .semantics {
                 contentDescription = "Voice"
@@ -422,15 +422,14 @@ private fun VoicePill(state: KeyboardState, micMode: MicMode, model: KeyModel, b
                         pressed = false
                     }
                 }
-            },
-        contentAlignment = Alignment.CenterEnd,
+            }
+            .padding(end = metrics.edge),
+        contentAlignment = Alignment.TopEnd,
     ) {
-        Box(
-            Modifier
-                .size(52.dp, 34.dp)
-                .background(if (!pressed) fill else if (look.on) style.key else style.functionPressed, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) { VoiceMark(look, pressed, style, 22.dp) }
+        Box(Modifier.size(EndIcon * 2, metrics.barHeight), contentAlignment = Alignment.Center) {
+            if (pressed) Box(Modifier.width(minOf(step, EndIcon * 2)).fillMaxHeight().background(style.functionPressed, RoundedCornerShape(KeyMetrics.Radius)))
+            VoiceMark(voiceLook(state), style, 23.dp)
+        }
     }
 }
 
@@ -438,21 +437,19 @@ private fun VoicePill(state: KeyboardState, micMode: MicMode, model: KeyModel, b
 @Composable
 internal fun RowScope.VoiceKey(board: Board, model: KeyModel, state: KeyboardState, micMode: MicMode, weight: Float) {
     val style = board.style
-    val look = voiceLook(state, style)
     val phase by rememberUpdatedState(state.voicePhase)
     val mode by rememberUpdatedState(micMode)
-    val fill = look.fill(state, style, style.function)
     KeyCell(
         board,
         "Voice key",
-        fill,
-        if (look.on) style.key else style.functionPressed,
+        style.function,
+        style.functionPressed,
         weight = weight,
         state = voiceState(state),
         enabled = state.phase == "listening" || canStart(state.voicePhase),
         onTap = if (state.phase == "listening") model::finish else model::toggle,
         track = { touch, id -> trackVoice(board, model, phase, mode, touch, id) },
-    ) { pressed -> VoiceMark(look, pressed(), style, board.metrics.iconSize) }
+    ) { VoiceMark(voiceLook(state), style, board.metrics.iconSize) }
 }
 
 /** No dictation starts while selected text is cleaned up. */

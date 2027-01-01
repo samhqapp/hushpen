@@ -49,6 +49,7 @@ import com.mandalsuraj.hushpen.ime.KeyboardPrefs
 import com.mandalsuraj.hushpen.ime.KeyboardTheme
 import com.mandalsuraj.hushpen.ime.OneHanded
 import com.mandalsuraj.hushpen.ime.ToolbarItem
+import com.mandalsuraj.hushpen.ime.VoicePicture
 import com.mandalsuraj.hushpen.ime.label
 import com.mandalsuraj.hushpen.ime.placed
 import com.mandalsuraj.hushpen.ui.ListRow
@@ -84,6 +85,7 @@ internal fun keyboardSections(model: SettingsViewModel): List<Section> {
             stepper("Height", List(KeyboardPrefs.HeightSteps) { it }, keys.heightStep, { "${it + 1} of ${KeyboardPrefs.HeightSteps}" }, words = "size tall") { step -> update { it.copy(heightStep = step) } }
             segments("One-Handed", listOf(OneHanded.Left to "Left", OneHanded.Off to "Off", OneHanded.Right to "Right"), keys.oneHanded) { side -> update { it.copy(oneHanded = side) } }
             menu("Layout", KeyLayout.entries, keys.layout, { it.name.uppercase() }) { layout -> update { it.copy(layout = layout) } }
+            row("Voice Picture", "dictation wave animation " + VoicePicture.entries.joinToString(" ") { it.label }) { VoicePictureRow(keys.voicePicture) { picture -> update { it.copy(voicePicture = picture) } } }
         }
         section("Sound and Vibration") {
             toggle("Key Sounds", keys.sound, "Silent while the $device is on vibrate", "click") { on -> update { it.copy(sound = on) } }

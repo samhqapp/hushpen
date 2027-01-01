@@ -140,6 +140,9 @@ struct SettingsScreen: View {
             Toggle(isOn: $leftHanded) { RowTitle(title: "Left-handed keyboard", symbol: "hand.point.left") }
                 .accessibilityIdentifier("settings.leftHanded")
                 .containerValue(\.words, "Left-handed")
+            VoicePicturePicker()
+                .padding(.vertical, 4)
+                .containerValue(\.words, "Voice Picture dictation wave animation " + VoicePicture.allCases.map(\.title).joined(separator: " "))
         } header: {
             Text("Keyboard")
         } footer: {
