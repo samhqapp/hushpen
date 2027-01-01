@@ -4,7 +4,7 @@ import XCTest
 @MainActor
 final class PasteUITests: XCTestCase {
     private let editor = XCUIApplication(bundleIdentifier: "com.mandalsuraj.hushpen.KeyboardTestHost")
-    private var paste: XCUIElement { editor.descendants(matching: .any).matching(identifier: "keyboard.paste").firstMatch }
+    private var paste: XCUIElement { element("keyboard.paste") }
 
     override func setUp() async throws {
         try await super.setUp()
@@ -27,6 +27,12 @@ final class PasteUITests: XCTestCase {
             XCTAssertTrue(shows(look))
             XCTAssertTrue(pasteIs(enabled: true), "there is text to paste, \(look)")
             picture("Paste, \(look)")
+            nothingBehindTheIcons(look)
+        }
+        // Held for a while, so that a picture can be taken from the Mac. Let go beside the icon, so nothing opens.
+        for id in ["keyboard.settings", "keyboard.paste", "keyboard.mic"] {
+            let icon = element(id).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            icon.press(forDuration: 2, thenDragTo: icon.withOffset(CGVector(dx: 0, dy: -200)))
         }
         paste.tap()
         sleep(1)
@@ -50,6 +56,34 @@ final class PasteUITests: XCTestCase {
             if allow.waitForExistence(timeout: 2) { return allow.tap() }
         }
     }
+
+    /// Just inside and just outside of the 44 pt of every icon the bar has one color.
+    private func nothingBehindTheIcons(_ look: String) {
+        let shot = XCUIScreen.main.screenshot().image
+        guard let image = shot.cgImage else { return XCTFail("no picture") }
+        let scale = CGFloat(image.width) / shot.size.width
+        for id in ["keyboard.settings", "keyboard.paste", "keyboard.edit.undo", "keyboard.edit.redo", "keyboard.mic"] {
+            let middle = CGPoint(x: element(id).frame.midX, y: element(id).frame.midY)
+            for side in [-1.0, 1.0] { for height in [0.0, 10.0] {
+                let inside = color(image, CGPoint(x: middle.x + side * 18, y: middle.y + height), scale)
+                let outside = color(image, CGPoint(x: middle.x + side * 25, y: middle.y + height), scale)
+                let far = zip(inside, outside).map { abs(Int($0) - Int($1)) }.max() ?? 255
+                // The colorful page changes a little from point to point by itself.
+                XCTAssertLessThanOrEqual(far, look.contains("color") ? 12 : 5, "a shape behind \(id), \(look)")
+            } }
+        }
+    }
+
+    private func color(_ image: CGImage, _ point: CGPoint, _ scale: CGFloat) -> [UInt8] {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let space = CGColorSpaceCreateDeviceRGB(), info = CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let one = image.cropping(to: CGRect(x: Int(point.x * scale), y: Int(point.y * scale), width: 1, height: 1)),
+              let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space, bitmapInfo: info) else { return [] }
+        context.draw(one, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return Array(pixel.prefix(3))
+    }
+
+    private func element(_ id: String) -> XCUIElement { editor.descendants(matching: .any).matching(identifier: id).firstMatch }
 
     private func shows(_ state: String) -> Bool {
         let label = editor.staticTexts["editor.paste.state"]

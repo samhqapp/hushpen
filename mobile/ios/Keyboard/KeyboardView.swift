@@ -263,7 +263,8 @@ private struct Strip: View {
     }
 }
 
-/// Three words with hairlines between them, as over Apple's keys. The one that goes in with the next space is marked.
+/// Three words with hairlines between them, as over Apple's keys. The one that goes in with the next space is bold.
+/// Nothing in the bar has a shape behind it.
 private struct WordsRow: View {
     let model: KeyboardModel
 
@@ -274,13 +275,12 @@ private struct WordsRow: View {
                 if index > 0 { Palette.separator.frame(width: 1, height: 22) }
                 Button { model.pick(word) } label: {
                     Text(word == words.typed && words.correction != nil ? "\u{201C}\(word)\u{201D}" : word)
-                        .font(.system(size: 17))
+                        .font(.system(size: 17, weight: word == words.correction ? .bold : .regular))
                         .foregroundStyle(Palette.label)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                         .padding(.horizontal, 6)
                         .frame(maxWidth: .infinity, minHeight: 34)
-                        .background(word == words.correction ? Palette.key.opacity(0.75) : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                         .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
                 }
