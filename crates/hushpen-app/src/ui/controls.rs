@@ -551,7 +551,9 @@ pub(super) fn slider<F: Fn(f32, &mut App) + 'static>(
     slider: Slider,
     set: F,
 ) -> impl IntoElement + use<F> {
-    slider_frame(palette, slider, set).flex_none().w(px(size::SLIDER_WIDTH + 2.0 * FOCUS_OUTSET))
+    slider_frame(palette, slider, set)
+        .flex_none()
+        .w(px(size::SLIDER_WIDTH + 2.0 * FOCUS_OUTSET))
 }
 
 /// A [`Slider`] as wide as the room beside it, such as the time line of a read.

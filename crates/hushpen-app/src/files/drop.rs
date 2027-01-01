@@ -96,7 +96,11 @@ fn name_of(path: &Path) -> String {
     }
     let (start, end) = (NAME_LETTERS - 12, letters.len() - 11);
     let part = |letters: &[char]| letters.iter().collect::<String>();
-    format!("{}\u{2026}{}", part(&letters[..start]), part(&letters[end..]))
+    format!(
+        "{}\u{2026}{}",
+        part(&letters[..start]),
+        part(&letters[end..])
+    )
 }
 
 /// The drop area over the page. `voice` takes the one sound file when it is dropped on the part at
@@ -143,7 +147,7 @@ pub fn area(
         .px(margin)
         .pt(px(space::SM))
         .pb(px(space::XXL))
-        .bg(theme::faded(palette.content, 0.94))
+        .bg(palette.content)
         .opacity(shown)
         .child(main)
         .children(side)

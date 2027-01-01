@@ -1,6 +1,6 @@
-//! Test hook for the Manual view in Read aloud mode and the Read aloud page of Settings: the
-//! `read` state section and the actions that set the text, the voice and its blend, and play,
-//! preview, stop, or export like the view's controls do.
+//! Test hook for Talk back and the Read aloud page of Settings: the `read` state section and the
+//! actions that set the text, the voice and its blend, and play, pause, move, preview, stop, or
+//! export like the view's controls do.
 //! Compiled only with the `test-automation` feature.
 
 use super::{register_action, set_state_section};
@@ -125,6 +125,32 @@ pub fn attach(cx: &mut App, read: Entity<ReadAloud>) {
     });
     let _ = register_action(
         cx,
+        "read-toggle",
+        "Press the round Play or Pause button.",
+        {
+            let read = read.clone();
+            move |cx, _| {
+                read.update(cx, |read, cx| read.toggle(cx))?;
+                Ok(Value::Null)
+            }
+        },
+    );
+    let _ = register_action(
+        cx,
+        "read-seek",
+        "Go to a place in the read like the time line. Args: {\"ms\": 1500}.",
+        {
+            let read = read.clone();
+            move |cx, args| {
+                let ms = args.get("ms").and_then(Value::as_u64);
+                let ms = ms.ok_or("needs args like {\"ms\": 1500}")?;
+                read.update(cx, |read, cx| read.seek(ms, cx));
+                Ok(json!({"ms": read.read(cx).timeline().position}))
+            }
+        },
+    );
+    let _ = register_action(
+        cx,
         "read-preview",
         "Press Preview, or Stop while a Preview plays.",
         {
@@ -145,7 +171,7 @@ pub fn attach(cx: &mut App, read: Entity<ReadAloud>) {
     let _ = register_action(
         cx,
         "read-export",
-        "Press Export Audio. The save dialog answer comes from the dialog answer of the test \
+        "Press Save Audio. The save dialog answer comes from the dialog answer of the test \
          hook.",
         move |cx, _| {
             read.update(cx, |read, cx| read.export(cx))?;

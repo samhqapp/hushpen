@@ -331,7 +331,7 @@ pub mod size {
     pub const MODEL_DOT_GAP: f32 = 5.0;
     pub const MODEL_SIZE_WIDTH: f32 = 56.0;
     pub const MODEL_ICON_GAP: f32 = 6.0;
-    /// One segment of a segmented control, such as Transcribe and Read aloud on Manual.
+    /// One segment of a segmented control, such as Home and Transcribe in the title bar.
     pub const SEGMENT_WIDTH: f32 = 120.0;
     /// One segment of a segmented control inside a row, such as Off, Auto, and Custom of
     /// Audio enhance, so the row keeps room for its title.

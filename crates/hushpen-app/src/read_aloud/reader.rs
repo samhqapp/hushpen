@@ -165,7 +165,12 @@ pub(super) fn render(read: &Entity<ReadAloud>, window: &mut Window, cx: &mut App
     let (list_state, paragraphs, text, mark) = read.update(cx, |me, cx| {
         let sentence = me.marked();
         let Some(audio) = &me.read.audio else {
-            return (ListState::new(0, ListAlignment::Top, px(0.0)), Rc::default(), SharedString::default(), Rc::default());
+            return (
+                ListState::new(0, ListAlignment::Top, px(0.0)),
+                Rc::default(),
+                SharedString::default(),
+                Rc::default(),
+            );
         };
         let (text, sentences) = (&audio.request.text, &audio.pieces.sentences);
         let reader = &mut me.reader;
@@ -195,9 +200,8 @@ pub(super) fn render(read: &Entity<ReadAloud>, window: &mut Window, cx: &mut App
             let here = now.checked_sub(each.sentences.start)?;
             sentences.get(here).map(|place| (now, place.clone()))
         });
-        let inside = |place: &Range<usize>| {
-            place.start - each.place.start..place.end - each.place.start
-        };
+        let inside =
+            |place: &Range<usize>| place.start - each.place.start..place.end - each.place.start;
         // What was read before the sentence that sounds.
         let gray = match &marked {
             Some((_, place)) => place.start - each.place.start,
@@ -209,8 +213,8 @@ pub(super) fn render(read: &Entity<ReadAloud>, window: &mut Window, cx: &mut App
             ..HighlightStyle::default()
         };
         let words = SharedString::from(text[each.place.clone()].to_owned());
-        let styled = StyledText::new(words.clone())
-            .with_highlights((gray > 0).then_some((0..gray, tone)));
+        let styled =
+            StyledText::new(words.clone()).with_highlights((gray > 0).then_some((0..gray, tone)));
         let layout = styled.layout().clone();
         let picked = {
             let (read, first) = (read.clone(), each.sentences.start);
@@ -237,7 +241,14 @@ pub(super) fn render(read: &Entity<ReadAloud>, window: &mut Window, cx: &mut App
             .text_token(READER)
             .text_color(palette.label)
             .children(marked.map(|(now, place)| {
-                sentence_mark(palette, layout, words, now, inside(&place), Rc::clone(&mark))
+                sentence_mark(
+                    palette,
+                    layout,
+                    words,
+                    now,
+                    inside(&place),
+                    Rc::clone(&mark),
+                )
             }))
             .child(
                 InteractiveText::new(SharedString::from(format!("{id}.text")), styled)
@@ -264,7 +275,11 @@ fn sentence_mark(
     place: Range<usize>,
     mark: Rc<Cell<Option<Mark>>>,
 ) -> impl IntoElement {
-    let depth = if palette.appearance.is_dark() { 0.3 } else { 0.13 };
+    let depth = if palette.appearance.is_dark() {
+        0.3
+    } else {
+        0.13
+    };
     let tone: Hsla = theme::faded(palette.accent, depth).into();
     canvas(
         |_, _, _| (),
@@ -318,10 +333,7 @@ fn lines(layout: &TextLayout, words: &str, place: Range<usize>) -> Vec<Bounds<Pi
             .position_for_index(at)
             .filter(|start| start.y == end.y)
             .map_or(text.left(), |start| start.x);
-        lines.push(Bounds::new(
-            point(left, end.y),
-            area(end.x - left, height),
-        ));
+        lines.push(Bounds::new(point(left, end.y), area(end.x - left, height)));
     }
     lines
 }

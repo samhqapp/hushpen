@@ -28,10 +28,10 @@ use crate::voices::VoiceLibrary;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, DragMoveEvent, Entity, ExternalPaths, FocusHandle,
-    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    ParentElement, Point, Render, Role, ScrollHandle, StatefulInteractiveElement, Styled, Window,
-    div, px, svg,
+    AnyElement, App, AppContext as _, ClickEvent, Context, DragMoveEvent, Entity, ExternalPaths,
+    FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, ParentElement, Point, Render, Role, ScrollHandle, StatefulInteractiveElement,
+    Styled, Window, div, px, svg,
 };
 use serde_json::json;
 use std::path::PathBuf;
@@ -1348,66 +1348,68 @@ impl Shell {
                     .and_then(|devices| crate::devices::panel::removed_banner(devices, margin, cx))
                     .map(|banner| motion::joining("devices.joining", banner)),
             )
-            .child(if matches!(view, View::History if self.history.is_some())
-                || matches!(view, View::TalkBack if self.read_aloud(cx).is_some())
-            {
-                // The two sides of these pages scroll on their own, so the page takes the height.
-                div()
-                    .id(hook::id("content", "fixed"))
-                    .flex_1()
-                    .min_h_0()
-                    .child(motion::arrive(
-                        div()
-                            .size_full()
-                            .px(margin)
-                            .pt(px(space::SM))
-                            .pb(px(space::XXL))
-                            .child(body),
-                        arrival,
-                        motion::TRAVEL,
-                    ))
-                    .into_any_element()
-            } else {
-                div()
-                    .id(hook::id("content", "scroll"))
-                    .test_support()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.content_scroll)
-                    .on_scroll_wheel(move |event, _, cx| {
-                        let gpui_kit::ScrollDelta::Pixels(delta) = event.delta else {
-                            return;
-                        };
-                        if !motion::animates(cx) || delta.y.abs() <= delta.x.abs() {
-                            return;
-                        }
-                        let _ = target.update(cx, |shell, cx| {
-                            let scroll = &shell.content_scroll;
-                            if shell.edge_pull.pull(
-                                delta.y.into(),
-                                scroll.offset().y.into(),
-                                scroll.max_offset().y.into(),
-                                cx.background_executor().now(),
-                            ) {
-                                cx.notify();
+            .child(
+                if matches!(view, View::History if self.history.is_some())
+                    || matches!(view, View::TalkBack if self.read_aloud(cx).is_some())
+                {
+                    // The two sides of these pages scroll on their own, so the page takes the height.
+                    div()
+                        .id(hook::id("content", "fixed"))
+                        .flex_1()
+                        .min_h_0()
+                        .child(motion::arrive(
+                            div()
+                                .size_full()
+                                .px(margin)
+                                .pt(px(space::SM))
+                                .pb(px(space::XXL))
+                                .child(body),
+                            arrival,
+                            motion::TRAVEL,
+                        ))
+                        .into_any_element()
+                } else {
+                    div()
+                        .id(hook::id("content", "scroll"))
+                        .test_support()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.content_scroll)
+                        .on_scroll_wheel(move |event, _, cx| {
+                            let gpui_kit::ScrollDelta::Pixels(delta) = event.delta else {
+                                return;
+                            };
+                            if !motion::animates(cx) || delta.y.abs() <= delta.x.abs() {
+                                return;
                             }
-                        });
-                    })
-                    .child(motion::arrive(
-                        div()
-                            .top(px(pull))
-                            .w_full()
-                            .px(margin)
-                            .pt(px(space::SM))
-                            .pb(px(space::XXXL))
-                            .child(body),
-                        arrival,
-                        motion::TRAVEL,
-                    ))
-                    .child(ui::edge_fade(&self.content_scroll, palette.content))
-                    .into_any_element()
-            })
+                            let _ = target.update(cx, |shell, cx| {
+                                let scroll = &shell.content_scroll;
+                                if shell.edge_pull.pull(
+                                    delta.y.into(),
+                                    scroll.offset().y.into(),
+                                    scroll.max_offset().y.into(),
+                                    cx.background_executor().now(),
+                                ) {
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .child(motion::arrive(
+                            div()
+                                .top(px(pull))
+                                .w_full()
+                                .px(margin)
+                                .pt(px(space::SM))
+                                .pb(px(space::XXXL))
+                                .child(body),
+                            arrival,
+                            motion::TRAVEL,
+                        ))
+                        .child(ui::edge_fade(&self.content_scroll, palette.content))
+                        .into_any_element()
+                },
+            )
     }
 }
 
@@ -1525,65 +1527,64 @@ impl Render for Shell {
             }
             None => {
                 // The data folder move covers every view, so it comes first.
-                let sheet = self
-                    .settings
-                    .as_ref()
-                    .and_then(|settings| crate::settings::move_sheet(settings, window, cx))
-                    // A model with terms can be asked for in any view.
-                    .or_else(|| models::access::render(self.models.as_ref()?, window, cx))
-                    .or_else(|| {
-                        let voices = self
-                            .voices
-                            .as_ref()
-                            .filter(|_| matches!(self.active, View::TalkBack | View::Settings))?;
-                        crate::voices::sheet::render(voices, window, cx)
-                    })
-                    .or_else(|| {
-                        self.models
-                            .as_ref()
-                            .filter(|_| self.active == View::Models)
-                            .and_then(|models| {
-                                // The details of a pack open over the packs and go back to them.
-                                models::sheet::render(models, window, cx)
-                                    .or_else(|| models::packs::render(models, window, cx))
-                            })
-                    })
-                    .or_else(|| {
-                        let tuning = self
-                            .settings
-                            .as_ref()
-                            .filter(|_| self.active == View::Settings)
-                            .and_then(|settings| settings.read(cx).tuning.clone())?;
-                        crate::enhance::sheet::render(&tuning, window, cx)
-                    })
-                    .or_else(|| {
-                        let settings = self
-                            .settings
-                            .as_ref()
-                            .filter(|_| self.active == View::Settings)?;
-                        crate::settings::prompt_sheet(settings, window, cx)
-                    })
-                    .or_else(|| {
-                        let dictionary = self
-                            .dictionary
-                            .as_ref()
-                            .filter(|_| self.active == View::Dictionary)?;
-                        dictionary::panel::preview_sheet(dictionary, window, cx)
-                    })
-                    .or_else(|| {
-                        let history = self
-                            .history
-                            .as_ref()
-                            .filter(|_| self.active == View::History)?;
-                        history::report::sheet(history, window, cx)
-                    })
-                    .or_else(|| {
-                        let devices = self
-                            .devices
-                            .as_ref()
-                            .filter(|_| self.active == View::Devices)?;
-                        crate::devices::sheet::render(devices, window, cx)
-                    });
+                let sheet =
+                    self.settings
+                        .as_ref()
+                        .and_then(|settings| crate::settings::move_sheet(settings, window, cx))
+                        // A model with terms can be asked for in any view.
+                        .or_else(|| models::access::render(self.models.as_ref()?, window, cx))
+                        .or_else(|| {
+                            let voices = self.voices.as_ref().filter(|_| {
+                                matches!(self.active, View::TalkBack | View::Settings)
+                            })?;
+                            crate::voices::sheet::render(voices, window, cx)
+                        })
+                        .or_else(|| {
+                            self.models
+                                .as_ref()
+                                .filter(|_| self.active == View::Models)
+                                .and_then(|models| {
+                                    // The details of a pack open over the packs and go back to them.
+                                    models::sheet::render(models, window, cx)
+                                        .or_else(|| models::packs::render(models, window, cx))
+                                })
+                        })
+                        .or_else(|| {
+                            let tuning = self
+                                .settings
+                                .as_ref()
+                                .filter(|_| self.active == View::Settings)
+                                .and_then(|settings| settings.read(cx).tuning.clone())?;
+                            crate::enhance::sheet::render(&tuning, window, cx)
+                        })
+                        .or_else(|| {
+                            let settings = self
+                                .settings
+                                .as_ref()
+                                .filter(|_| self.active == View::Settings)?;
+                            crate::settings::prompt_sheet(settings, window, cx)
+                        })
+                        .or_else(|| {
+                            let dictionary = self
+                                .dictionary
+                                .as_ref()
+                                .filter(|_| self.active == View::Dictionary)?;
+                            dictionary::panel::preview_sheet(dictionary, window, cx)
+                        })
+                        .or_else(|| {
+                            let history = self
+                                .history
+                                .as_ref()
+                                .filter(|_| self.active == View::History)?;
+                            history::report::sheet(history, window, cx)
+                        })
+                        .or_else(|| {
+                            let devices = self
+                                .devices
+                                .as_ref()
+                                .filter(|_| self.active == View::Devices)?;
+                            crate::devices::sheet::render(devices, window, cx)
+                        });
                 // The content of a newly picked view fades in and rises into place; the sidebar
                 // and the title bar stay still.
                 // Settings pages and open notes arrive the same way.

@@ -304,9 +304,7 @@ impl ReadAloud {
             }
         })
         .detach();
-        let text = cx.new(|cx| {
-            TextareaState::new(window, cx)
-        });
+        let text = cx.new(|cx| TextareaState::new(window, cx));
         let tab = |cx: &mut Context<Self>| cx.focus_handle().tab_stop(true);
         let focus = Focus {
             open: tab(cx),
@@ -1402,7 +1400,14 @@ impl ReadAloud {
         if let Err(error) = spawned {
             return self.refuse(format!("Read aloud could not start: {error}"), cx);
         }
-        hook::record_event("read", if begin.play { "speak play" } else { "speak export" });
+        hook::record_event(
+            "read",
+            if begin.play {
+                "speak play"
+            } else {
+                "speak export"
+            },
+        );
         let (voice_name, language) = match request.voice.as_deref() {
             Some(id) if request.model == VoiceModel::NeuTts => {
                 let voice = self.known_neutts_voice(id);
@@ -1435,6 +1440,7 @@ impl ReadAloud {
         };
         if keep {
             self.editing = !begin.play && self.editing;
+            self.reader.follow |= !mixed;
             self.read = deck;
             // The sound goes on behind the part that is kept.
             let end = self.read.timeline().made;
@@ -1657,6 +1663,7 @@ impl ReadAloud {
     }
 
     pub fn state_json(&self, cx: &App) -> Value {
+        let audio = self.sample.audio.as_ref().or(self.read.audio.as_ref());
         let (voice, voice_name, voices): (String, String, Vec<Value>) = match self.model() {
             VoiceModel::Phonon => (
                 self.phonon_voice().id.to_owned(),

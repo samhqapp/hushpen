@@ -21,8 +21,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Textarea;
 use gpui_kit::{
     AnyElement, App, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
-    relative, svg,
+    ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Toggled, Window, div,
+    px, relative, svg,
 };
 use hushpen_core::kokoro::VOICES;
 use hushpen_core::kokoro::search::by_grade;
@@ -425,14 +425,18 @@ fn player(palette: Palette, read: &Entity<ReadAloud>, width: f32, cx: &App) -> A
             .child(way)
             .child(end)
     } else {
-        bar.flex_col().gap(px(space::SM)).py(px(space::MD)).child(way.flex_none().w_full()).child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(buttons)
-                .child(end),
-        )
+        bar.flex_col()
+            .gap(px(space::SM))
+            .py(px(space::MD))
+            .child(way.flex_none().w_full())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(buttons)
+                    .child(end),
+            )
     }
     .into_any_element()
 }
@@ -806,7 +810,11 @@ fn voice_row(
         .test_support()
         .role(Role::RadioButton)
         .aria_label(format!("{}, {}", line.name, line.group))
-        .aria_selected(line.chosen)
+        .aria_toggled(if line.chosen {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
         .relative()
         .track_focus(row_focus)
         .focus_visible(move |style| style.bg(palette.focus()))
