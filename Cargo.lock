@@ -3850,6 +3850,7 @@ dependencies = [
  "base64 0.22.1",
  "embed-resource",
  "futures",
+ "getrandom 0.3.4",
  "gpui-kit",
  "gpui-pre-wgpu",
  "gpui-tray",
@@ -3927,6 +3928,8 @@ dependencies = [
  "hushpen-core",
  "hushpen-remote",
  "hushpen-store",
+ "libc",
+ "memmap2",
  "notify",
  "serde_json",
  "sys-locale",
@@ -7548,7 +7551,7 @@ dependencies = [
 [[package]]
 name = "sam-permissions"
 version = "0.1.2"
-source = "git+https://github.com/samhqapp/sam-permissions-rs?tag=v0.1.2#ed2b372d01aaf141a8d7205646b3eb3274b00910"
+source = "git+https://github.com/samhqapp/sam-permissions-rs?rev=f4bb9a11a7264c7c0d8a10f14ab65937f42d96b7#f4bb9a11a7264c7c0d8a10f14ab65937f42d96b7"
 dependencies = [
  "block2 0.6.2",
  "objc2 0.6.4",

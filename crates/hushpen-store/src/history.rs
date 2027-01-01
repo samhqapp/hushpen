@@ -578,6 +578,33 @@ pub fn newest(db: &Database) -> Result<Option<Row>> {
         .optional()?)
 }
 
+/// Read a bounded projection on a background thread, without opening a writer
+/// or running migrations. Never return source names, paths or original audio.
+pub fn agent_results(path: &std::path::Path, query: Option<&str>) -> Result<serde_json::Value> {
+    let conn =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.busy_timeout(std::time::Duration::from_millis(250))?;
+    let Some(q) = query else {
+        let n: i64 = conn.query_row("SELECT count(*) FROM transcript", [], |r| r.get(0))?;
+        return Ok(serde_json::json!({"count":n}));
+    };
+    if q.trim().chars().count() < 3 {
+        return Ok(serde_json::json!({"data":[]}));
+    }
+    let mut stmt = conn.prepare(
+        "SELECT substr(final_text,1,4096),created_at FROM transcript
+        WHERE rowid IN (SELECT rowid FROM transcript_fts WHERE transcript_fts MATCH ?1)
+        AND final_text IS NOT NULL ORDER BY created_at DESC LIMIT 5",
+    )?;
+    let phrase = format!("final_text : \"{}\"", q.replace('"', "\"\""));
+    let rows = stmt
+        .query_map([phrase], |r| {
+            Ok(serde_json::json!({"text":r.get::<_,String>(0)?,"created_at":r.get::<_,i64>(1)?}))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(serde_json::json!({"data":rows}))
+}
+
 /// One page of up to `limit` rows, newest first. A blank `query` lists every row.
 pub fn page(db: &Database, query: &str, after: Option<&Cursor>, limit: usize) -> Result<Page> {
     let mut sql = format!("SELECT {COLUMNS} FROM transcript WHERE 1 = 1");
@@ -753,6 +780,13 @@ pub fn restore(db: &Database, stored: &Stored) -> Result<()> {
 pub fn clear(db: &Database) -> Result<Vec<String>> {
     ensure_writable(db)?;
     let paths = audio_paths(db)?;
+    if let Some(dir) = db
+        .connection()
+        .path()
+        .and_then(|path| std::path::Path::new(path).parent())
+    {
+        crate::agent_log::clear(dir)?;
+    }
     in_savepoint(db, |conn| conn.execute("DELETE FROM transcript", []))?;
     Ok(paths)
 }

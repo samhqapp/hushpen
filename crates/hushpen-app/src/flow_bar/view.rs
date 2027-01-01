@@ -24,6 +24,7 @@ pub use hushpen_core::flow_bar::CANCELLED_TEXT;
 use hushpen_core::flow_bar::{Ask, BarState, bar_heights, result_text};
 
 const HEIGHT: f32 = 28.0;
+pub(super) const AGENT_LISTENING: &str = "Agent listening";
 pub const IDLE_SIZE: (f32, f32) = (67.0, 22.0);
 /// Cancel, the waveform, and finish. Every pill but the idle one is at least this wide, so most
 /// changes keep the size.
@@ -505,6 +506,7 @@ pub fn size_of(props: &Props) -> (f32, f32) {
         Middle::Idle => return IDLE_SIZE,
         // Never from the words: they change on every partial, and the pill must not.
         _ if props.live && props.state == BarState::Listening => MAX_WIDTH,
+        Middle::Live(ref label) if label == AGENT_LISTENING => 2.0 * ROUND_END + line,
         Middle::Wave | Middle::Tick(None) | Middle::Live(_) => 0.0,
         Middle::Tick(Some(_)) => 2.0 * ROUND_END + TICK_WIDTH + TICK_GAP + line,
         Middle::Busy(_) => busy_lead() + line + size::INSET,
@@ -639,6 +641,9 @@ pub fn content(
     let blur = props.blur;
     let label: SharedString = match props.state {
         BarState::Idle => "Start dictation".into(),
+        BarState::Listening if props.message == AGENT_LISTENING => {
+            "Agent listening. Finish answer".into()
+        }
         BarState::Listening => "Stop dictation".into(),
         BarState::Transcribing => props.working_text().into(),
         _ if props.message.is_empty() => props.state.key().into(),
