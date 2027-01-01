@@ -73,6 +73,22 @@ impl SpeechEngine for FakeVoice {
             samples: vec![0.1; CHUNK_SAMPLES],
         })
     }
+
+    /// Like the real voices, it gives no sound at all for a part it cannot say: here one without
+    /// English letters.
+    fn speak_into(
+        &self,
+        text: &str,
+        voice: Option<&str>,
+        speed: f32,
+        sink: &mut dyn FnMut(Pcm) -> bool,
+    ) -> Result<(), SpeechError> {
+        let pcm = self.speak(text, voice, speed)?;
+        if text.chars().any(|c| c.is_ascii_alphanumeric()) {
+            sink(pcm);
+        }
+        Ok(())
+    }
 }
 
 type Work = Rc<RefCell<VecDeque<Box<dyn FnOnce() + Send>>>>;
@@ -941,6 +957,63 @@ fn one_file_that_cannot_be_read_leaves_the_others(cx: &mut TestAppContext) {
 
 const TWO_PARTS: &str = "One short line to begin with, so the voice starts at once here. \
     Then a second sentence follows it. And a third one ends the text.";
+
+/// A line of only signs, too long to stand in one part with the words before it.
+fn signs() -> String {
+    "*".repeat(80)
+}
+
+#[gpui_kit::test]
+fn a_last_sentence_with_no_sound_is_a_place_like_any_other(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    type_text(
+        cx,
+        &fixture,
+        &format!(
+            "One short line to begin with, so the voice starts here.\n{}",
+            signs()
+        ),
+    );
+    fixture.read.update(cx, |read, cx| read.play(cx)).unwrap();
+    // A click on the signs while the voice still works, then once it is done.
+    for _ in 0..2 {
+        fixture.read.update(cx, |read, cx| read.read_from(1, cx));
+        run_all(cx, &fixture);
+        let now = state(cx, &fixture);
+        assert_eq!(now["complete"], true, "{now}");
+        assert_eq!(now["position_ms"], now["audio_ms"], "{now}");
+        assert_eq!(now["playing"], false, "nothing is left to hear: {now}");
+        assert_eq!(now["sentence"], 1, "{now}");
+    }
+    fixture.read.update(cx, |read, cx| read.read_from(0, cx));
+    let now = state(cx, &fixture);
+    assert_eq!(
+        (&now["position_ms"], &now["playing"]),
+        (&json!(0), &json!(true))
+    );
+}
+
+#[gpui_kit::test]
+fn a_text_with_no_sound_at_all_stands_still(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    let text = format!("\u{3053}\u{3093}\n{}", signs());
+    type_text(cx, &fixture, &text);
+    fixture.read.update(cx, |read, cx| read.play(cx)).unwrap();
+    run_all(cx, &fixture);
+    fixture.read.update(cx, |read, cx| {
+        read.read_from(0, cx);
+        read.read_from(1, cx);
+        read.seek(500, cx);
+    });
+    let now = state(cx, &fixture);
+    assert_eq!(now["complete"], true, "{now}");
+    assert_eq!(now["playing"], false, "{now}");
+    assert_eq!(
+        (&now["position_ms"], &now["total_ms"]),
+        (&json!(0), &json!(0))
+    );
+    assert!(rows(&fixture).is_empty(), "nothing was read");
+}
 
 /// Lets the timer of a read run, which keeps its place.
 fn tick(cx: &mut VisualTestContext) {

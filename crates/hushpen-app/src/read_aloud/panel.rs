@@ -503,6 +503,31 @@ pub fn preview_row(
     scope: &str,
     cx: &App,
 ) -> AnyElement {
+    let words = ["Preview", "Reads a short sample", "Preview"];
+    sample_row(palette, read, scope, words, cx)
+}
+
+/// The same for Talk back, where each voice has a button of its own: only mixed voices need it.
+pub fn mix_row(
+    palette: Palette,
+    read: &Entity<ReadAloud>,
+    scope: &str,
+    cx: &App,
+) -> Option<AnyElement> {
+    let view = read.read(cx);
+    let mixed = view.model() == VoiceModel::Kokoro && !view.blend().is_empty();
+    let words = ["Hear the mix", "A short sentence", "Play"];
+    mixed.then(|| sample_row(palette, read, scope, words, cx))
+}
+
+/// A row that plays a sample: its name, what it does, and the word on its button.
+fn sample_row(
+    palette: Palette,
+    read: &Entity<ReadAloud>,
+    scope: &str,
+    [name, about, button]: [&'static str; 3],
+    cx: &App,
+) -> AnyElement {
     let view = read.read(cx);
     let previewing = view.previewing();
     let starting = previewing && view.starting();
@@ -516,13 +541,13 @@ pub fn preview_row(
     ui::labeled_row(
         palette,
         hook::id(scope, "preview.row"),
-        "Preview",
+        name,
         Some(if starting {
             "Starting\u{2026}".to_owned()
         } else if previewing {
             "Playing\u{2026}".to_owned()
         } else {
-            "Reads a short sample".to_owned()
+            about.to_owned()
         }),
         div()
             .flex()
@@ -532,7 +557,7 @@ pub fn preview_row(
             .child(ui::button(
                 palette,
                 hook::id(scope, "preview"),
-                if previewing { "Stop" } else { "Preview" },
+                if previewing { "Stop" } else { button },
                 Kind::Plain,
                 Some(&view.focus.preview),
                 view.unavailable().is_none(),
