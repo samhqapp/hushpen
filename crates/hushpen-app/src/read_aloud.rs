@@ -931,8 +931,9 @@ impl ReadAloud {
         match pieces.time_of(byte) {
             // The sound of an archive has another rate than the voices.
             Some(ms) if ms > 0 && audio.player.samples().0 == SAMPLE_RATE => {
-                let (rate, mut samples) = audio.player.samples();
-                samples.truncate((ms * u64::from(rate) / 1000) as usize);
+                let (rate, samples) = audio.player.samples();
+                let end = (ms * u64::from(rate) / 1000) as usize;
+                let samples = samples[..end.min(samples.len())].to_vec();
                 let kept = pieces.cut(&request.text, byte, ms);
                 begin.kept = Some((samples, kept, byte));
             }
