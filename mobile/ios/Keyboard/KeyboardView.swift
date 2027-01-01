@@ -491,7 +491,7 @@ private struct QuickSettings: View {
     @State private var snippets: [KeyboardSnippet] = []
     @State private var presets: [[String: String]] = []
 
-    private var list: some View {
+    var body: some View {
         ScrollView {
             VStack(spacing: 0) {
                 if !model.fullAccess {
@@ -541,20 +541,13 @@ private struct QuickSettings: View {
                         .accessibilityIdentifier("keyboard.snippet.\(snippet.id)")
                     }
                 }
+                allSettings
             }
             .modifier(SettingsCard())
         }
         .scrollIndicators(.hidden)
         .scrollEdgeEffectHidden(true, for: .all)
         .scrollEdgeFade()
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            list
-            // Under the list and not in it, so it is always in sight.
-            allSettings
-        }
         .onAppear {
             guard model.fullAccess else { return }
             snippets = KeyboardSnippet.read(root: KeyboardStatus.groupRoot)
@@ -581,8 +574,8 @@ private struct QuickSettings: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(TapStyle(onPress: model.keyFeedback))
+        .overlay(alignment: .top) { Divider().padding(.leading, 38) }
         .accessibilityIdentifier("keyboard.settings.all")
-        .modifier(SettingsCard())
     }
 
     private static func name(of language: String) -> String { Locale.current.localizedString(forIdentifier: language) ?? language }

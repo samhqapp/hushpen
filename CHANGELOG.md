@@ -31,8 +31,10 @@
 - **The buttons over the phone keyboard have no shape behind them.** On iPhone,
   Paste now looks like the other icons. On Android, Undo, Cancel, Retry, and the
   buttons at the top of a panel do too.
-- **"Open all settings" is always in sight in the settings of the phone
-  keyboard.** It is the last row, under the list, and opens Settings in the app.
+- **"Open all settings" is the last row in the settings of the phone keyboard.**
+  It scrolls with the list and opens Settings in the app.
+- **A shorter text under "Keep microphone ready" on iPhone.** The full
+  explanation is behind the info button beside the title.
 - **A long name stays on one line in the settings of the phone keyboard.** What
   you chose for Spelling or Language and for Cleanup Preset takes the free room of
   its row, and ends in three dots when it is still too long.

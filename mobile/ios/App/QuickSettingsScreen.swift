@@ -112,17 +112,36 @@ struct VibrationPicker: View {
 /// How long the microphone stays ready after its last use.
 struct ReadyPicker: View {
     @AppStorage(KeyboardSetting.readyMinutesKey, store: KeyboardSetting.defaults) private var minutes = KeyboardSetting.readyDefault
+    @State private var explains = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            RowTitle(title: "Keep microphone ready", symbol: "mic.badge.plus")
+            HStack {
+                RowTitle(title: "Keep microphone ready", symbol: "mic.badge.plus")
+                Spacer(minLength: 0)
+                Button("About Keep microphone ready", systemImage: "info.circle") { explains = true }
+                    .labelStyle(.iconOnly)
+                    // In a list a plain button would take the taps of the whole row.
+                    .buttonStyle(.borderless)
+                    .frame(width: 44, height: 44, alignment: .trailing)
+                    .contentShape(Rectangle())
+                    .padding(.vertical, -11)
+                    .accessibilityIdentifier("settings.ready.info")
+                    .popover(isPresented: $explains) {
+                        Text("After a dictation, the next one starts from the keyboard without opening Hushpen. Typing with the Hushpen keyboard or dictating starts the time again. The orange dot stays on until the time is over. Nothing is recorded while it waits. Choose Off to turn the waiting microphone off now.")
+                            .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                            .padding(16).frame(width: 300)
+                            .focusEffectDisabled()
+                            .presentationCompactAdaptation(.popover)
+                    }
+            }
             Picker("Keep microphone ready", selection: $minutes) {
                 ForEach(KeyboardSetting.readyChoices, id: \.self) { Text($0 == 0 ? "Off" : $0 == 60 ? "1 hour" : "\($0) min").tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .accessibilityIdentifier("settings.ready")
-            Text("After a dictation, the next one starts from the keyboard without opening Hushpen. Typing with the Hushpen keyboard or dictating starts the time again. The orange dot stays on until the time is over. Nothing is recorded while it waits. Choose Off to turn the waiting microphone off now.")
+            Text("Start the next dictation from the keyboard without opening Hushpen. Nothing is recorded while it waits.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
