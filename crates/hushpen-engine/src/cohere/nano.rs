@@ -131,6 +131,32 @@ impl Drop for Nano {
     }
 }
 
+// A blocked pipe must also wake up when the user cancels or the GPU hangs.
+fn guarded(
+    child: &mut Child,
+    cancel: &CancelFlag,
+    work: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    std::thread::scope(|scope| {
+        let (done, wait) = mpsc::channel::<()>();
+        scope.spawn(move || {
+            let start = Instant::now();
+            while matches!(
+                wait.recv_timeout(Duration::from_millis(10)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ) {
+                if cancel.is_cancelled() || start.elapsed() > Duration::from_secs(60) {
+                    let _ = child.kill();
+                    break;
+                }
+            }
+        });
+        let result = work();
+        drop(done);
+        result
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,30 +214,4 @@ mod tests {
         assert!(result.is_err());
         assert!(!child.wait().unwrap().success());
     }
-}
-
-// A blocked pipe must also wake up when the user cancels or the GPU hangs.
-fn guarded(
-    child: &mut Child,
-    cancel: &CancelFlag,
-    work: impl FnOnce() -> io::Result<()>,
-) -> io::Result<()> {
-    std::thread::scope(|scope| {
-        let (done, wait) = mpsc::channel::<()>();
-        scope.spawn(move || {
-            let start = Instant::now();
-            while matches!(
-                wait.recv_timeout(Duration::from_millis(10)),
-                Err(mpsc::RecvTimeoutError::Timeout)
-            ) {
-                if cancel.is_cancelled() || start.elapsed() > Duration::from_secs(60) {
-                    let _ = child.kill();
-                    break;
-                }
-            }
-        });
-        let result = work();
-        drop(done);
-        result
-    })
 }
