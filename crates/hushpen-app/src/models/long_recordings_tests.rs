@@ -209,6 +209,45 @@ fn a_cancel_before_the_worker_starts_gets_nothing(cx: &mut TestAppContext) {
     assert!(!on_disk(&rig));
 }
 
+/// The real download: a stop part of the way, then Get again, which goes on from the saved part.
+#[gpui_kit::test]
+#[ignore = "downloads 446 MB"]
+fn the_real_download_goes_on_from_where_it_stopped(cx: &mut TestAppContext) {
+    let quarter = entry().bytes() / 4;
+    let starts = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&starts);
+    let fetch: Arc<Fetch> = Arc::new(move |data, progress| {
+        let first = seen.lock().unwrap().is_empty();
+        let mut from = None;
+        let result = encoder::start(data, &mut |step| {
+            if let Progress::Bytes { done, .. } = step {
+                from.get_or_insert(done);
+                if first && done > quarter {
+                    encoder::cancel(data);
+                }
+            }
+            progress(step);
+        });
+        seen.lock().unwrap().push(from.unwrap_or_default());
+        result
+    });
+    let transfer: Arc<Transfer> = Arc::new(|_, _, _| Ok(Outcome::Cancelled));
+    let rig = testkit::rig_on(cx, catalog::embedded(), transfer, Some(fetch), with_model);
+    for after in [ModelState::NotDownloaded, ModelState::Ready] {
+        rig.models
+            .update(cx, |models, cx| models.download(ID, cx))
+            .unwrap();
+        settle(cx, &rig);
+        assert_eq!(now(cx, &rig).0, after);
+    }
+    let starts = starts.lock().unwrap().clone();
+    assert!(starts[1] > starts[0], "it started over: {starts:?}");
+    rig.models
+        .update(cx, |models, cx| models.delete(ID, cx))
+        .unwrap();
+    assert!(!on_disk(&rig) && rig.downloads().is_empty());
+}
+
 #[gpui_kit::test]
 fn it_goes_with_its_model(cx: &mut TestAppContext) {
     let rig = rig(cx, &[Turn::Works], |storage| {
