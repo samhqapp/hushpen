@@ -56,16 +56,16 @@
       dots.forEach((b, i) => { b.style.left = G.p[i][0] + 'px'; b.style.top = G.p[i][1] + 'px'; }); $$('.pk-g').forEach((g) => { g.style.top = Y(+g.dataset.y) + 'px'; });
       const d = Math.min(2, devicePixelRatio); cv.width = Math.round(W * d); cv.height = Math.round(H * d); cv.getContext('2d').setTransform(d, 0, 0, d, 0, 0);
     };
-    // The dots behind the models: a faint wave everywhere, and one green region that travels to your model.
+    // The dots behind the models: one green region that travels to your model.
     const paint = (ms) => {
       if (!G) return; const { W, H, L, cut, rx, ry, p } = G, c = cv.getContext('2d'), t = ms / 1000, [x1, y1] = p[models.indexOf(shown)]; now ??= [x1, y1]; const e = calm ? 1 : .075; now[0] += (x1 - now[0]) * e; now[1] += (y1 - now[1]) * e; tone += (1 - tone) * .06;
       c.clearRect(0, 0, W, H); c.lineWidth = 1; c.strokeStyle = 'rgba(66, 52, 30, .16)'; c.beginPath(); c.moveTo(L, 8); c.lineTo(L, cut - 5); c.moveTo(L, cut + 5); c.lineTo(L, H - 36); c.lineTo(W, H - 36); c.stroke(); c.setLineDash([2, 5]); c.beginPath(); c.moveTo(L, cut); c.lineTo(W, cut); c.stroke(); c.setLineDash([]);
-      const far = new Path2D(), near = [new Path2D(), new Path2D(), new Path2D(), new Path2D()], dot = (q, x, y, r) => { q.moveTo(x + r, y); q.arc(x, y, r, 0, 6.2832); };
+      const near = [new Path2D(), new Path2D(), new Path2D(), new Path2D()], dot = (q, x, y, r) => { q.moveTo(x + r, y); q.arc(x, y, r, 0, 6.2832); };
       for (let y = 14; y < H - 40; y += 11) for (let x = L + 11; x < W - 2; x += 11) {
         if (Math.abs(y - cut) < 5) continue; const w = Math.sin(t * 1.1 + x * .022 - y * .031) * Math.sin(t * .6 + x * .009 + y * .017), dx = (x - now[0]) / rx, dy = (y - now[1]) / ry, an = Math.atan2(dy, dx), v = tone * (1 - Math.hypot(dx, dy) / (1 + .08 * Math.sin(an * 2 + t * .8) + .06 * Math.sin(an * 3 - t * .6)));
-        if (v > .03) dot(near[Math.min(3, Math.floor(v * 5))], x, y, .9 + 2.1 * Math.min(1, v * 1.9) * (.8 + .2 * w)); else dot(far, x, y, .85 + .65 * w);
+        if (v > .03) dot(near[Math.min(3, Math.floor(v * 5))], x, y, .9 + 2.1 * Math.min(1, v * 1.9) * (.8 + .2 * w));
       }
-      c.fillStyle = 'rgba(66, 52, 30, .16)'; c.fill(far); near.forEach((q, i) => { c.fillStyle = `rgba(16, 185, 129, ${.22 + .09 * i})`; c.fill(q); });
+      near.forEach((q, i) => { c.fillStyle = `rgba(16, 185, 129, ${.22 + .09 * i})`; c.fill(q); });
     };
 
     let shown = null;
