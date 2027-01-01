@@ -70,6 +70,8 @@ pub const FAST: Duration = Duration::from_millis(150);
 /// A control that moves from one state to the other: the knob of a switch, the fill of a
 /// segmented control.
 pub const SLIDE: Duration = Duration::from_millis(180);
+/// The pill on its way out. It comes in over [`SLIDE`].
+pub const AWAY: Duration = Duration::from_millis(140);
 /// A surface that appears or changes: the view in the content pane, a sheet, an onboarding step.
 pub const BASE: Duration = Duration::from_millis(280);
 /// A word that takes the place of another one under the pointer, on the path of Settings.
@@ -83,6 +85,8 @@ pub const FLASH: Duration = Duration::from_millis(1400);
 pub const TRAVEL: f32 = 8.0;
 /// How far something small travels, such as a tooltip.
 pub const NUDGE: f32 = 4.0;
+/// The blur the pill comes out of and goes into, in pixels.
+pub const HAZE: f32 = 8.0;
 
 /// A soft ease-out: it moves from the first frame at an even pace, then slows into place. At half
 /// time it is 69% there, where a cubic ease-out is already at 88% and reads as a jump. It never

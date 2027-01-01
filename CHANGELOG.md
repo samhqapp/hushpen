@@ -42,6 +42,11 @@
   and About are in Settings now, and the search finds every setting.
 - **Move the dictation bar on a small screen.** Click its top or bottom edge in
   Settings, Dictation. Cleanup shows an example sentence before and after for each profile.
+- **Shorter help in Settings.** A setting has one short line of help, or none when
+  its name says it all. The menu of the AI model says the size of each model and
+  what it can do. Menus and buttons under each other have the same width.
+- **The pill comes out of a soft blur and goes away the same way,** in less than a
+  fifth of a second. With Reduce Motion it only fades.
 - **Calmer motion.** Page changes, sheets and setup steps
   take about a third of a second and settle softly. Hover fills, icons and
   notices fade instead of jumping, and a closed sheet fades out. Buttons still

@@ -27,14 +27,17 @@ pub(crate) fn quick(
     let mut page = Page::new(settings, None, dictation, cx);
     page.look = Look::Quick;
     page.most = Some(width - 2.0 * size::ROW_PADDING - NAME_WIDTH);
-    let mut rows = rows_of(RowId::Language, &page, cx);
-    // The notice about a language the model lacks is in `attention`.
-    rows.truncate(1);
-    rows.extend(speech_model(&page, cx));
-    rows.push(cleanup::ai_cleanup(&page, cx));
-    rows.push(microphone(&page, cx));
-    rows.push(audio::sounds(&page, cx));
-    rows.push(audio::mute_output(&page, cx));
+    let rows = ui::same_width(page.most, || {
+        let mut rows = rows_of(RowId::Language, &page, cx);
+        // The notice about a language the model lacks is in `attention`.
+        rows.truncate(1);
+        rows.extend(speech_model(&page, cx));
+        rows.push(cleanup::ai_cleanup(&page, cx));
+        rows.push(microphone(&page, cx));
+        rows.push(audio::sounds(&page, cx));
+        rows.push(audio::mute_output(&page, cx));
+        rows
+    });
     let mut card = ui::group_frame(settings_id("quick"), page.palette)
         .pb(px(ui::CARD_END))
         .child(ui::card_head(

@@ -403,66 +403,69 @@ pub(super) fn render(
         let people = status
             .map(|status| status.people.clone())
             .unwrap_or_default();
-        let mut rows: Vec<AnyElement> = people
-            .iter()
-            .enumerate()
-            .map(|(index, person)| {
-                let key = format!("share.revoke.{index}");
-                let (devices, person_name) = (devices.clone(), person.clone());
-                ui::labeled_row(
-                    palette,
-                    hook::id("devices", &format!("share.person.{index}")),
-                    person.clone(),
+        let rows = ui::same_width(None, || {
+            let mut rows: Vec<AnyElement> = people
+                .iter()
+                .enumerate()
+                .map(|(index, person)| {
+                    let key = format!("share.revoke.{index}");
+                    let (devices, person_name) = (devices.clone(), person.clone());
+                    ui::labeled_row(
+                        palette,
+                        hook::id("devices", &format!("share.person.{index}")),
+                        person.clone(),
+                        None,
+                        ui::button(
+                            palette,
+                            hook::id("devices", &key),
+                            "Revoke",
+                            Kind::Plain,
+                            Some(&state.focus.get(&key, cx)),
+                            ready,
+                            move |_, cx| {
+                                devices.update(cx, |state, cx| state.share_revoke(&person_name, cx))
+                            },
+                        ),
+                    )
+                })
+                .collect();
+            if !blocked {
+                let typed = !state.share_name.read(cx).value().trim().is_empty();
+                rows.push(note(
+                    "share.name.note",
+                    "Name the person or device. You can revoke each key separately.".into(),
                     None,
+                ));
+                let add = {
+                    let devices = devices.clone();
                     ui::button(
                         palette,
-                        hook::id("devices", &key),
-                        "Revoke",
-                        Kind::Plain,
-                        Some(&state.focus.get(&key, cx)),
-                        ready,
-                        move |_, cx| {
-                            devices.update(cx, |state, cx| state.share_revoke(&person_name, cx))
-                        },
-                    ),
-                )
-            })
-            .collect();
-        if !blocked {
-            let typed = !state.share_name.read(cx).value().trim().is_empty();
-            rows.push(note(
-                "share.name.note",
-                "Name the person or device. You can revoke each key separately.".into(),
-                None,
-            ));
-            let add = {
-                let devices = devices.clone();
-                ui::button(
-                    palette,
-                    hook::id("devices", "share.add"),
-                    "Generate key",
-                    Kind::Default,
-                    Some(&state.focus.get("share.add", cx)),
-                    ready && typed,
-                    move |_, cx| devices.update(cx, |state, cx| state.share_add(cx)),
-                )
-                .into_any_element()
-            };
-            rows.push(
-                ui::row(palette)
-                    .id(hook::id("devices", "share.name.row"))
-                    .test_support()
-                    .gap(gpui_kit::px(space::SM))
-                    .child(gpui_kit::div().flex_1().min_w_0().child(ui::field(
-                        palette,
-                        hook::id("devices", "share.name"),
-                        "Person or device name",
-                        &state.share_name,
-                    )))
-                    .child(add)
-                    .into_any_element(),
-            );
-        }
+                        hook::id("devices", "share.add"),
+                        "Generate key",
+                        Kind::Default,
+                        Some(&state.focus.get("share.add", cx)),
+                        ready && typed,
+                        move |_, cx| devices.update(cx, |state, cx| state.share_add(cx)),
+                    )
+                    .into_any_element()
+                };
+                rows.push(
+                    ui::row(palette)
+                        .id(hook::id("devices", "share.name.row"))
+                        .test_support()
+                        .gap(gpui_kit::px(space::SM))
+                        .child(gpui_kit::div().flex_1().min_w_0().child(ui::field(
+                            palette,
+                            hook::id("devices", "share.name"),
+                            "Person or device name",
+                            &state.share_name,
+                        )))
+                        .child(add)
+                        .into_any_element(),
+                );
+            }
+            rows
+        });
         if !rows.is_empty() {
             body.push(sheet::section(palette, "share.people", rows, None));
         }

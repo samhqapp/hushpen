@@ -2,7 +2,7 @@
 
 use crate::hook;
 use crate::onboarding::Onboarding;
-use crate::theme::{Palette, SECONDARY, StyledType, size, space};
+use crate::theme::{Palette, size, space};
 use crate::ui::{self, Kind};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
@@ -66,15 +66,13 @@ pub(crate) fn rows(
         .collect()
 }
 
-/// Small text under a row. A card of Settings can be narrow, so there it takes a second line where
-/// it has to; the steps of setup keep one line.
+/// Small text under a row. The help of Settings is never cut; the steps of setup keep one line.
 fn help(palette: Palette, scope: &str) -> gpui_kit::Div {
-    if scope != "settings" {
-        return ui::secondary(palette);
+    if scope == "settings" {
+        ui::help_text(palette)
+    } else {
+        ui::secondary(palette)
     }
-    div()
-        .text_token(SECONDARY)
-        .text_color(palette.label_secondary)
 }
 
 fn permission_row(

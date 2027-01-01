@@ -184,7 +184,13 @@ impl Settings {
     }
 }
 
+/// Add and Cancel share a width of their own: the one of the menus in this card would leave no
+/// room for the name.
 pub(in crate::settings) fn add_profile_row(page: &Page, cx: &mut App) -> AnyElement {
+    ui::same_width(None, || profile_form(page, cx))
+}
+
+fn profile_form(page: &Page, cx: &mut App) -> AnyElement {
     let actions = &page.settings.read(cx).prompt.profiles;
     let add = page.settings.clone();
     let row = div()
@@ -193,15 +199,17 @@ pub(in crate::settings) fn add_profile_row(page: &Page, cx: &mut App) -> AnyElem
         .gap(px(space::SM))
         .px(px(size::ROW_PADDING))
         .py(px(space::SM))
-        .child(div().flex().child(ui::button(
-            page.palette,
-            id("add"),
-            "+ Add profile",
-            Kind::Plain,
-            Some(&actions.add_focus),
-            true,
-            move |window, cx| add.update(cx, |me, cx| me.open_profile_form(window, cx)),
-        )));
+        .child(div().flex().child(ui::own_width(|| {
+            ui::button(
+                page.palette,
+                id("add"),
+                "+ Add profile",
+                Kind::Plain,
+                Some(&actions.add_focus),
+                true,
+                move |window, cx| add.update(cx, |me, cx| me.open_profile_form(window, cx)),
+            )
+        })));
     let Some(name) = &actions.name else {
         return row.into_any_element();
     };
@@ -272,11 +280,7 @@ pub(in crate::settings) fn remove_profile_button(
     ui::button(
         page.palette,
         id(&format!("{}.remove", profile.key())),
-        if confirming {
-            "Confirm removal"
-        } else {
-            "Remove"
-        },
+        if confirming { "Remove?" } else { "Remove" },
         Kind::Plain,
         actions.remove_focus.get(&number),
         true,

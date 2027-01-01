@@ -24,12 +24,13 @@ use gpui_kit::{AppContext as _, HeadlessAppContext, px, size};
 use gpui_wgpu::CosmicTextSystem;
 use hushpen_app::assets::{AppAssets, register_fonts};
 use hushpen_app::flow_bar::view::{
-    CANCELLED_TEXT, Preview, Props, STARTING_TEXT, WAVE_BARS, at_rest, drawn_wave, measure_in,
-    size_of,
+    CANCELLED_TEXT, Preview, Props, STARTING_TEXT, WAVE_BARS, at_rest, drawn_wave, margin,
+    measure_in, size_of,
 };
 use hushpen_app::flow_bar::working::{LONG_WAIT_MS, Mix, Stage};
 use hushpen_app::mic::{MicBackend, MicSession};
 use hushpen_app::settings::SettingsPage;
+use hushpen_app::shell::TWO_COLUMNS;
 use hushpen_app::theme::{self, Appearance, chrome, size, space};
 use hushpen_app::views::View;
 use hushpen_audio::{CaptureError, EventSink, InputDevice};
@@ -351,7 +352,7 @@ fn selected_view(scene: Scene) -> Option<View> {
 }
 
 /// Runs the three scans over a capture: color only inside the controls and words that may
-/// have it, only the lines a group draws, and rows of one line plus at most two lines of help.
+/// have it, only the lines a group draws, and rows of one line plus at most one line of help.
 /// The reports go to the output folder. Returns what broke a rule.
 fn scan_shot(scene: Scene, name: &str, shot: &Shot, failures: &mut Vec<String>) {
     let (colors, color_problems) = scan::colored_regions(&shot.image, &shot.nodes);
@@ -441,6 +442,31 @@ fn check_least(appearance: Appearance, scenes: Vec<Scene>) {
         "pixel baselines failed:\n{}",
         failures.join("\n")
     );
+}
+
+/// Every page of Settings where its cards are the narrowest: the first width with two columns,
+/// and the least window.
+#[test]
+fn every_help_of_settings_fits_one_line() {
+    let mut failures = Vec::new();
+    for window in [(TWO_COLUMNS, space::WINDOW_HEIGHT), LEAST] {
+        for page in SettingsPage::ALL {
+            let scene = Scene::Settings(SettingsShot::Unfolded(page));
+            let shot = scenes::capture_at(scene, Appearance::Light, window);
+            let (texts, problems) = scan::help_report(&shot.nodes);
+            // General needs no help, and Permissions shows the words of the first-run steps.
+            let bare = [SettingsPage::General, SettingsPage::Permissions].contains(&page);
+            if texts == 0 && !bare {
+                failures.push(format!("{page:?} at {}: no help found", window.0));
+            }
+            failures.extend(
+                problems
+                    .into_iter()
+                    .map(|problem| format!("{page:?} at {}: {problem}", window.0)),
+            );
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
@@ -736,16 +762,16 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
     history_hover.hover = true;
     let mut recover_hover = message(BarState::Cancelled, CANCELLED_TEXT, false);
     recover_hover.hover = true;
-    // A bar on its way in and one on its way out: the whole pill fades and scales a little in
-    // place, at the size of its state.
+    // A bar on its way in and one on its way out: the whole pill blurs and fades in place, at the
+    // size of its state.
     let appearing = Props {
-        presence: 0.6,
-        scale: 0.984,
+        presence: 0.9,
+        blur: 2.5,
         ..listening.clone()
     };
     let leaving = Props {
-        presence: 0.3,
-        scale: 0.972,
+        presence: 0.6,
+        blur: 5.0,
         ..message(BarState::Undo, result_text(false), false)
     };
     // The wave folds into the tick: the bars half together, then the tick half drawn.
@@ -863,11 +889,15 @@ fn capture_flow_bar_in(mut props: Props, appearance: Appearance) -> RgbaImage {
     // The window takes the size of the pill, so the line is measured before it opens.
     cx.update(|cx| measure_in(&mut props, cx));
     let (width, height) = props.frame.unwrap_or_else(|| size_of(&props));
+    let around = 2.0 * margin(&props);
     let handle = cx
-        .open_window(size(px(width), px(height)), move |window, cx| {
-            let bar = cx.new(|_| Preview(props));
-            cx.new(|cx| gpui_kit::base::Root::new(bar, window, cx))
-        })
+        .open_window(
+            size(px(width + around), px(height + around)),
+            move |window, cx| {
+                let bar = cx.new(|_| Preview(props));
+                cx.new(|cx| gpui_kit::base::Root::new(bar, window, cx))
+            },
+        )
         .expect("open the headless window");
     cx.run_until_parked();
     cx.capture_screenshot(handle.into())

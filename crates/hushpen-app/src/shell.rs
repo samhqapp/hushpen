@@ -814,8 +814,9 @@ impl Shell {
     }
 }
 
-/// The width of the window from which the cards of Settings stand in two columns.
-const TWO_COLUMNS: f32 = 1100.0;
+/// The width of the window from which the cards of Settings stand in two columns. At this width
+/// every name still has one line of help.
+pub const TWO_COLUMNS: f32 = 1160.0;
 
 /// One row of the sidebar, filled while `active`. The fill fades from the row that was picked
 /// before to this one, and a lighter one follows the pointer.

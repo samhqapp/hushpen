@@ -57,12 +57,10 @@ pub fn detect(page: &Page, cx: &mut App) -> AnyElement {
             Settings::set_note_detection,
         )
     });
-    let detail = "Start a dictation with these words to save it as a note. The text is then not \
-        typed.";
     page.menu(
         key,
         "Voice notes",
-        detail,
+        "Words that start a note",
         label(&DETECT, &stored, DETECT[1].1),
         slots::NOTES,
         menu,
@@ -130,7 +128,7 @@ pub fn ignored(page: &Page, cx: &mut App) -> AnyElement {
     page.menu(
         IGNORED_SETTING,
         "Never record calls in",
-        "Hushpen does not ask about calls in these apps.",
+        "Hushpen does not ask there",
         value,
         slots::MEETINGS_IGNORED,
         menu,

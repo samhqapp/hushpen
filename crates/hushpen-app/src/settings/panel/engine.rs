@@ -16,12 +16,12 @@ const IDLE_CHOICES: &[(Policy, &str, &str)] = &[
     (
         Policy::PageOut,
         "Move to disk",
-        "After the idle time, moves the model to disk. The next dictation brings it back.",
+        "Moves it to disk. The next dictation brings it back",
     ),
     (
         Policy::Unload,
         "Unload",
-        "Frees the memory after the idle time. The next use loads it again.",
+        "Frees the memory. The next use loads it again",
     ),
 ];
 
@@ -30,18 +30,11 @@ fn stored_policy(page: &Page, cx: &App) -> Policy {
     Policy::parse(Some(&stored), Os::current().capabilities(false, false))
 }
 
-/// The speech model of this computer, with the memory it takes once loaded.
-fn speech_model(page: &Page, cx: &App) -> (String, Option<String>) {
+/// The memory the speech model of this computer takes once loaded.
+fn speech_memory(page: &Page, cx: &App) -> Option<String> {
     let stored = page.settings.read(cx).stored_str("dictation.modelId");
     let language = page.settings.read(cx).stored_str("dictation.language");
-    hushpen_engine::speech_choice(&stored, &language).map_or_else(
-        || ("The speech model".to_owned(), None),
-        |entry| {
-            let name = entry.name.as_str();
-            let name = name.split_once(" by ").map_or(name, |(model, _)| model);
-            (name.to_owned(), idle_memory(entry))
-        },
-    )
+    idle_memory(hushpen_engine::speech_choice(&stored, &language)?)
 }
 
 fn idle_memory(entry: &hushpen_core::catalog::ModelEntry) -> Option<String> {
@@ -65,14 +58,9 @@ fn loaded_model_uses_resident_memory_instead_of_download_size() {
 /// `engine.idlePolicy` and the stored choice carries over.
 pub fn load_before_speak(page: &Page, cx: &mut App) -> AnyElement {
     let on = stored_policy(page, cx) == Policy::Keep;
-    let (name, size) = speech_model(page, cx);
-    let mut detail = if on {
-        format!("{name} stays loaded, so dictation starts at once.")
-    } else {
-        format!("Keeps {name} loaded so dictation starts at once.")
-    };
-    if let Some(size) = size {
-        detail.push_str(&format!(" Uses about {size} of RAM while idle."));
+    let mut detail = "Dictation starts at once".to_owned();
+    if let Some(size) = speech_memory(page, cx) {
+        detail.push_str(&format!(". Uses about {size} of RAM"));
     }
     page.toggle(
         "engine.loadBeforeSpeak",
@@ -115,7 +103,7 @@ pub fn idle_policy(page: &Page, cx: &mut App) -> AnyElement {
             page,
             "engine.idlePolicy",
             "When the model is not used",
-            "Stays loaded while \u{201c}Keep the speech model loaded\u{201d} is on",
+            "Set by the switch above",
             "Keep in memory".to_owned(),
             slots::IDLE_POLICY,
         );
@@ -168,7 +156,7 @@ pub fn idle_minutes(page: &Page, cx: &mut App) -> Vec<AnyElement> {
         .read(cx)
         .stored_f64("engine.idleMinutes")
         .unwrap_or(15.0) as i64;
-    let detail = "Counted from the end of the last dictation or read-aloud.";
+    let detail = "Counted from your last dictation or read-aloud";
     if stored_policy(page, cx) == Policy::Keep {
         return vec![kept(
             page,
@@ -218,7 +206,7 @@ pub fn gpu(page: &Page, cx: &mut App) -> AnyElement {
     page.toggle(
         "engine.gpu",
         "Use the GPU",
-        "The graphics chip runs the speech and AI models faster.",
+        "Speech and AI models run faster",
         on,
         slots::GPU,
         Settings::toggle_gpu,
@@ -265,7 +253,7 @@ pub fn threads(page: &Page, cx: &mut App) -> AnyElement {
     page.menu(
         "engine.threads",
         "Threads",
-        "The CPU threads the speech engine uses.",
+        "CPU threads for the speech engine",
         current,
         slots::THREADS,
         menu,

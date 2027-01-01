@@ -34,23 +34,16 @@ struct Row {
     switch_focus: FocusHandle,
 }
 
+/// The name of a shortcut, and the help where the name does not say it all. The recorder field
+/// leaves it about 115 px on a page of two columns.
 fn text_of(slot: Slot) -> (&'static str, &'static str) {
     match slot {
-        Slot::Hold => ("Hold to dictate", "Hold this key while you speak."),
-        Slot::HandsFree => (
-            "Dictate without holding a key",
-            "Use the shortcut to start dictating. Use it again to stop.",
-        ),
-        Slot::PasteLast => ("Paste last transcript", "Pastes your last dictation again."),
-        Slot::Command => (
-            "Edit by voice",
-            "Hold the key and say what to change in the selected text.",
-        ),
-        Slot::ReadAloud => ("Read aloud", "Reads the selected text out loud."),
-        Slot::CleanSelection => (
-            "Clean up selection",
-            "Cleans up the selected text in place. Undo brings it back.",
-        ),
+        Slot::Hold => ("Hold to dictate", ""),
+        Slot::HandsFree => ("Dictate without holding a key", "Press again to stop"),
+        Slot::PasteLast => ("Paste last transcript", ""),
+        Slot::Command => ("Edit by voice", "Say what to change"),
+        Slot::ReadAloud => ("Read aloud", ""),
+        Slot::CleanSelection => ("Clean up selection", "Undo brings it back"),
     }
 }
 
@@ -79,8 +72,7 @@ pub struct Look {
     pub field: f32,
     /// Whether the help of a shortcut shows under its name.
     pub help: bool,
-    /// The card has little room, as in two columns: a long name and long keys take a second line,
-    /// and the help runs under both.
+    /// The card has little room, as in two columns, so long keys take a second line.
     pub narrow: bool,
 }
 
@@ -107,7 +99,7 @@ pub fn slot_rows(
         let built_in = me.value(Slot::HandsFree).combo().is_none();
         let detail = match slot {
             Slot::Hold if !me.is_on(slot) && me.is_on(Slot::HandsFree) && built_in => {
-                "Off. Pressing twice still dictates. Turn it on to change it.".to_owned()
+                "Pressing twice works".to_owned()
             }
             _ => detail.to_owned(),
         };
@@ -332,9 +324,6 @@ fn shortcut_row(
         .child(reset)
         .child(ui::announced(field.child(shown), !usable))
         .child(switch);
-    if look.narrow && look.help {
-        return ui::stacked_row(palette, id, row.title, row.detail, controls);
-    }
     let detail = look.help.then_some(row.detail);
     ui::labeled_row(palette, id, row.title, detail, controls)
 }

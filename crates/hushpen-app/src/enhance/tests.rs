@@ -263,7 +263,7 @@ fn the_row_offers_off_auto_and_custom_and_starts_on_auto(cx: &mut TestAppContext
     );
     assert_eq!(
         label(cx, &rig, "settings.audio.enhance.row.detail"),
-        "Adjusts the recording so the speech model hears you better."
+        "Helps the model hear you"
     );
     assert!(selected(cx, &rig, "settings.audio.enhance.auto"));
     assert!(!present(cx, &rig, "settings.audio.enhance.adjust"));
@@ -286,7 +286,7 @@ fn picking_custom_opens_the_sheet_and_esc_gives_focus_back(cx: &mut TestAppConte
     assert_eq!(label(cx, &rig, "enhance.treble.value"), "0 dB");
     assert_eq!(
         label(cx, &rig, "enhance.noiseReduction.row.detail"),
-        "Can make the text worse. For noisy rooms only. Skips a quiet voice."
+        "For noisy rooms only. Can make the text worse."
     );
     assert!(
         present(cx, &rig, "enhance.play"),

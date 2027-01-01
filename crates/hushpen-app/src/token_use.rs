@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Where a token may be used: a file under `src`, the function that holds the use, the token.
-const ALLOWED: [(&str, &str, &str); 45] = [
+const ALLOWED: [(&str, &str, &str); 47] = [
     // The drop zone outlines in it while files are dragged over the window, as a drop target.
     ("import/panel.rs", "drop_zone", "accent"),
     // The default button fills with it; the plain button is a link and takes it for text.
@@ -74,6 +74,9 @@ const ALLOWED: [(&str, &str, &str); 45] = [
     ("home.rs", "recent_row", "success"),
     // The active Cleanup profile's check.
     ("settings/panel/cleanup.rs", "profile_line", "accent"),
+    // The chosen option of a menu whose options say what they can do: a soft fill and the check.
+    ("ui/menu.rs", "tall_option", "accent"),
+    ("ui/menu.rs", "option_row", "accent"),
     // A step of the path in Settings that cannot work.
     ("settings/panel/path.rs", "render", "error"),
     ("settings/panel/path.rs", "tile", "error"),

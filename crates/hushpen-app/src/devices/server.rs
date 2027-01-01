@@ -308,11 +308,7 @@ pub(super) fn keep_row(
             palette.label_secondary,
         ),
         (true, false, true) => (
-            format!(
-                "Could not load: {} free, it needs {}.",
-                gigabytes(free),
-                gigabytes(need)
-            ),
+            format!("Needs {}, only {} free", gigabytes(need), gigabytes(free)),
             palette.error,
         ),
         (true, false, false) => (
@@ -491,7 +487,7 @@ pub(super) fn run_on_section(
         });
         rows.push(ui::menu_row(
             palette,
-            "CPU threads a model uses on this server",
+            "CPU threads per model",
             ui::PopUp {
                 id: hook::id("devices", "threads"),
                 label: "Threads",
@@ -519,7 +515,7 @@ pub(super) fn kept_rows(palette: Palette, devices: &Entity<Devices>, cx: &App) -
             "rule",
             "When the model is not used",
             "Keep in memory",
-            "Stays loaded while the switch above is on",
+            "The switch above keeps it loaded",
         ),
         (
             "idleTime",

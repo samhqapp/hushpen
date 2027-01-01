@@ -49,7 +49,7 @@ pub(crate) struct Around<'a> {
 /// How a row looks on the page that draws it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Look {
-    /// On its own page: the name with one or two lines of help.
+    /// On its own page: the name with one line of help.
     Full,
     /// On General: the name alone.
     Short,
@@ -119,7 +119,8 @@ impl Page {
         }
     }
 
-    /// The row `id` with a control that leaves little room: its help runs under both.
+    /// The row `id` with a help whose words are fixed, such as what happens to a recording. It runs
+    /// under the name and the control, and takes the lines it needs.
     fn stacked(
         &self,
         id: SharedString,
@@ -171,24 +172,49 @@ impl Page {
         slot: usize,
         menu: Option<ui::Menu>,
     ) -> AnyElement {
+        let button = self.menu_button(name, title, current, slot, menu);
+        self.labeled(settings_id(&format!("{name}.row")), title, detail, button)
+    }
+
+    /// The same with its help under the name and the button, as in [`Self::stacked`].
+    fn long_menu(
+        &self,
+        name: &'static str,
+        title: &'static str,
+        detail: &str,
+        current: String,
+        slot: usize,
+        menu: Option<ui::Menu>,
+    ) -> AnyElement {
+        let button = self.menu_button(name, title, current, slot, menu);
+        self.stacked(settings_id(&format!("{name}.row")), title, detail, button)
+    }
+
+    fn menu_button(
+        &self,
+        name: &'static str,
+        title: &'static str,
+        current: String,
+        slot: usize,
+        menu: Option<ui::Menu>,
+    ) -> AnyElement {
         let settings = self.settings.clone();
-        let id = settings_id(name);
         let button = ui::PopUp {
-            id: id.clone(),
+            id: settings_id(name),
             label: title,
             current,
             enabled: true,
             focus: &self.focus[slot],
             menu,
         };
-        self.labeled(
-            format!("{id}.row").into(),
-            title,
-            detail,
-            ui::pop_up(self.palette, button.at_most(self.most), move |_, cx| {
-                settings.update(cx, |me, cx| me.toggle_picker(name, cx))
-            }),
-        )
+        ui::pop_up(self.palette, button.at_most(self.most), move |_, cx| {
+            settings.update(cx, |me, cx| me.toggle_picker(name, cx))
+        })
+    }
+
+    /// One card: its rows have the room of Settings, and its menus and buttons share a width.
+    fn rows<T>(&self, build: impl FnOnce() -> T) -> T {
+        ui::roomy(|| ui::same_width(self.most, build))
     }
 
     fn picker_open(&self, name: &str, cx: &App) -> bool {
@@ -391,7 +417,7 @@ fn microphone(page: &Page, cx: &mut App) -> Vec<AnyElement> {
     let button = denied.then(|| open_permissions(page, "mic.permissions"));
     let parts = crate::mic::panel::parts(&mic, page.most, button, cx);
     let id = settings_id("audio.mic");
-    let mut rows = vec![page.stacked(id, "Microphone", parts.detail, parts.controls)];
+    let mut rows = vec![page.labeled(id, "Microphone", parts.detail, parts.controls)];
     rows.extend(parts.more);
     rows
 }
@@ -496,6 +522,10 @@ fn fold(section: Section, page: &Page, rows: Vec<AnyElement>, cx: &App) -> Optio
 
 /// The card of `section`, or nothing where none of its rows applies.
 fn card(section: Section, page: &Page, cx: &mut App) -> Option<AnyElement> {
+    page.rows(|| section_card(section, page, cx))
+}
+
+fn section_card(section: Section, page: &Page, cx: &mut App) -> Option<AnyElement> {
     let (mut rows, folded) = split_rows(section, page, cx);
     rows.extend(fold(section, page, folded, cx));
     if rows.is_empty() {
@@ -503,23 +533,17 @@ fn card(section: Section, page: &Page, cx: &mut App) -> Option<AnyElement> {
     }
     let help = match section {
         Section::Dictate => {
-            let off = page
-                .shortcuts
-                .as_ref()
-                .map_or("", |shortcuts| shortcuts.read(cx).off_help());
-            Some(format!(
-                "Click a shortcut, then press the keys. Esc cancels.{off}"
-            ))
+            let shortcuts = page.shortcuts.as_ref();
+            let off = shortcuts.is_some_and(|shortcuts| shortcuts.read(cx).any_off());
+            Some(if off {
+                "Turn a shortcut on to change its keys.".to_owned()
+            } else {
+                "Click a shortcut, then press the keys. Esc cancels.".to_owned()
+            })
         }
-        Section::Bar => {
-            Some("Dragging the bar overrides the position until you pick again.".to_owned())
-        }
+        Section::Bar => Some("Or drag the bar. It stays until you pick again.".to_owned()),
         Section::Profile => cleanup::profile_help(page, cx),
-        Section::Voice => Some(
-            "The read-aloud shortcut and the Read aloud tab on Home use this voice. All voice \
-             models run on this computer."
-                .to_owned(),
-        ),
+        Section::Voice => Some("All voice models run on this computer.".to_owned()),
         _ => None,
     };
     if section == Section::Dictate {
@@ -587,9 +611,9 @@ fn cards(
             put([card(Section::Sounds, page, cx)], [2]),
         ),
         SettingsPage::Dictation => {
-            let try_it = around
-                .dictation
-                .map(|dictation| crate::dictation::panel::try_it(dictation, around.shell, cx));
+            let try_it = around.dictation.map(|dictation| {
+                page.rows(|| crate::dictation::panel::try_it(dictation, around.shell, cx))
+            });
             (
                 put([try_it, card(Section::Speech, page, cx)], [1, 3]),
                 put([card(Section::Bar, page, cx)], [2]),
@@ -619,7 +643,11 @@ fn cards(
             put([card(Section::Calls, page, cx)], [1]),
             put([card(Section::YourData, page, cx)], [2]),
         ),
-        SettingsPage::Permissions => (put([permissions(page, cx)], [1]), Vec::new()),
+        SettingsPage::Permissions => {
+            // One card with long texts and up to two buttons in a row, so it is as wide as the page.
+            let card = page.rows(|| permissions(page, cx));
+            return ui::columns(false, put([card], [1]), Vec::new());
+        }
         SettingsPage::App => (
             put(
                 [
@@ -646,7 +674,7 @@ fn cards(
 
 /// The shortcut of Read aloud, which is also with the other shortcuts.
 fn read_aloud_key(page: &Page, cx: &mut App) -> Option<AnyElement> {
-    let rows = rows_of(RowId::ReadAloud, page, cx);
+    let rows = page.rows(|| rows_of(RowId::ReadAloud, page, cx));
     let id = settings_id("readAloud.shortcut");
     (!rows.is_empty()).then(|| ui::card(id, page.palette, "Shortcut", rows, None))
 }
@@ -690,23 +718,27 @@ fn general(page: &Page, cx: &mut App) -> AnyElement {
         let id = settings_id(&format!("general.{key}"));
         (!rows.is_empty()).then(|| ui::card(id, page.palette, title, rows, None))
     };
-    let hear = rows(&[RowId::Microphone, RowId::InputGain, RowId::Enhance], cx);
-    let mut words = rows(&[RowId::Language], cx);
-    words.extend(quick::speech_model(&short, cx));
-    words.extend(rows(&[RowId::AiCleanup], cx));
-    words.push(cleanup::profile_menu(&short, cx));
-    let key = rows(&[RowId::HoldKey], cx);
-    let mut way = vec![flow_bar::place(&short, cx)];
-    way.extend(rows(&[RowId::Sounds, RowId::MuteOutput], cx));
-    if ROWS
-        .iter()
-        .any(|meta| meta.id == RowId::Meetings && meta.here())
-    {
-        // What happens to a recording is part of the choice, so this row keeps its help.
-        way.push(notes::meetings(page, cx));
-    }
-    way.extend(rows(&[RowId::LaunchAtLogin], cx));
-    let slow = rows(&[RowId::KeepLoaded, RowId::Gpu, RowId::Threads], cx);
+    let hear = page.rows(|| rows(&[RowId::Microphone, RowId::InputGain, RowId::Enhance], cx));
+    let words = page.rows(|| {
+        let mut words = rows(&[RowId::Language], cx);
+        words.extend(quick::speech_model(&short, cx));
+        words.extend(rows(&[RowId::AiCleanup], cx));
+        words.push(cleanup::profile_menu(&short, cx));
+        words
+    });
+    let key = page.rows(|| rows(&[RowId::HoldKey], cx));
+    let way = page.rows(|| {
+        let mut way = vec![flow_bar::place(&short, cx)];
+        way.extend(rows(&[RowId::Sounds, RowId::MuteOutput], cx));
+        let calls = |meta: &search::RowMeta| meta.id == RowId::Meetings && meta.here();
+        if ROWS.iter().any(calls) {
+            // What happens to a recording is part of the choice, so this row keeps its help.
+            way.push(notes::meetings(page, cx));
+        }
+        way.extend(rows(&[RowId::LaunchAtLogin], cx));
+        way
+    });
+    let slow = page.rows(|| rows(&[RowId::KeepLoaded, RowId::Gpu, RowId::Threads], cx));
     let problems = ui::columns(
         page.wide,
         put(
@@ -933,6 +965,15 @@ pub(crate) fn model_controls(
     cx: &mut App,
 ) -> Option<AnyElement> {
     let page = Page::new(settings, None, None, cx);
+    page.rows(|| model_rows(&page, view, memory_already_visible, cx))
+}
+
+fn model_rows(
+    page: &Page,
+    view: View,
+    memory_already_visible: bool,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let palette = page.palette;
     let section = if view == View::Models {
         Section::Models
@@ -941,7 +982,7 @@ pub(crate) fn model_controls(
     };
     // The cleanup model shows on the Cleanup page and among the models.
     let mut rows = if view == View::Models {
-        rows_of(RowId::AiModel, &page, cx)
+        rows_of(RowId::AiModel, page, cx)
     } else {
         Vec::new()
     };
@@ -954,24 +995,24 @@ pub(crate) fn model_controls(
         if !meta.here() || (memory && memory_already_visible) {
             continue;
         }
-        let lines = lines_of(meta.id, &page, cx);
+        let lines = lines_of(meta.id, page, cx);
         if meta.id.folded() {
             folded.extend(lines);
         } else {
             rows.extend(lines);
         }
     }
-    rows.extend(fold(section, &page, folded, cx));
+    rows.extend(fold(section, page, folded, cx));
     if rows.is_empty() {
         return None;
     }
-    if let Some(message) = settings.read(cx).notice.clone() {
+    if let Some(message) = page.settings.read(cx).notice.clone() {
         let id = "source.notice";
         // On Devices itself there is no page to open.
         rows.push(if view == View::Devices {
             ui::notice_row(palette, settings_id(id), message, Notice::Alert, None)
         } else {
-            notice_of(&page, id, message)
+            notice_of(page, id, message)
         });
     }
     let help = (view == View::Models).then(|| {

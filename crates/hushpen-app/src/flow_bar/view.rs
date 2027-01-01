@@ -15,10 +15,10 @@ use crate::theme::hud::{BODY_SM, color, radius, size};
 use crate::theme::{FONT_FAMILY, StyledType, space};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, Entity, FillOptions, FontWeight, Hsla, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, PathBuilder, PathStyle, Rgba, Role, SharedString,
-    StatefulInteractiveElement, Styled, TextRun, Window, WindowTextSystem, canvas, div, font,
-    point, px, rgb, svg,
+    AnyElement, App, Bounds, BoxShadow, ClickEvent, Corners, Div, Entity, FillOptions, FontWeight,
+    Hsla, InteractiveElement, IntoElement, Length, MouseButton, ParentElement, PathBuilder,
+    PathStyle, Rgba, Role, SharedString, StatefulInteractiveElement, Styled, TextRun, Window,
+    WindowTextSystem, canvas, div, font, point, px, relative, rgb, svg,
 };
 pub use hushpen_core::flow_bar::CANCELLED_TEXT;
 use hushpen_core::flow_bar::{Ask, BarState, bar_heights, result_text};
@@ -106,8 +106,11 @@ pub struct Props {
     pub frame: Option<(f32, f32)>,
     /// The opacity of the whole bar: 0 is gone, 1 is fully shown.
     pub presence: f32,
-    /// The scale of the pill in its window while it comes and goes.
-    pub scale: f32,
+    /// The blur of the pill while it comes and goes, in points: 0 is sharp.
+    pub blur: f32,
+    /// The window may be larger than the pill, for the soft edge of a blurred one. Without it
+    /// the edge stays sharp and only what stands in the pill blurs.
+    pub room: bool,
     /// The parts of the pill on this frame while they move; `None` is the look at rest.
     pub layers: Option<Layers>,
     /// The waveform the wave turns from, and how far it is (0 to 1).
@@ -132,7 +135,8 @@ impl Props {
             live: false,
             frame: None,
             presence: 1.0,
-            scale: 1.0,
+            blur: 0.0,
+            room: true,
             layers: None,
             morph: None,
         }
@@ -632,9 +636,7 @@ pub fn content(
     composited: bool,
 ) -> impl IntoElement + use<> {
     let (width, height) = props.frame.unwrap_or_else(|| size_of(props));
-    // Without a compositor the window cannot be see-through, so the pill fills it.
-    let scale = if composited { props.scale } else { 1.0 };
-    let (width, height) = (width * scale, height * scale);
+    let blur = props.blur;
     let label: SharedString = match props.state {
         BarState::Idle => "Start dictation".into(),
         BarState::Listening => "Stop dictation".into(),
@@ -653,13 +655,17 @@ pub fn content(
         .flex()
         .items_center()
         .justify_center()
-        .overflow_hidden()
         .opacity(props.presence)
         .font_family(FONT_FAMILY)
-        .bg(rgb(color::SURFACE_ELEVATED))
         .border(px(0.5))
-        .border_color(rgb(color::BAR_EDGE))
         .cursor_pointer();
+    let (surface, edge) = (rgb(color::SURFACE_ELEVATED), rgb(color::BAR_EDGE));
+    pill = if margin(props) > 0.0 {
+        pill.shadow(soft_fill(surface, blur))
+            .border_color(edge.alpha(ink(blur).0))
+    } else {
+        pill.overflow_hidden().bg(surface).border_color(edge)
+    };
     // Without a compositor pill corners would render black, so the bar is a rectangle.
     pill = if composited {
         pill.rounded(px(radius::FULL))
@@ -704,22 +710,112 @@ pub fn content(
                 .enumerate()
                 .map(|(index, layer)| middle(props, layer, index == last)),
         )
-        .children(circle(&layers.left, look.left, bar).map(|circle| {
-            place(height)
-                .left(px(size::BUTTON_INSET * scale))
-                .child(circle)
-        }))
-        .children(circle(&layers.right, look.right, bar).map(|circle| {
-            place(height)
-                .right(px(size::BUTTON_INSET * scale))
-                .child(circle)
-        }));
+        .children(
+            circle(&layers.left, look.left, bar, blur)
+                .map(|circle| place(height).left(px(size::BUTTON_INSET)).child(circle)),
+        )
+        .children(
+            circle(&layers.right, look.right, bar, blur)
+                .map(|circle| place(height).right(px(size::BUTTON_INSET)).child(circle)),
+        );
     div()
         .size_full()
         .flex()
         .items_center()
         .justify_center()
         .child(pill.child(row))
+}
+
+/// The room a blurred pill needs around it in its window: none once it is sharp.
+pub fn margin(props: &Props) -> f32 {
+    if props.room && props.blur > 0.0 {
+        2.0 * crate::motion::HAZE
+    } else {
+        0.0
+    }
+}
+
+/// A fill with blurred edges. GPUI cannot blur what it drew, but it draws the shadow of a round
+/// shape with a true blur, and a shadow in the color of the shape is the blurred shape.
+fn soft_fill(color: impl Into<Hsla>, blur: f32) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: color.into(),
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(blur),
+        spread_radius: px(0.0),
+        inset: false,
+    }]
+}
+
+/// How many faint copies make a small blur of the words and the marks.
+const COPIES: usize = 24;
+/// The height of the soft shape a line of words blurs into, and how much of it is ink.
+const SOFT_WORDS: (f32, f32) = (8.0, 0.42);
+
+/// How much of the words and the marks each way to draw them has at this blur: as they are, as
+/// faint [`copies`], and as the soft shape they blur into. Together always 1.
+fn ink(blur: f32) -> (f32, f32, f32) {
+    let sharp = (1.0 - blur / 1.5).max(0.0);
+    let far = ((blur - 2.0) / 2.0).clamp(0.0, 1.0);
+    (sharp, (1.0 - sharp) * (1.0 - far), far)
+}
+
+/// Where the faint copies lie: dense in the middle and thin outside, as a blur spreads, and each
+/// turned by the golden angle from the last, so no two lines of a letter fall on each other.
+fn copies(blur: f32) -> impl Iterator<Item = (f32, f32)> {
+    (0..COPIES).map(move |index| {
+        let share = (index as f32 + 0.5) / COPIES as f32;
+        let (sin, cos) = (index as f32 * 2.399_963).sin_cos();
+        let far = blur * (-2.0 * (1.0 - share).ln()).sqrt();
+        (far * cos, far * sin)
+    })
+}
+
+/// Words or a mark at this blur; at rest `draw` alone. Copies of fine lines only hide each other
+/// in a small blur, so a larger one is the `soft` shape. `room` is the width a copy can take.
+fn hazed(blur: f32, room: f32, soft: impl FnOnce() -> Div, draw: impl Fn() -> Div) -> Div {
+    if blur <= 0.0 {
+        return draw();
+    }
+    let (sharp, near, far) = ink(blur);
+    let count = if near > 0.0 { COPIES } else { 0 };
+    let copies = copies(blur).take(count).map(|(x, y)| {
+        div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(room))
+            .flex()
+            .opacity(near / COPIES as f32)
+            .child(draw())
+    });
+    div()
+        .relative()
+        .flex_none()
+        .flex()
+        .child(soft().opacity(far))
+        .child(div().flex().opacity(sharp).child(draw()))
+        .children(copies)
+}
+
+/// The soft shape of a [`hazed`] part, in its middle: `ink` is how much of the shape its lines
+/// cover.
+fn smear(color: Rgba, width: impl Into<Length>, (height, ink): (f32, f32), blur: f32) -> Div {
+    let shape = div()
+        .w(width.into())
+        .h(px(height))
+        .flex_none()
+        .rounded(px(radius::FULL))
+        .shadow(soft_fill(color.alpha(ink), blur));
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(shape)
 }
 
 /// The 20 pt place of a circle at one end, on the middle line of a pill `height` high.
@@ -729,7 +825,8 @@ fn place(height: f32) -> Div {
 
 /// The middle of one look. Only the one that stays has ids: the one that goes is a picture.
 fn middle(props: &Props, layer: &Layer, stays: bool) -> Div {
-    let area = div()
+    let blur = props.blur;
+    let mut area = div()
         .absolute()
         .top_0()
         .left_0()
@@ -737,8 +834,10 @@ fn middle(props: &Props, layer: &Layer, stays: bool) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .overflow_hidden()
         .opacity(layer.alpha);
+    if blur <= 0.0 {
+        area = area.overflow_hidden();
+    }
     let bars = || {
         layer
             .bars
@@ -752,26 +851,27 @@ fn middle(props: &Props, layer: &Layer, stays: bool) -> Div {
     match &layer.middle {
         Middle::Idle => area
             .gap(px(BAR_WIDTH))
-            .children((0..IDLE_BARS).map(|_| idle_bar())),
-        Middle::Wave => area.child(wave(bars(), progress, stays)),
-        Middle::Busy(text) => area
-            .justify_start()
-            .pl(px(ROUND_END))
-            .gap(px(space::SM))
-            .child(wave(bars(), progress, stays))
-            .child(line(text, color::TEXT_PRIMARY, layer.room, stays)),
-        Middle::Live(text) => area.px(px(ROUND_END)).child(
-            line_look(text, color::TEXT_PRIMARY, layer.room)
-                .text_ellipsis_start()
-                .id(hook::id("flowbar", if stays { "status" } else { "going" }))
-                .test_support()
-                .role(Role::Status)
-                .aria_label(text.clone()),
-        ),
-        Middle::Tick(word) => area.child(tick(&props.message, word.clone(), layer, stays)),
-        Middle::Words { text, tone, .. } => area
-            .px(px(ROUND_END))
-            .child(line(text, *tone, layer.room, stays)),
+            .children((0..IDLE_BARS).map(|_| idle_bar(blur))),
+        Middle::Wave => area.child(wave(bars(), progress, stays, blur)),
+        Middle::Busy(text) => {
+            let words = line(text, color::TEXT_PRIMARY, layer.room, blur);
+            area.justify_start()
+                .pl(px(ROUND_END))
+                .gap(px(space::SM))
+                .child(wave(bars(), progress, stays, blur))
+                .child(named(words, text, stays))
+        }
+        Middle::Live(text) => {
+            let words = words(color::TEXT_PRIMARY, layer.room, blur, || {
+                line_look(text, color::TEXT_PRIMARY, layer.room).text_ellipsis_start()
+            });
+            area.px(px(ROUND_END)).child(named(words, text, stays))
+        }
+        Middle::Tick(word) => area.child(tick(&props.message, word.clone(), layer, stays, blur)),
+        Middle::Words { text, tone, .. } => {
+            let words = line(text, *tone, layer.room, blur);
+            area.px(px(ROUND_END)).child(named(words, text, stays))
+        }
     }
 }
 
@@ -786,8 +886,18 @@ fn line_look(text: &str, tone: u32, room: f32) -> Div {
 }
 
 /// The line, never wider than `room`: a longer one truncates.
-fn line(text: &str, tone: u32, room: f32, stays: bool) -> AnyElement {
-    let line = line_look(text, tone, room);
+fn line(text: &str, tone: u32, room: f32, blur: f32) -> Div {
+    words(tone, room, blur, || line_look(text, tone, room))
+}
+
+/// A line of words at this blur, as `look` draws it.
+fn words(tone: u32, room: f32, blur: f32, look: impl Fn() -> Div) -> Div {
+    let soft = || smear(rgb(tone), relative(1.0), SOFT_WORDS, blur);
+    hazed(blur, room, soft, look)
+}
+
+/// The words as the status of the pill, unless they are on their way out.
+fn named(line: Div, text: &str, stays: bool) -> AnyElement {
     if !stays {
         return line.into_any_element();
     }
@@ -815,7 +925,8 @@ fn bar_tone(fill: f32, alpha: f32) -> Hsla {
 
 /// The waveform: the listening level meter or the processing wave, or one turning into the
 /// other.
-fn wave(bars: Vec<WaveBar>, progress: Option<f32>, stays: bool) -> AnyElement {
+fn wave(bars: Vec<WaveBar>, progress: Option<f32>, stays: bool, blur: f32) -> AnyElement {
+    let (sharp, ..) = ink(blur);
     let area = div().flex_none().w(px(working::width())).h(px(HEIGHT));
     // Paths, not divs: GPUI snaps every div and quad to whole device pixels, so a bar's height
     // change moved its ends in 1 px hops that shook the pill.
@@ -824,9 +935,17 @@ fn wave(bars: Vec<WaveBar>, progress: Option<f32>, stays: bool) -> AnyElement {
             |_, _, _| (),
             move |area, _, window, _| {
                 let count = bars.len();
-                paint_bars(area.origin, &bars, window, |index, alpha| {
-                    bar_tone(bar_fill(index, count, progress), alpha)
-                });
+                let tone = |index, alpha| bar_tone(bar_fill(index, count, progress), alpha);
+                if sharp > 0.0 {
+                    paint_bars(area.origin, &bars, window, |index, alpha| {
+                        tone(index, alpha).opacity(sharp)
+                    });
+                }
+                if sharp < 1.0 {
+                    paint_soft_bars(area.origin, &bars, blur, window, |index, alpha| {
+                        tone(index, alpha).opacity(1.0 - sharp)
+                    });
+                }
             },
         )
         .size_full(),
@@ -850,6 +969,24 @@ fn paint_bars(
         if let Some(path) = rounded_bar(origin, rect) {
             window.paint_path(path, tone(index, bars[index].alpha));
         }
+    }
+}
+
+/// The same bars with blurred edges, each as a [`soft_fill`].
+fn paint_soft_bars(
+    origin: gpui_kit::Point<gpui_kit::Pixels>,
+    bars: &[WaveBar],
+    blur: f32,
+    window: &mut Window,
+    tone: impl Fn(usize, f32) -> Hsla,
+) {
+    for (index, (x, y, width, height)) in bar_rects(bars).into_iter().enumerate() {
+        let bounds = Bounds {
+            origin: point(origin.x + px(x), origin.y + px(y)),
+            size: gpui_kit::size(px(width), px(height)),
+        };
+        let fill = soft_fill(tone(index, bars[index].alpha), blur);
+        window.paint_drop_shadows(bounds, Corners::all(px(width / 2.0)), &fill);
     }
 }
 
@@ -930,7 +1067,13 @@ pub fn fold(done: f32, from_bars: bool) -> (f32, f32) {
 /// The answer: the bars run together into one dot, and the tick grows out of it. Its label says
 /// "Pasted" or "Copied". With a `word` the dot moves to the left as it forms, and the word comes
 /// beside the tick, so the two stand in the middle together.
-fn tick(said: &str, word: Option<(String, f32)>, layer: &Layer, stays: bool) -> AnyElement {
+fn tick(
+    said: &str,
+    word: Option<(String, f32)>,
+    layer: &Layer,
+    stays: bool,
+    blur: f32,
+) -> AnyElement {
     let bars = layer.bars.clone();
     let (folded, drawn) = fold(layer.done, bars.is_some());
     let aside = word
@@ -946,18 +1089,16 @@ fn tick(said: &str, word: Option<(String, f32)>, layer: &Layer, stays: bool) -> 
             .items_center()
             .opacity(drawn)
             // One point more than measured, so rounding never cuts the word.
-            .child(line_look(&text, color::TEXT_PRIMARY, width.ceil() + 1.0))
+            .child(line(&text, color::TEXT_PRIMARY, width.ceil() + 1.0, blur))
     });
-    let area = div()
-        .relative()
-        .flex_none()
-        .w(px(working::width()))
-        .h(px(HEIGHT))
-        .child(
+    let green = rgb(color::STATUS_SUCCESS);
+    let place = || div().flex_none().w(px(working::width())).h(px(HEIGHT));
+    let mark = || {
+        let bars = bars.clone();
+        place().child(
             canvas(
                 |_, _, _| (),
                 move |area, _, window, _| {
-                    let green = rgb(color::STATUS_SUCCESS);
                     let mut origin = area.origin;
                     origin.x -= px(aside * folded);
                     if let Some(bars) = bars.filter(|_| folded < 0.97) {
@@ -970,6 +1111,14 @@ fn tick(said: &str, word: Option<(String, f32)>, layer: &Layer, stays: bool) -> 
             )
             .size_full(),
         )
+    };
+    let soft = || {
+        let (height, ink) = SOFT_WORDS;
+        smear(green, px(TICK_WIDTH), (height, ink * drawn), blur).left(px(-aside * folded))
+    };
+    let area = place()
+        .relative()
+        .child(hazed(blur, working::width(), soft, mark))
         .children(word);
     if !stays {
         return area.into_any_element();
@@ -1033,13 +1182,17 @@ fn tick_path(
     path.build().ok()
 }
 
-fn idle_bar() -> Div {
-    div()
-        .w(px(BAR_WIDTH))
+fn idle_bar(blur: f32) -> Div {
+    let (bar, tone) = (div(), rgb(color::TEXT_SUBTLE));
+    let bar = if blur > 0.0 {
+        bar.shadow(soft_fill(tone, blur))
+    } else {
+        bar.bg(tone)
+    };
+    bar.w(px(BAR_WIDTH))
         .h(px(WAVE_REST))
         .flex_none()
         .rounded(px(BAR_WIDTH / 2.0))
-        .bg(rgb(color::TEXT_SUBTLE))
 }
 
 /// The circles of a pill.
@@ -1168,28 +1321,49 @@ fn circle(
     circle: &Circle,
     round: Option<Round>,
     bar: Option<&Entity<FlowBar>>,
+    blur: f32,
 ) -> Option<AnyElement> {
     if circle.alpha <= 0.0 && round.is_none() {
         return None;
     }
     let center = || div().flex().items_center().justify_center();
     let marks = circle.glyphs.iter().map(|glyph| {
-        center().absolute().top_0().left_0().size_full().child(
-            svg()
-                .path(glyph.icon)
-                .size(px(size::ROUND_GLYPH * glyph.scale * circle.scale))
-                .flex_none()
-                .opacity(glyph.alpha)
-                .text_color(rgb(glyph.tone)),
-        )
+        let side = size::ROUND_GLYPH * glyph.scale * circle.scale;
+        let tone = rgb(glyph.tone);
+        // A dot and a square are all ink, a cross or a tick is thin lines.
+        let solid = glyph.icon == icon::DOT || glyph.icon == icon::STOP;
+        let soft = || {
+            let ink = if solid { 0.9 } else { 0.35 };
+            smear(tone, px(side * 0.75), (side * 0.75, ink), blur)
+        };
+        let mark = || {
+            div().flex_none().child(
+                svg()
+                    .path(glyph.icon)
+                    .size(px(side))
+                    .flex_none()
+                    .text_color(tone),
+            )
+        };
+        center()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .opacity(glyph.alpha)
+            .child(hazed(blur, side, soft, mark))
     });
     let mut face = div()
         .relative()
         .size(px(ROUND_BUTTON * circle.scale))
         .flex_none()
         .rounded(px(radius::FULL))
-        .bg(circle.fill)
         .children(marks);
+    face = if blur > 0.0 {
+        face.shadow(soft_fill(circle.fill, blur))
+    } else {
+        face.bg(circle.fill)
+    };
     let place = center()
         .size(px(ROUND_BUTTON))
         .flex_none()
@@ -1212,7 +1386,8 @@ fn circle(
                 .into_any_element(),
         );
     }
-    if bar.is_some() {
+    // A hover fill would draw a sharp circle in a blurred pill.
+    if bar.is_some() && blur == 0.0 {
         face = face.hover(move |style| style.bg(rgb(round.hover())));
     }
     let mut button = place

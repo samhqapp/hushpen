@@ -387,7 +387,7 @@ pub fn render(
                         me,
                         CONTEXT,
                         "Context",
-                        "Email keeps a greeting and a sign-off on their own lines.",
+                        "Email sets greeting and sign-off apart.",
                         controls.context.label(),
                         Layout::ALL.iter().map(|v| (v.key(), v.label())).collect(),
                         controls.context.key(),
@@ -528,9 +528,7 @@ fn text_group(palette: Palette, me: &Settings, target: Target, cx: &App) -> AnyE
                     palette,
                     id("count"),
                     format!("{chars} of {PROMPT_MAX_CHARS} characters"),
-                    Some(
-                        "If the text is too long for the model, Hushpen uses basic cleanup.".into(),
-                    ),
+                    Some("Text too long for the model gets basic cleanup.".into()),
                     div(),
                 )
             });

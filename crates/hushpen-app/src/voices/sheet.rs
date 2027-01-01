@@ -69,7 +69,7 @@ pub fn render(
         label: title.into(),
         header: header(palette, title, line),
         body,
-        footer: footer(palette, library, page, me, close, cx),
+        footer: ui::same_width(None, || footer(palette, library, page, me, close, cx)),
         scroll,
     };
     Some(ui::sheet(palette, sheet, &me.focus.trap, arrival, on_key))
@@ -131,9 +131,9 @@ fn list_page(
         .enumerate()
         .map(|(index, voice)| {
             if me.renaming() == Some(voice.id.as_str()) {
-                rename_row(palette, library, me, index)
+                ui::same_width(None, || rename_row(palette, library, me, index))
             } else if me.deleting() == Some(voice.id.as_str()) {
-                delete_row(palette, library, me, index, voice)
+                ui::same_width(None, || delete_row(palette, library, me, index, voice))
             } else {
                 let view = RowView {
                     index,
@@ -538,7 +538,7 @@ fn take_rows(
         palette,
         id("file.row"),
         "Audio file",
-        Some("Or use the first seconds of a recording you have".to_owned()),
+        Some("Or use the first seconds of a file".to_owned()),
         ui::button(
             palette,
             id("file"),

@@ -14,7 +14,7 @@ pub fn show(page: &Page, cx: &mut App) -> AnyElement {
     page.toggle(
         "flowbar.enabled",
         "Show the dictation bar",
-        "The floating bar while you dictate.",
+        "While you dictate",
         on,
         slots::FLOWBAR,
         Settings::toggle_flow_bar,
@@ -26,7 +26,7 @@ pub fn idle(page: &Page, cx: &mut App) -> AnyElement {
     page.toggle(
         "flowbar.idle",
         "Show between dictations",
-        "The bar stays on screen between dictations.",
+        "",
         on,
         slots::FLOWBAR_IDLE,
         Settings::toggle_flow_bar_idle,

@@ -254,6 +254,8 @@ pub enum SettingsShot {
     NoMatch,
     /// The bar turned off, with its ghost on the small screen.
     BarOff,
+    /// A page with the rows few people change open too. No picture is kept of it.
+    Unfolded(SettingsPage),
 }
 
 /// What the sheet of the user's own voices shows.
@@ -288,13 +290,21 @@ pub enum MenuShot {
     Query,
     /// A query no option has: the one disabled row.
     NoMatch,
+    /// The AI model menu of Cleanup, whose options say what each model can do.
+    AiModel,
 }
 
 impl MenuShot {
-    pub const ALL: [MenuShot; 3] = [MenuShot::Open, MenuShot::Query, MenuShot::NoMatch];
+    pub const ALL: [MenuShot; 4] = [
+        MenuShot::Open,
+        MenuShot::Query,
+        MenuShot::NoMatch,
+        MenuShot::AiModel,
+    ];
 
     fn key(self) -> &'static str {
         match self {
+            MenuShot::AiModel => "ai-model",
             MenuShot::Open => "open",
             MenuShot::Query => "search",
             MenuShot::NoMatch => "empty",
@@ -401,7 +411,7 @@ impl SettingsShot {
 
     fn key(self) -> &'static str {
         match self {
-            SettingsShot::Page(page) => page.key(),
+            SettingsShot::Page(page) | SettingsShot::Unfolded(page) => page.key(),
             SettingsShot::Bottom => "general-bottom",
             SettingsShot::Search => "search",
             SettingsShot::SearchOnPage => "search-page",
@@ -1522,7 +1532,11 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                     .set("overlay.enabled", json!(false))
                     .expect("turn the bar off");
             }
-            if shot == SettingsShot::Page(SettingsPage::ReadAloud) {
+            if matches!(
+                shot,
+                SettingsShot::Page(SettingsPage::ReadAloud)
+                    | SettingsShot::Unfolded(SettingsPage::ReadAloud)
+            ) {
                 seed_kokoro_mix(&storage);
             }
         }
@@ -1713,6 +1727,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                         if matches!(
                             scene,
                             Scene::CleanupProfile
+                                | Scene::Menu(MenuShot::AiModel)
                                 | Scene::Settings(_)
                                 | Scene::PromptQwen
                                 | Scene::PromptS1
@@ -1787,7 +1802,10 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                     let reads = manual
                         || matches!(
                             scene,
-                            Scene::Settings(SettingsShot::Page(SettingsPage::ReadAloud))
+                            Scene::Settings(
+                                SettingsShot::Page(SettingsPage::ReadAloud)
+                                    | SettingsShot::Unfolded(SettingsPage::ReadAloud)
+                            )
                         );
                     let read = reads.then(|| {
                         cx.new(|cx| {
@@ -2249,12 +2267,16 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
                 .expect("type the query");
             cx.run_until_parked();
         }
+        Scene::Menu(MenuShot::AiModel) => {
+            open_place(cx, handle, "cleanup");
+            click_scrolled(cx, handle, "settings.cleanup.aiModel");
+        }
         Scene::Menu(shot) => {
             open_place(cx, handle, "dictation");
             click(cx, handle, "home.language");
             // The search field of the open menu already has the focus.
             let query = match shot {
-                MenuShot::Open => None,
+                MenuShot::Open | MenuShot::AiModel => None,
                 MenuShot::Query => Some("ch"),
                 MenuShot::NoMatch => Some("zebra"),
             };
@@ -2281,6 +2303,19 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
         Scene::Settings(shot) => match shot {
             SettingsShot::Page(SettingsPage::General) => click(cx, handle, "sidebar.settings"),
             SettingsShot::Page(page) => open_place(cx, handle, page.key()),
+            SettingsShot::Unfolded(SettingsPage::General) => click(cx, handle, "sidebar.settings"),
+            SettingsShot::Unfolded(page) => {
+                open_place(cx, handle, page.key());
+                let toggle = format!("settings.{}.more.toggle", page.key());
+                let found = cx.update_window(handle, |_, window, _| {
+                    window
+                        .try_find(SharedString::from(toggle.clone()))
+                        .is_some()
+                });
+                if found.expect("look for the fold") {
+                    click_scrolled(cx, handle, &toggle);
+                }
+            }
             SettingsShot::Bottom => {
                 click(cx, handle, "sidebar.settings");
                 scroll_by(cx, handle, -5_000.0);

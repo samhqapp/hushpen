@@ -28,19 +28,20 @@ fn controls() -> gpui_kit::Div {
 pub fn render(sync: &Entity<Sync>, cx: &mut App) -> AnyElement {
     let palette = theme::palette(cx);
     let state = sync.read(cx);
-    let mut rows = if state.on() {
-        vec![
-            status_row(palette, sync, state),
-            key_row(palette, sync, state),
-            stop_row(palette, sync, state),
-        ]
-    } else {
+    let mut rows = ui::same_width(None, || {
+        if state.on() {
+            return vec![
+                status_row(palette, sync, state),
+                key_row(palette, sync, state),
+                stop_row(palette, sync, state),
+            ];
+        }
         let mut rows = vec![start_row(palette, sync, state)];
         if state.entering() {
             rows.push(code_row(palette, sync, state));
         }
         rows
-    };
+    });
     if state.on() {
         let status = state.status();
         if status.failed {

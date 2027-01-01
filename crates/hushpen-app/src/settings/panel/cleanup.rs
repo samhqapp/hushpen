@@ -18,7 +18,7 @@ pub fn rules(page: &Page, cx: &mut App) -> AnyElement {
     page.toggle(
         "cleanup.rules",
         "Clean up text",
-        "Fillers and stutters are removed before the text is pasted.",
+        "Removes fillers and stutters",
         on,
         slots::RULES,
         Settings::toggle_rules,
@@ -33,7 +33,7 @@ pub fn spoken_punctuation(page: &Page, cx: &mut App) -> AnyElement {
     page.toggle(
         "cleanup.spokenPunctuation",
         "Spoken punctuation",
-        "Saying \"comma\" or \"period\" writes the mark.",
+        "Say \"comma\" to write a comma",
         on,
         slots::SPOKEN_PUNCTUATION,
         Settings::toggle_spoken_punctuation,
@@ -45,7 +45,7 @@ pub fn ai_cleanup(page: &Page, cx: &mut App) -> AnyElement {
     page.toggle(
         "cleanup.ai",
         "AI cleanup",
-        "An AI model fixes the text when you correct yourself while speaking.",
+        "Fixes what you correct while talking",
         on,
         slots::AI_CLEANUP,
         Settings::toggle_ai_cleanup,
@@ -75,7 +75,7 @@ pub fn ai_source(page: &Page, cx: &mut App) -> AnyElement {
     page.menu(
         "cleanup.provider",
         "Where AI cleanup runs",
-        "This computer, or an OpenAI-compatible API service.",
+        "",
         provider_label(provider).to_owned(),
         slots::AI_PROVIDER,
         menu,
@@ -89,9 +89,9 @@ pub fn ai_where(page: &Page, cx: &mut App) -> AnyElement {
         super::settings_id("cleanup.where.row"),
         "Device for AI cleanup",
         if local {
-            "On this computer"
+            "This computer"
         } else {
-            "On the device or server set in Devices"
+            "Set in Devices"
         },
         super::open_devices(page, "cleanup.where", slots::CLEANUP_SOURCE),
     )
@@ -104,63 +104,71 @@ fn provider_label(provider: &str) -> &'static str {
     }
 }
 
+/// The languages a cleanup model takes, for its row, and what it can do, for its menu.
+fn facts(model: &str) -> (&'static str, &'static str) {
+    if model == hushpen_core::catalog::LLM_EDIT {
+        ("English only", "English only. Fixes your corrections")
+    } else if ai_cleanup::family_of(model).follows_instructions() {
+        (
+            "All languages",
+            "All languages, your own prompt, edits by voice",
+        )
+    } else {
+        (
+            "English only",
+            "English only. You pick the tone and the format",
+        )
+    }
+}
+
+/// The name without its maker, which the Models page shows.
+fn short_name(name: &str) -> String {
+    let short = name.split_once(" by ").map_or(name, |(model, _)| model);
+    short.to_owned()
+}
+
 /// Local and paired workers use the chosen model. Endpoint-only routes have no model to download.
 pub fn ai_model(page: &Page, cx: &mut App) -> Vec<AnyElement> {
-    let (on, model, offered, status, local) = {
+    let (model, offered, local) = {
         let me = page.settings.read(cx);
         if !me.uses_cleanup_model() {
             return Vec::new();
         }
-        (
-            me.stored_bool("cleanup.llm.enabled"),
-            me.ai_model(),
-            me.ai_offered(),
-            me.ai_status(cx),
-            me.local_cleanup_allowed(),
-        )
+        (me.ai_model(), me.ai_offered(), me.local_cleanup_allowed())
     };
     let Some(model) = model else {
         return Vec::new();
     };
-    let capabilities = if model.id == hushpen_core::catalog::LLM_EDIT {
-        "English corrections. Other languages, your own prompt and voice edits need Qwen3.5 2B"
-    } else if ai_cleanup::family_of(&model.id).follows_instructions() {
-        "Editable prompt and editing by voice"
-    } else {
-        "English only. You pick the tone and format, but cannot edit the prompt"
-    };
-    // A ready model needs no action, so its state joins the subtitle instead of a row of its own.
-    let ready = local && matches!(status, Some(AiStatus::Ready));
+    let (language, _) = facts(&model.id);
     let detail = if local {
         let size = crate::models::panel::format_size(model.bytes());
-        if ready {
-            format!("{size} · {} · {capabilities}", status_text(status, on))
-        } else {
-            format!("{size} · {capabilities}")
-        }
+        format!("{size} · {language}")
     } else {
-        format!("Remote · {capabilities}")
+        language.to_owned()
     };
     let menu = page.picker_open("cleanup.aiModel", cx).then(|| {
-        let choices = offered
+        let (choices, about): (Vec<_>, Vec<_>) = offered
             .into_iter()
             .map(|entry| {
                 let selected = entry.id == model.id;
-                (entry.id, entry.name, selected)
+                let size = crate::models::panel::format_size(entry.bytes());
+                let about = (size, facts(&entry.id).1);
+                ((entry.id, short_name(&entry.name), selected), about)
             })
-            .collect();
+            .unzip();
         page.options(
             "cleanup.aiModel",
             choices,
             &page.options,
             Settings::set_ai_model,
         )
+        .about(about)
     });
     let mut rows = vec![page.menu(
         "cleanup.aiModel",
         "AI model",
         &detail,
-        model.name.clone(),
+        short_name(&model.name),
         slots::AI_MODEL,
         menu,
     )];
@@ -263,7 +271,7 @@ pub fn profile_help(page: &Page, cx: &App) -> Option<String> {
     if !me.stored_bool("cleanup.llm.enabled") {
         Some("Used only while AI cleanup is on.".to_owned())
     } else if me.cleanup_profile() == Profile::Auto {
-        Some("Auto uses the destination app. Unknown apps use General.".to_owned())
+        Some("Auto follows the app. Unknown apps use General.".to_owned())
     } else {
         None
     }
@@ -330,25 +338,30 @@ fn profile_line(
                 .size(px(size::GLYPH))
                 .text_color(palette.accent)
         }));
-    let view = (active && profile != Profile::Auto).then(|| {
-        let back = page.focus[slots::PROMPT].clone();
-        let settings = page.settings.clone();
-        ui::button(
-            palette,
-            super::settings_id("cleanup.prompt"),
-            "View",
-            Kind::Plain,
-            Some(&page.focus[slots::PROMPT]),
-            true,
-            move |window, cx| {
-                settings.update(cx, |me, cx| {
-                    me.open_prompt(profile, back.clone(), window, cx)
-                })
-            },
-        )
+    // The two stand beside each other, so they share a width. The one of the menus in this card
+    // would leave no room for the name.
+    let (view, remove) = ui::same_width(None, || {
+        let view = (active && profile != Profile::Auto).then(|| {
+            let back = page.focus[slots::PROMPT].clone();
+            let settings = page.settings.clone();
+            ui::button(
+                palette,
+                super::settings_id("cleanup.prompt"),
+                "View",
+                Kind::Plain,
+                Some(&page.focus[slots::PROMPT]),
+                true,
+                move |window, cx| {
+                    settings.update(cx, |me, cx| {
+                        me.open_prompt(profile, back.clone(), window, cx)
+                    })
+                },
+            )
+        });
+        let remove = matches!(profile, Profile::Custom(_))
+            .then(|| crate::settings::prompt::remove_profile_button(page, profile, cx));
+        (view, remove)
     });
-    let remove = matches!(profile, Profile::Custom(_))
-        .then(|| crate::settings::prompt::remove_profile_button(page, profile, cx));
     div()
         .id(super::settings_id(&format!(
             "cleanup.card.{}.line",
@@ -391,7 +404,6 @@ fn status_text(status: Option<AiStatus>, on: bool) -> String {
         Some(AiStatus::Verifying) => "Checking the download".into(),
         Some(AiStatus::Failed) => "The downloaded file is damaged. Download it again.".into(),
         Some(AiStatus::Preparing) => "Preparing the AI model".into(),
-        Some(AiStatus::Ready) if on => "Ready".into(),
-        Some(AiStatus::Ready) => "Downloaded".into(),
+        Some(AiStatus::Ready) => "Ready".into(),
     }
 }

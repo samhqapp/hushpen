@@ -308,13 +308,9 @@ impl Shortcuts {
         !self.off.contains(&slot)
     }
 
-    /// What the line under the rows adds while a shortcut is off: its keys are gray then.
-    pub fn off_help(&self) -> &'static str {
-        if self.off.is_empty() {
-            ""
-        } else {
-            " Turn a shortcut on to change its keys."
-        }
+    /// Whether a shortcut is off. Its keys are gray then, and the line under the rows says so.
+    pub fn any_off(&self) -> bool {
+        !self.off.is_empty()
     }
 
     /// Whether `slot` holds its factory default.
