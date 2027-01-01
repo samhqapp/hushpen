@@ -73,6 +73,10 @@ struct FileSource {
 }
 
 impl PcmSource for FileSource {
+    fn duration_ms(&self) -> Option<u64> {
+        self.decoder.duration_ms()
+    }
+
     fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, EngineError> {
         let before = out.len();
         let more = guarded(|| self.decoder.read(out)).map_err(decode_error)?;

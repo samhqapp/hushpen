@@ -198,6 +198,14 @@ add_library(parakeet
             hushpen_probe.cpp
             )
 
+if (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND (CMAKE_OSX_ARCHITECTURES STREQUAL "arm64" OR
+    (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")))
+    target_sources(parakeet PRIVATE parakeet_ane.mm)
+    set_source_files_properties(parakeet_ane.mm PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
+    target_compile_definitions(parakeet PRIVATE HUSHPEN_ANE)
+    target_link_libraries(parakeet PRIVATE "-framework CoreML" "-framework Foundation")
+endif()
+
 add_subdirectory(unified)
 add_subdirectory(cohere)
 target_include_directories(parakeet PUBLIC . ../include)
