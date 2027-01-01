@@ -13,14 +13,16 @@ class DownloadFilesTest {
     @Test fun cleanupCannotDeleteActiveFilesEvenDuringVerification() = runTest {
         val files = DownloadFiles()
         files.begin("base")
-        files.progress.value = DownloadState("base", verifying = true)
+        files.report("base", DownloadState("base", verifying = true))
+        files.begin("second")
+        files.finish("second")
         for (id in listOf("cache:downloads", "model:base", "voice:base")) {
             val failure = runCatching { files.delete(listOf("cache:logs", id)) { throw AssertionError("Deleted $id") } }
             assertTrue(failure.exceptionOrNull() is IllegalStateException)
         }
         val removed = mutableListOf<String>()
         files.delete(listOf("model:other")) { removed += "other" }
-        files.progress.value = DownloadState()
+        files.finish("base")
         files.delete(listOf("cache:downloads")) { removed += "cache" }
         assertEquals(listOf("other", "cache"), removed)
     }
@@ -35,6 +37,6 @@ class DownloadFilesTest {
         assertFalse(start.isCompleted)
         finish.complete(Unit)
         start.join()
-        assertEquals("base", files.progress.value.modelId)
+        assertEquals("base", files.progress.value["base"]?.modelId)
     }
 }

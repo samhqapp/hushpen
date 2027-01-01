@@ -241,7 +241,7 @@ impl Speaker {
         access_token: Option<String>,
         progress: Option<Arc<dyn DownloadProgress>>,
     ) -> Result<bool, MobileError> {
-        let Some(job) = self.downloads.begin(generation)? else {
+        let Some(job) = self.downloads.begin(generation, &id)? else {
             return Ok(false);
         };
         let entry = entry(&id)?;
@@ -269,12 +269,21 @@ impl Speaker {
         self.downloads.cancel();
     }
 
+    pub fn stop_download(&self, id: String) {
+        self.downloads.stop(&id);
+    }
+
     /// Deletes a model with its extras, or one extra. The person's own voices stay.
     pub fn delete(&self, id: String) -> Result<(), MobileError> {
         let entry = entry(&id)?;
-        if self.downloads.running() {
-            return Err(MobileError::failed("a voice download is running"));
-        }
+        let _busy = self.downloads.claim(&id)?;
+        // Removing the parent folder also removes every optional part in it.
+        let _parts = catalog::embedded()
+            .voice_extras
+            .iter()
+            .filter(|part| part.voice_folder() == id)
+            .map(|part| self.downloads.claim(&part.id))
+            .collect::<Result<Vec<_>, _>>()?;
         let _speaking = self
             .speaking
             .try_lock()

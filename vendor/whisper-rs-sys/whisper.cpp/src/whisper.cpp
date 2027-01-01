@@ -7023,6 +7023,10 @@ static int whisper_full_with_state_impl(
         const auto & hp = ctx->model.hparams;
         opening_features_ready = hp.n_audio_layer == 32 && hp.n_text_layer == 4 &&
                 state->exp_n_audio_ctx == params.audio_ctx && ctx->params.use_gpu;
+#elif defined(__ANDROID__)
+        // Detection encodes the same input at offset zero in this state.
+        opening_features_ready = ctx->model.type == MODEL_BASE &&
+                state->exp_n_audio_ctx == params.audio_ctx;
 #endif
         auto lang_id = whisper_lang_auto_detect_with_state(ctx, state, 0, params.n_threads, probs.data());
         if (lang_id < 0) {

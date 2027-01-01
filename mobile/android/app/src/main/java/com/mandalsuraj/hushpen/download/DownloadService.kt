@@ -22,6 +22,7 @@ import com.mandalsuraj.hushpen.screens.CHECKING_FILE
 import com.mandalsuraj.hushpen.screens.sizeLabel
 import com.mandalsuraj.hushpen.ui.readable
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -37,7 +38,8 @@ class DownloadService : Service() {
     private val app get() = application as PhoneApplication
     private lateinit var runner: DownloadRunner
     private lateinit var wakeLock: PowerManager.WakeLock
-    private var job: Job? = null
+    private val jobs = mutableMapOf<String, Job>()
+    private var lastStart = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -56,25 +58,30 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val id = intent?.getStringExtra(MODEL)
+        lastStart = startId
         when {
-            intent?.action == CANCEL -> cancelAll()
-            id != null -> {
-                runner.enqueue(id)
-                if (job?.isActive != true) job = scope.launch { drain() }
+            intent?.action == CANCEL -> if (id != null) cancel(id) else cancelAll()
+            id != null && id !in jobs -> {
+                if (jobs.isEmpty()) wakeLock.acquire(6 * 60 * 60 * 1000L)
+                val job = scope.launch(start = CoroutineStart.LAZY) { download(id) }
+                jobs[id] = job
+                job.start()
             }
-            job?.isActive != true -> stopSelf()
         }
+        if (jobs.isEmpty()) stopSelfResult(startId)
         return START_NOT_STICKY
     }
 
-    private suspend fun drain() {
-        wakeLock.acquire(6 * 60 * 60 * 1000L)
+    private suspend fun download(id: String) {
         try {
-            runner.drain()
-            app.downloads.status.value.failure?.let(::failed)
+            runner.download(id)
+            app.downloads.status.value.failureFor(id)?.let(::failed)
         } finally {
-            if (wakeLock.isHeld) wakeLock.release()
-            stopSelf()
+            jobs.remove(id)
+            if (jobs.isEmpty()) {
+                if (wakeLock.isHeld) wakeLock.release()
+                stopSelfResult(lastStart)
+            }
         }
     }
 
@@ -84,7 +91,7 @@ class DownloadService : Service() {
     private fun failed(failure: DownloadFailure) {
         val name = nameOf(failure.modelId)
         getSystemService(NotificationManager::class.java).notify(
-            FAILED,
+            failure.modelId, FAILED,
             Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ms_error)
                 .setContentTitle("$name did not download")
@@ -105,12 +112,14 @@ class DownloadService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) = cancelAll()
 
-    private fun cancelAll() {
-        runner.clear()
-        app.repository.cancelDownload()
-        job?.cancel()
-        if (job?.isActive != true) stopSelf()
+    private fun cancel(id: String) {
+        jobs[id]?.let {
+            it.cancel()
+            app.repository.cancelDownload(id)
+        }
     }
+
+    private fun cancelAll() = jobs.keys.toList().forEach(::cancel)
 
     @OptIn(FlowPreview::class)
     private fun observe() {
@@ -119,7 +128,7 @@ class DownloadService : Service() {
             combine(app.downloads.status, app.repository.download) { status, bytes -> status to bytes }
                 .sample(700)
                 .distinctUntilChanged()
-                .collect { (status, bytes) -> if (status.busy) manager.notify(NOTIFICATION, notification(status, bytes)) }
+                .collect { (status, bytes) -> if (status.busy) manager.notify(NOTIFICATION, notification(status, bytes[status.modelId] ?: DownloadState())) }
         }
     }
 
@@ -128,12 +137,13 @@ class DownloadService : Service() {
         val total = bytes.total.toLong()
         val done = bytes.done.toLong()
         val text = when {
-            status.waitingForNetwork -> "Waiting for a network connection"
-            status.retryInMs > 0 -> "Connection lost. Trying again"
+            status.active[status.modelId] == Attempt.Offline -> "Waiting for a network connection"
+            status.active[status.modelId] == Attempt.Retrying -> "Connection lost. Trying again"
+            bytes.queued -> "Queued"
             bytes.verifying -> CHECKING_FILE
             total > 0 -> "${sizeLabel(bytes.done)} of ${sizeLabel(bytes.total)}"
             else -> "Starting"
-        } + if (status.queued.isEmpty()) "" else " · ${status.queued.size} more queued"
+        } + if (status.active.size < 2) "" else " · ${status.active.size - 1} more"
         val cancel = Intent(this, DownloadService::class.java).setAction(CANCEL)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ms_download)
@@ -148,7 +158,7 @@ class DownloadService : Service() {
             .addAction(
                 Notification.Action.Builder(
                     android.graphics.drawable.Icon.createWithResource(this, R.drawable.ms_close),
-                    "Cancel",
+                    if (status.active.size > 1) "Cancel all" else "Cancel",
                     PendingIntent.getService(this, 1, cancel, PendingIntent.FLAG_IMMUTABLE),
                 ).build()
             )
@@ -163,6 +173,7 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
+        cancelAll()
         scope.cancel()
         if (wakeLock.isHeld) wakeLock.release()
         stopForeground(STOP_FOREGROUND_REMOVE)
