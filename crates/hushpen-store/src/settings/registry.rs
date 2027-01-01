@@ -412,6 +412,15 @@ pub(super) static REGISTRY: &[Spec] = &[
     spec!(internal "ui.lastSettingsPage", Kind::Choice(SETTINGS_PAGES), |_| json!("general")),
     spec!(internal "ui.modelsInUseExpanded", Kind::Bool, |_| json!(false)),
     spec!(internal "ui.modelsSort", Kind::Choice(MODEL_SORTS), |_| json!("size-up")),
+    // The answers of the model helper: what matters more, whether RAM does, and where the time
+    // bar stands.
+    spec!(
+        internal "ui.modelsGoal",
+        Kind::Choice(&["speed", "balanced", "accuracy"]),
+        |_| json!("balanced")
+    ),
+    spec!(internal "ui.modelsSaveRam", Kind::Bool, |_| json!(false)),
+    spec!(internal "ui.modelsTalk", Kind::Float(0.0, 1.0), |_| json!(0.28)),
     spec!(internal "ui.cleanupProfileCards", Kind::BoolMap, |_| json!({})),
     // The pages whose Advanced rows are open, by page key.
     spec!(internal "ui.advancedOpen", Kind::BoolMap, |_| json!({})),

@@ -942,6 +942,19 @@ mod search_tests {
             .collect()
     }
 
+    /// Brings the row of the language packs, one of the last, into sight and presses its button.
+    fn open_packs(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+        cx.update_window(handle, |_, window, cx| {
+            let bottom = window.find("models.packs").bounds().bottom();
+            let down = px(space::WINDOW_HEIGHT) - bottom - px(space::XL);
+            let by = gpui_kit::point(px(0.0), down.min(px(0.0)));
+            window.scroll("content.scroll", gpui_kit::ScrollDelta::Pixels(by), cx);
+        })
+        .unwrap();
+        render(cx, handle);
+        click(cx, handle, "models.packs");
+    }
+
     fn query(cx: &mut TestAppContext, rig: &Rig) -> String {
         rig.models
             .read_with(cx, |models, _| models.query().to_owned())
@@ -970,7 +983,7 @@ mod search_tests {
         let hindi = packs.iter().find(|pack| pack.1 == "tinyasr-hi").unwrap().0;
         assert_eq!(shown(cx, "row"), [english], "one row for all of them");
 
-        click(cx, handle, "models.packs");
+        open_packs(cx, handle);
         assert!(focused(cx, handle, "models.packs.search"));
         assert_eq!(shown(cx, "pack.row").len(), packs.len());
         type_text(cx, handle, "hindi");
@@ -1020,7 +1033,7 @@ mod search_tests {
             data.rows[index].state = ModelState::Ready;
             index
         });
-        click(cx, handle, "models.packs");
+        open_packs(cx, handle);
         click(cx, handle, &format!("models.pack.button.{index}"));
         let (used, language, note) = rig.models.read_with(cx, |data, _| {
             let note = data.state_json()["packs"]["note"].clone();
@@ -1228,29 +1241,29 @@ mod button_tests {
     /// there after a restart.
     #[gpui_kit::test]
     fn the_column_names_sort_and_the_choice_stays(cx: &mut TestAppContext) {
-        let rig = super::rig(cx, &[("alpha", ALPHA)], Some("alpha"), instant());
+        let rig = testkit::rig(cx, hushpen_core::catalog::embedded(), instant(), |_| {});
         settle(cx, &rig);
         let handle = window(cx, &rig);
-        let shown = |cx: &mut TestAppContext| {
-            let mut rows: Vec<(f32, usize)> = (0..3)
-                .map(|index| {
-                    let row = bounds(cx, handle, &format!("models.row.{index}"));
-                    (f32::from(row.top()), index)
-                })
-                .collect();
-            rows.sort_by(|a, b| a.0.total_cmp(&b.0));
-            rows.into_iter().map(|row| row.1).collect::<Vec<_>>()
-        };
+        // Only the cleanup table, so its column names are in sight.
+        cx.update_window(handle, |_, window, cx| {
+            window.click("models.search", cx);
+            window.input("text cleanup", cx);
+        })
+        .unwrap();
+        super::search_tests::render(cx, handle);
         let sort = |cx: &mut TestAppContext, column: &str| {
-            let id = SharedString::from(format!("models.sort.speech.{column}"));
+            let id = SharedString::from(format!("models.sort.cleanup.{column}"));
             cx.update_window(handle, |_, window, cx| window.click(id, cx))
                 .unwrap();
             super::search_tests::render(cx, handle);
+            shown(cx, &rig, handle, ModelKind::Cleanup)
         };
-        sort(cx, "model");
-        assert_eq!(shown(cx), [0, 1, 2], "alpha, beta, gamma");
-        sort(cx, "model");
-        assert_eq!(shown(cx), [2, 1, 0], "turned around");
+        let rising = sort(cx, "model");
+        assert!(rising.len() > 1);
+        assert!(rising.is_sorted_by_key(|name| name.to_lowercase()));
+        let mut falling = sort(cx, "model");
+        falling.reverse();
+        assert_eq!(falling, rising, "turned around");
         let key = rig
             .models
             .read_with(cx, |models, _| models.state_json()["sort"].clone());
@@ -1263,6 +1276,149 @@ mod button_tests {
             reopened.get("ui.modelsSort"),
             rig.storage.settings.get("ui.modelsSort")
         );
+    }
+
+    /// The names of the rows of `kind`, from the top of the page down.
+    fn shown(
+        cx: &mut TestAppContext,
+        rig: &Rig,
+        handle: AnyWindowHandle,
+        kind: ModelKind,
+    ) -> Vec<String> {
+        let names: Vec<(usize, String)> = rig.models.read_with(cx, |models, _| {
+            models
+                .all_rows()
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| row.entry.kind == kind)
+                .map(|(index, row)| (index, row.entry.name.clone()))
+                .collect()
+        });
+        let mut rows: Vec<(f32, String)> = cx
+            .update_window(handle, |_, window, _| {
+                names
+                    .into_iter()
+                    .filter_map(|(index, name)| {
+                        let row = window.try_find(format!("models.row.{index}"))?;
+                        Some((f32::from(row.bounds().top()), name))
+                    })
+                    .collect()
+            })
+            .unwrap();
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        rows.into_iter().map(|row| row.1).collect()
+    }
+
+    fn press_on(cx: &mut TestAppContext, handle: AnyWindowHandle, id: &str) {
+        let id = SharedString::from(id.to_owned());
+        cx.update_window(handle, |_, window, cx| window.click(id, cx))
+            .unwrap();
+        super::search_tests::render(cx, handle);
+    }
+
+    /// Each answer puts another model on top, the bar moves from the keyboard, and all three
+    /// answers are there after a restart.
+    #[gpui_kit::test]
+    fn the_answers_order_the_speech_models_and_stay(cx: &mut TestAppContext) {
+        let rig = testkit::rig(cx, hushpen_core::catalog::embedded(), instant(), |_| {});
+        settle(cx, &rig);
+        let handle = window(cx, &rig);
+        let order = |cx: &mut TestAppContext| shown(cx, &rig, handle, ModelKind::Speech);
+        let all = order(cx);
+        assert_eq!(all[0], "Nemotron Labs Unified ASR 0.6B Q8");
+        assert_eq!(all[8], "TinyASR English", "one row for all packs");
+        assert_eq!(all.len(), 9);
+
+        press_on(cx, handle, "models.helper.goal.accuracy");
+        assert_eq!(order(cx)[0], "Whisper Large v3 Turbo Q5");
+
+        press_on(cx, handle, "models.helper.ram.yes");
+        let light = order(cx);
+        assert_eq!(light[0], "Parakeet TDT-CTC 110M");
+        assert_eq!(light.len(), 9, "the large ones stay in the list");
+
+        // A press in the middle of the bar, then two arrow keys.
+        press_on(cx, handle, "models.helper.talk");
+        let answers = |cx: &mut TestAppContext| {
+            rig.models
+                .read_with(cx, |models, _| models.state_json()["helper"].clone())
+        };
+        assert_eq!(answers(cx)["talk"], 120);
+        for (key, talk) in [("right", 180), ("left", 120), ("end", 1800), ("home", 10)] {
+            cx.update_window(handle, |_, window, cx| window.press(key, cx))
+                .unwrap();
+            super::search_tests::render(cx, handle);
+            assert_eq!(answers(cx)["talk"], talk, "{key}");
+        }
+        assert_eq!(
+            answers(cx),
+            json!({"goal": "accuracy", "save_ram": true, "talk": 10, "language": "en"})
+        );
+        // As at quit.
+        rig.storage.settings.flush().unwrap();
+        let reopened =
+            hushpen_store::settings::SettingsStore::open(&rig.storage.data.config_dir()).unwrap();
+        for key in ["ui.modelsGoal", "ui.modelsSaveRam", "ui.modelsTalk"] {
+            assert_eq!(reopened.get(key), rig.storage.settings.get(key), "{key}");
+        }
+    }
+
+    /// The language of the dictation picks the test results.
+    #[gpui_kit::test]
+    fn the_language_you_dictate_in_picks_the_results(cx: &mut TestAppContext) {
+        let rig = testkit::rig(
+            cx,
+            hushpen_core::catalog::embedded(),
+            instant(),
+            |storage| {
+                storage
+                    .settings
+                    .set("dictation.language", json!("de"))
+                    .unwrap();
+            },
+        );
+        settle(cx, &rig);
+        let handle = window(cx, &rig);
+        let german = shown(cx, &rig, handle, ModelKind::Speech);
+        assert_eq!(german[0], "Cohere Transcribe 2 Nano");
+        assert_eq!(german[8], "Parakeet TDT-CTC 110M", "it knows only English");
+    }
+
+    /// The waves ask for the next frame only while the bar is drawn, and never with Reduce Motion.
+    #[gpui_kit::test]
+    fn the_bar_flows_only_while_it_is_on_the_screen(cx: &mut TestAppContext) {
+        use crate::motion::tests::Play;
+        use std::time::Duration;
+        let rig = testkit::rig(cx, hushpen_core::catalog::embedded(), instant(), |_| {});
+        settle(cx, &rig);
+        let handle = window(cx, &rig);
+        let bar = rig
+            .models
+            .read_with(cx, |models, _| models.talk_bar.clone());
+        let flows = |cx: &mut TestAppContext| bar.read_with(cx, |bar, _| bar.flows());
+        let later = |cx: &mut TestAppContext| {
+            cx.executor().advance_clock(Duration::from_millis(60));
+            super::search_tests::render(cx, handle);
+        };
+        assert!(!flows(cx), "no motion");
+
+        cx.update(|cx| cx.set_global(Play));
+        super::search_tests::render(cx, handle);
+        assert!(flows(cx));
+        later(cx);
+        assert!(flows(cx), "one frame asks for the next");
+
+        press_on(cx, handle, "sidebar.history");
+        later(cx);
+        assert!(!flows(cx), "another page shows");
+        later(cx);
+        assert!(!flows(cx));
+
+        press_on(cx, handle, "sidebar.settings");
+        rig.models.update(cx, |_, cx| cx.notify());
+        cx.update(|cx| cx.set_reduce_motion(true));
+        later(cx);
+        assert!(!flows(cx), "Reduce Motion");
     }
 
     /// Where the parts of each row sit: its top, and the left edges of the name and the size,

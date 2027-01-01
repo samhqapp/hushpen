@@ -8,6 +8,7 @@
 pub mod access;
 mod details;
 pub(crate) mod files;
+mod helper;
 mod in_use;
 mod order;
 pub mod packs;
@@ -16,6 +17,7 @@ pub mod remote;
 mod search;
 pub mod sheet;
 mod table;
+mod talk_bar;
 
 use crate::about::Opener;
 use crate::engine_host::EngineHost;
@@ -25,7 +27,7 @@ use crate::storage::Storage;
 pub use details::SheetFocus;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
-use gpui_kit::{Context, FocusHandle};
+use gpui_kit::{AppContext as _, Context, Entity, FocusHandle};
 use hushpen_core::catalog::{Catalog, Languages, ModelEntry, ModelKind};
 #[cfg(test)]
 use hushpen_core::error::{DOWNLOAD_FAILED, MODEL_HOST_BLOCKED};
@@ -41,7 +43,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const SETTING: &str = "dictation.modelId";
 
@@ -139,6 +141,11 @@ pub struct Models {
     packs: packs::Packs,
     /// The column names of every table, [`order::HEADS`] for each kind.
     heads: Vec<FocusHandle>,
+    /// The two choices of the model helper: what matters more, and RAM.
+    helper_focus: [FocusHandle; 2],
+    talk_bar: Entity<talk_bar::TalkBar>,
+    /// When the last answer changed, so rows may be on the way to a new place.
+    answered: Option<Instant>,
 }
 
 impl Models {
@@ -233,6 +240,12 @@ impl Models {
             heads: (0..ModelKind::ALL.len() * order::HEADS)
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
+            helper_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            talk_bar: {
+                let models = cx.weak_entity();
+                cx.new(|cx| talk_bar::TalkBar::new(models, cx))
+            },
+            answered: None,
         };
         for id in models.scan() {
             models.update_files(&id, cx);
@@ -882,6 +895,7 @@ impl Models {
             "details": self.details().map(|row| row.entry.id.clone()),
             "query": self.search.query,
             "sort": self.sort().key(),
+            "helper": self.answers_json(),
             "packs": self.packs.state_json(),
             "models": list(ModelKind::Speech),
             "llm_models": list(ModelKind::Cleanup),

@@ -20,7 +20,7 @@ pub fn hover_fill(id: &SharedString, fill: Rgba, radius: f32) -> impl IntoElemen
 }
 
 /// How far the fill of a list row reaches past the text and the controls of the row.
-const ROW_REACH: f32 = space::SM;
+pub const ROW_REACH: f32 = space::SM;
 
 /// The fill of the list row `id` under the pointer, under a press, and with the keyboard focus on
 /// it. It covers the whole row but keeps off the edge of its card, so the round corners of the
