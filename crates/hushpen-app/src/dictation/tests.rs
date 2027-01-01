@@ -340,10 +340,9 @@ fn a_failed_dictation_says_nothing_was_transcribed(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn home_shows_what_failed_and_never_the_newest_words(cx: &mut TestAppContext) {
     use crate::shell::Shell;
-    use gpui_kit::AppContext as _;
     let rig = rig(cx, &["base"], "base");
     let handle = home_window(cx, &rig);
-    let shell = cx.add_window(|window, cx| Shell::new(window, cx));
+    let shell = cx.add_window(Shell::new);
     let shell = shell.root(cx).unwrap();
     let rows = |cx: &mut TestAppContext| {
         cx.update(|cx| super::panel::home_rows(&rig.dictation, &shell, cx).len())

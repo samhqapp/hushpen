@@ -27,7 +27,7 @@ const COPY_ACTION: &str = "copy";
 /// brings the window to the front even when Hushpen is not the active app.
 pub type Opened = UnboundedSender<(Vec<PathBuf>, bool)>;
 
-/// Where outside paths and pasted text land: the Manual view, as with a drop on the window.
+/// Where outside paths and pasted text land, as with a drop on the window.
 #[derive(Clone)]
 struct Route {
     shell: WeakEntity<Shell>,
@@ -35,22 +35,20 @@ struct Route {
 }
 
 impl Route {
-    fn show(&self, cx: &mut App) {
-        let _ = self
-            .shell
-            .update(cx, |shell, cx| shell.select(View::Manual, cx));
+    fn show(&self, view: View, cx: &mut App) {
+        let _ = self.shell.update(cx, |shell, cx| shell.select(view, cx));
     }
 
-    /// Text files open in Read aloud; the rest go in the queue.
+    /// Text files open in Talk back; the rest go in the queue.
     fn open(&self, paths: Vec<PathBuf>, cx: &mut App) {
-        self.show(cx);
+        self.show(self.files.read(cx).view_of(&paths), cx);
         let files = self.files.clone();
-        // Read aloud fills its text area through the window, so this waits for the update to end.
+        // Talk back fills its text area through the window, so this waits for the update to end.
         cx.defer(move |cx| files.update(cx, |files, cx| files.drop_paths(paths, cx)));
     }
 
     fn text(&self, text: String, cx: &mut App) {
-        self.show(cx);
+        self.show(View::TalkBack, cx);
         let files = self.files.clone();
         cx.defer(move |cx| files.update(cx, |files, cx| files.paste_text(&text, cx)));
     }
@@ -86,7 +84,7 @@ pub fn install(
                 import.update(cx, |import, cx| import.copy_all(cx));
             } else {
                 main_window::show(cx);
-                route.show(cx);
+                route.show(View::Manual, cx);
             }
         });
     }
@@ -109,7 +107,7 @@ pub fn install(
     .detach();
 }
 
-/// Command V outside a text field: copied files go in the queue, copied text in Read aloud.
+/// Command V outside a text field: copied files go where a drop puts them, copied text in Talk back.
 fn paste(route: &Route, cx: &mut App) {
     let Some(item) = cx.read_from_clipboard() else {
         return;

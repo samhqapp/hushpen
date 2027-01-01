@@ -928,14 +928,7 @@ mod view {
             )
             .expect("open test window")
         });
-        let files = cx.new(|cx| {
-            crate::files::Files::new(
-                Rc::clone(&fixture.rig.storage),
-                fixture.import.clone(),
-                None,
-                cx,
-            )
-        });
+        let files = cx.new(|cx| crate::files::Files::new(fixture.import.clone(), None, cx));
         shell.update(cx, |shell, cx| {
             shell.attach_files(files, cx);
             shell.select(View::Manual, cx);
