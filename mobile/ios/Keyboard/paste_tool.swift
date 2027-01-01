@@ -20,6 +20,7 @@ struct PasteTool: UIViewRepresentable {
         var insert: @MainActor (String) -> Void = { _ in }
         private var button: UIPasteControl?
         private var dark: Bool?
+        private var waiting: Task<Void, Never>?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -46,6 +47,24 @@ struct PasteTool: UIViewRepresentable {
             addSubview(button)
             self.button = button
             setNeedsLayout()
+        }
+
+        /// iOS keeps the clipboard from a keyboard that is only just opening: it looks empty, with a count of 0.
+        /// Apple's button looks once, when it is made, and would stay gray until the keyboard opens again.
+        /// So it is made anew as soon as iOS shows the clipboard. Reading the count never asks the person.
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            waiting?.cancel()
+            guard window != nil, UIPasteboard.general.changeCount == 0 else { return }
+            waiting = Task { [weak self] in
+                for _ in 0..<120 {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    guard !Task.isCancelled, let self else { return }
+                    guard UIPasteboard.general.changeCount != 0, let now = dark else { continue }
+                    dark = nil
+                    return show(dark: now)
+                }
+            }
         }
 
         override func layoutSubviews() {

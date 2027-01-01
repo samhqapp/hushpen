@@ -33,6 +33,8 @@
   buttons at the top of a panel do too.
 - **"Open all settings" is the last row in the settings of the phone keyboard.**
   It scrolls with the list and opens Settings in the app.
+- **Paste on the iPhone keyboard is no longer gray while there is text to
+  paste.** It could stay gray after the keyboard opened for the first time.
 - **A shorter text under "Keep microphone ready" on iPhone.** The full
   explanation is behind the info button beside the title.
 - **A long name stays on one line in the settings of the phone keyboard.** What
