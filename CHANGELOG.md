@@ -28,6 +28,13 @@
 
 ### Improved
 
+- **The dark look of the desktop app is easier to read.** The page is nearly black, and
+  cards, buttons, switches and lines stand out from it. Small gray words, links and
+  error words have more contrast. The sidebar has one dark color on every system.
+- **Shortcut keys look like keys in the dark look,** and a step of Settings that needs a
+  permission says what to do in one line, with the Allow button beside it. Home,
+  Shortcuts and Settings now use the same words for it.
+
 - Long dictations on Linux and long readings at a different speed use less memory.
 
 - **Settings on phones and tablets start with what you change often.** Language,

@@ -589,15 +589,11 @@ struct Etch {
 impl Etch {
     fn of(dark: bool, text: Rgba) -> Self {
         let rgba = theme::rgba_of;
-        let trial = theme::trial::color_or;
         if dark {
             Self {
-                light: trial("etch_light", 0x363636FF),
-                shadow: trial("etch_shadow", 0x161616FF),
-                plate: (
-                    trial("etch_top", 0x2E2E2EFF),
-                    trial("etch_bottom", 0x383838FF),
-                ),
+                light: rgba(0x3A3A3DFF),
+                shadow: rgba(0x121213FF),
+                plate: (rgba(0x2A2A2DFF), rgba(0x323235FF)),
                 text,
                 engrave: (rgba(0x000000B3), -1.0),
             }

@@ -877,6 +877,11 @@ fn entry_row(
                         .test_support()
                         .aria_label(meta.clone())
                         .text_token(SMALL)
+                        .text_color(if filled {
+                            palette.label_selected
+                        } else {
+                            palette.label_secondary
+                        })
                         .font_features(tabular())
                         .child(meta),
                 ),

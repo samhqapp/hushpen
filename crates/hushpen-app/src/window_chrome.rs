@@ -586,14 +586,11 @@ mod tests {
     fn the_hook_names_follow_the_sidebar_look() {
         assert_eq!(background_name(true), "transparent");
         assert_eq!(background_name(false), "opaque");
-        assert_eq!(sidebar_fill_name(chrome::Sidebar::Native, true), "none");
+        assert_eq!(sidebar_fill_name(chrome::Sidebar::Native, true), "#141415");
         assert_eq!(sidebar_fill_name(chrome::Sidebar::Native, false), "none");
-        assert_eq!(sidebar_fill_name(chrome::Sidebar::Solid, true), "#242426");
+        assert_eq!(sidebar_fill_name(chrome::Sidebar::Solid, true), "#141415");
         assert_eq!(sidebar_fill_name(chrome::Sidebar::Solid, false), "#EDEDEF");
-        assert_eq!(
-            sidebar_fill_name(chrome::Sidebar::Blurred, true),
-            "#242426CC"
-        );
+        assert_eq!(sidebar_fill_name(chrome::Sidebar::Blurred, true), "#141415");
         assert_eq!(
             sidebar_fill_name(chrome::Sidebar::Blurred, false),
             "#EDEDEFCC"

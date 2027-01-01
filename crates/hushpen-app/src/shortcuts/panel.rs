@@ -5,7 +5,6 @@
 
 use super::Shortcuts;
 use crate::hook;
-use crate::theme::trial::{self, Keys};
 use crate::theme::{self, BUTTON, Palette, SECONDARY, StyledType, radius, size, space};
 use crate::ui::{self, Kind, Notice};
 use gpui_kit::TestSupportExt as _;
@@ -46,6 +45,18 @@ fn text_of(slot: Slot) -> (&'static str, &'static str) {
         Slot::Command => ("Edit by voice", "Say what to change"),
         Slot::ReadAloud => ("Read aloud", ""),
         Slot::CleanSelection => ("Clean up selection", "Undo brings it back"),
+    }
+}
+
+/// The word on the button that opens Permissions next to `message`: it names what the message asks
+/// for, or the page that may help.
+pub fn permissions_word(message: &str) -> &'static str {
+    if message == hushpen_platform::keys::NEEDS_PERMISSION
+        || message == crate::mic::NEEDS_PERMISSION
+    {
+        "Allow"
+    } else {
+        "Open Permissions"
     }
 }
 
@@ -314,8 +325,9 @@ fn shortcut_row(
         }
     };
     let usable = row.enabled && row.on;
-    let keys = trial::keys(palette.appearance);
-    let caps = matches!(keys, Keys::Caps | Keys::Bare) && !row.recording;
+    // Dark shows each key in a shape of its own. Light shows the shortcut as words.
+    let keys = palette.appearance.is_dark();
+    let caps = keys && !row.recording;
     let field_id = hook::id("settings", &format!("shortcut.{key}"));
     let hover = usable.then(|| ui::hover_fill(&field_id, palette.hover(), radius::BUTTON));
     let mut field = div()
@@ -346,20 +358,13 @@ fn shortcut_row(
         })
         .text_token(BUTTON)
         // A key the system keeps from Hushpen is still the key, so only a switch dims it.
-        .text_color(if !usable && keys == Keys::Words {
+        .text_color(if !usable && !keys {
             palette.label_tertiary
         } else if row.recording || !row.on {
             palette.label_secondary
         } else {
             palette.label
         });
-    if caps && keys == Keys::Bare {
-        field = field.bg(theme::faded(palette.control, 0.0)).px(px(0.0));
-        field = field.justify_end();
-    }
-    if keys == Keys::Whole && !row.recording {
-        field = key_shape(field, palette, row.on);
-    }
     hook::mark_disabled(&format!("settings.shortcut.{key}"), !usable);
     let mut shown = div()
         .id(hook::id("settings", &format!("shortcut.{key}.text")))

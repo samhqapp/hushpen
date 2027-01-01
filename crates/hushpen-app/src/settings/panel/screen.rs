@@ -222,7 +222,11 @@ fn document(palette: Palette, paint: &Paint) -> Div {
             .rounded(px(3.0))
             .bg(paint.text)
     };
-    let caret = div().flex_none().w(px(1.5)).h(px(13.0)).bg(palette.accent);
+    let caret = div()
+        .flex_none()
+        .w(px(1.5))
+        .h(px(13.0))
+        .bg(palette.accent_mark);
     div()
         .absolute()
         .top(px(48.0))

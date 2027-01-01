@@ -259,7 +259,7 @@ fn text_card(
             .flex_none()
             .w_full()
             .h(theme::hairline())
-            .bg(palette.separator),
+            .bg(palette.line),
     )
     .child(player(palette, read, width, cx))
     .into_any_element()
@@ -484,7 +484,7 @@ fn recent_row(
                 .test_support()
                 .flex_none()
                 .w(px(bar))
-                .child(ui::track_in(palette, recent.heard, palette.accent)),
+                .child(ui::track_in(palette, recent.heard, palette.accent_mark)),
         )
         .child(save)
         .into_any_element()
@@ -1058,7 +1058,7 @@ fn voice_row(
                 .path(IconName::Check.path())
                 .size(px(size::QUIET_ICON))
                 .flex_none()
-                .text_color(palette.accent)
+                .text_color(palette.accent_text)
         }))
         .into_any_element()
 }

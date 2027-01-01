@@ -705,6 +705,9 @@ pub fn start_message(error: &CaptureError) -> String {
     notice_for(error, true).message
 }
 
+/// What the app says everywhere while the system keeps the microphone from it.
+pub const NEEDS_PERMISSION: &str = "Allow Hushpen to hear your microphone.";
+
 /// The message for a failed start (`starting`) or a session that broke.
 fn notice_for(error: &CaptureError, starting: bool) -> Notice {
     let message = match (error.code, starting) {
@@ -712,7 +715,7 @@ fn notice_for(error: &CaptureError, starting: bool) -> Notice {
         (MIC_UNAVAILABLE, false) => {
             "The microphone stopped working. The recording so far was saved."
         }
-        (MIC_PERMISSION, _) => "Hushpen needs permission to use the microphone.",
+        (MIC_PERMISSION, _) => NEEDS_PERMISSION,
         (CAPTURE_FAILED, true) => NOT_STARTED,
         _ => "Recording stopped because of an error. The recording so far was saved.",
     };

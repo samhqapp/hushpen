@@ -280,10 +280,11 @@ fn open_button(page: &Page, id: &str, label: &'static str, slot: usize, to: Plac
     .into_any_element()
 }
 
-/// The button of a notice about a missing permission.
-fn open_permissions(page: &Page, id: &str) -> AnyElement {
+/// The button of the notice `message` about a missing permission.
+fn open_permissions(page: &Page, id: &str, message: &str) -> AnyElement {
     let to = Place::Page(SettingsPage::Permissions);
-    open_button(page, id, "Open Permissions", slots::PERMISSIONS, to)
+    let word = crate::shortcuts::panel::permissions_word(message);
+    open_button(page, id, word, slots::PERMISSIONS, to)
 }
 
 fn open_devices(page: &Page, id: &str, slot: usize) -> AnyElement {
@@ -424,7 +425,8 @@ fn microphone(page: &Page, cx: &mut App) -> Vec<AnyElement> {
         .read(cx)
         .notice()
         .is_some_and(|notice| notice.code == hushpen_core::error::MIC_PERMISSION);
-    let button = denied.then(|| open_permissions(page, "mic.permissions"));
+    let button =
+        denied.then(|| open_permissions(page, "mic.permissions", crate::mic::NEEDS_PERMISSION));
     let parts = crate::mic::panel::parts(&mic, page.most, button, cx);
     let id = settings_id("audio.mic");
     let mut rows = vec![page.labeled(id, "Microphone", parts.detail, parts.controls)];

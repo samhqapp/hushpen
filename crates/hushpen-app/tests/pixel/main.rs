@@ -194,7 +194,7 @@ fn assert_shell_tokens(
     name: &str,
 ) {
     let (content, selection) = match appearance {
-        Appearance::Dark => (theme::dark::CONTENT, theme::dark::SELECTION),
+        Appearance::Dark => (theme::dark::CONTENT, theme::dark::NAV_SELECTION),
         Appearance::Light => (theme::light::CONTENT, theme::light::SELECTION),
     };
     let content = format!("{:06X}", content >> 8);
@@ -982,6 +982,7 @@ fn capture_flow_bar(props: Props) -> RgbaImage {
 }
 
 fn capture_flow_bar_in(mut props: Props, appearance: Appearance) -> RgbaImage {
+    props.appearance = appearance;
     let mut cx = headless_in(appearance);
     // The window takes the size of the pill, so the line is measured before it opens.
     cx.update(|cx| measure_in(&mut props, cx));
@@ -1038,8 +1039,8 @@ fn the_flow_bar_is_a_compact_dark_pill_at_scale_two() {
     let [r, g, b, a] = image.get_pixel(4, 28).0;
     assert_eq!(
         format!("#{r:02X}{g:02X}{b:02X}"),
-        "#1F1F1F",
-        "the pill is the elevated surface"
+        "#252528",
+        "the pill has the fill of a card in Dark"
     );
     assert_eq!(a, 255);
 }
@@ -1144,7 +1145,7 @@ fn the_flow_bar_holds_its_size_while_it_animates() {
 /// Ink is how much lighter a pixel is than the pill. Columns 60 to 176 hold the wave and
 /// nothing else: the round buttons sit in the ends.
 fn wave_ink(image: &RgbaImage) -> (Vec<f64>, f64) {
-    let pill = 0x1F as f64;
+    let pill = f64::from(0x25 + 0x25 + 0x28) / 3.0;
     let ink = |x: u32, y: u32| {
         let [r, g, b, _] = image.get_pixel(x, y).0;
         ((r as f64 + g as f64 + b as f64) / 3.0 - pill).max(0.0)

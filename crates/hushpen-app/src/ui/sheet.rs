@@ -75,7 +75,7 @@ pub fn sheet(
         .bg(palette.content)
         .rounded(px(radius::WINDOW))
         .border(theme::hairline())
-        .border_color(palette.separator)
+        .border_color(palette.menu_edge)
         .relative()
         .child(
             // The whole card, with its hairline.

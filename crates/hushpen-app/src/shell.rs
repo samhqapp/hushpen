@@ -830,10 +830,8 @@ impl Shell {
             .h_full()
             .overflow_hidden()
             .rounded_l(px(look.window_radius()));
-        // No fill where the sidebar is see-through: the native material on macOS, what is
-        // behind the window on a composited Linux.
-        let fill = look.fill(palette.appearance.is_dark());
-        let panel = match palette.sidebar_fill.or(fill) {
+        // No fill where the native material of macOS shows, which is in Light only.
+        let panel = match look.fill(palette.appearance.is_dark()) {
             Some(fill) => panel.bg(fill),
             None => panel,
         };
