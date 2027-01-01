@@ -2,8 +2,28 @@
 
 ## Unreleased
 
+### New
+
+- **All TinyASR languages in one card on phones and tablets.** In Models, tap
+  "More language packs" under TinyASR. A sheet lists every pack with its
+  languages and its size, and there you download, use, or delete one.
+- **Models shows what your phone is too small for.** Those models are gray, at the
+  end of the list, and say how much memory they need.
+
+### Improved
+
+- **Settings on phones and tablets start with what you change often.** Language,
+  Models, the keyboard, dictation, and Read Aloud come first. Cleanup, a finished
+  setup, and About are further down, and Advanced is last.
+- **The Android app looks closer to the iPhone app.** Text sizes, spacing, and the
+  cards on Home, History, Settings, and Models now match it.
+- **The tab bar is at the bottom on Android tablets,** as on a phone. The sidebar
+  is gone, and the list beside the page stays.
+
 ### Faster
 
+- **Scrolling takes less work in the phone apps.** The soft fade at the edges
+  no longer redraws the whole page, and a download no longer redraws every model.
 - **Hushpen N transcribes files faster on Apple silicon.** A 30 minute
   recording took 25.5 seconds instead of 35.9 in our test, with the same
   number of word errors.
