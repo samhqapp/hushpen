@@ -85,7 +85,7 @@ pub struct Model {
     head: Linear,
     #[cfg(feature = "std")]
     exec: Option<alloc::sync::Arc<par::Exec>>,
-    vad: Option<crate::Vad>, // for `speech` (`set_vad`)
+    vad: Option<alloc::sync::Arc<crate::Vad>>, // for `speech` (`set_vad`)
 }
 
 // `speech`: Silero VAD's speech probability per 512 samples (32 ms) → stretches of speech, as Silero's own
@@ -439,8 +439,16 @@ impl Model {
     /// Silero VAD (silero_vad.onnx, v5 or v6: the file tinyasr's recognizer takes) for `speech`. Call it before the
     /// model is shared.
     pub fn set_vad(&mut self, silero_onnx: &[u8]) -> Result<(), &'static str> {
-        self.vad = Some(crate::Vad::from_onnx(silero_onnx)?);
+        self.vad = Some(crate::Vad::from_onnx(silero_onnx)?.into());
         Ok(())
+    }
+
+    /// The detector runs before recognition. Reuse the recognizer's read-only
+    /// voice weights and workers, keeping each stream's VAD state independent.
+    #[cfg(feature = "std")]
+    pub fn share_resources(&mut self, models: &crate::Models) {
+        self.vad = Some(models.vad.clone());
+        self.exec = models.exec.clone();
     }
 
     /// Whether `set_vad` gave the model a VAD: `speech` works.
@@ -452,12 +460,17 @@ impl Model {
     /// `VAD_ON` for how): music, noise and silence are not speech. None without `set_vad`. ~1.3 ms per second of
     /// audio on a phone's big core, on the calling thread.
     pub fn speech_ranges(&self, audio: &[f32]) -> Option<Vec<(usize, usize)>> {
+        self.ranges_until(audio, audio.len())
+    }
+
+    fn ranges_until(&self, audio: &[f32], limit: usize) -> Option<Vec<(usize, usize)>> {
         let vad = self.vad.as_ref()?;
         let chunk = crate::vad::CHUNK;
         let mut st = crate::VadState::new();
         let mut ranges: Vec<(usize, usize)> = Vec::new();
         let (mut start, mut quiet) = (None::<usize>, None::<usize>); // the stretch heard; where it went quiet
         let mut end = 0;
+        let mut confirmed = 0;
         for at in (0..audio.len() / chunk).map(|i| i * chunk) {
             let p = vad.chunk(&mut st, &audio[at..at + chunk]);
             end = at + chunk;
@@ -470,10 +483,17 @@ impl Model {
                     if at + chunk - q >= VAD_MIN_SILENCE {
                         if q - s >= VAD_MIN_SPEECH {
                             ranges.push((s, q));
+                            confirmed += q - s;
                         }
                         (start, quiet) = (None, None);
                     }
                 }
+            }
+            // Padding can only add samples. Stop once the unpadded speech
+            // already covers every sample the classifier will consume.
+            let active = start.map_or(0, |s| quiet.unwrap_or(end) - s);
+            if confirmed >= limit || (active >= VAD_MIN_SPEECH && confirmed + active >= limit) {
+                break;
             }
         }
         if let Some(s) = start {
@@ -497,10 +517,17 @@ impl Model {
     /// Only the speech in mono 16 kHz audio (`speech_ranges`, end to end): what to hand to `predict`, which then hears
     /// a language and not the music or the silence around it. None without `set_vad`.
     pub fn speech(&self, audio: &[f32]) -> Option<Vec<f32>> {
-        let ranges = self.speech_ranges(audio)?;
-        let mut out = Vec::with_capacity(ranges.iter().map(|(s, e)| e - s).sum());
+        self.speech_prefix(audio, audio.len())
+    }
+
+    fn speech_prefix(&self, audio: &[f32], limit: usize) -> Option<Vec<f32>> {
+        let ranges = self.ranges_until(audio, limit)?;
+        let mut out = Vec::with_capacity(limit.min(ranges.iter().map(|(s, e)| e - s).sum()));
         for (s, e) in ranges {
-            out.extend_from_slice(&audio[s..e]);
+            out.extend_from_slice(&audio[s..e.min(s + (limit - out.len()))]);
+            if out.len() == limit {
+                break;
+            }
         }
         Some(out)
     }
@@ -662,7 +689,7 @@ impl Model {
     /// Only the speech is heard if the model has a VAD ([`Self::set_vad`]), and only its first 30 s: a minute from
     /// the start of a recording is enough. None: no speech, or no candidate this model knows.
     pub fn detect(&self, audio: &[f32], candidates: &[&str]) -> Option<(String, f32)> {
-        let speech = self.speech(audio);
+        let speech = self.speech_prefix(audio, MAX_SAMPLES);
         let x = speech.as_deref().unwrap_or(audio);
         if x.is_empty() {
             return None;
@@ -769,7 +796,7 @@ impl Model {
     fn layer(&self, x: &[f32], t: usize, rows: usize, l: &Layer) -> Vec<f32> {
         let (d, heads) = (self.d, self.heads);
         let dh = d / heads;
-        let mut h = x.to_vec();
+        let mut h = crate::pool::copy(x);
         layer_norm(&mut h, d, &l.ln1.0, &l.ln1.1);
         let qkv = l.qkv.apply(&h, t);
         give(h);
@@ -782,11 +809,20 @@ impl Model {
                 qh[i * dh..(i + 1) * dh]
                     .copy_from_slice(&qkv[i * 3 * d + col0..i * 3 * d + col0 + dh]);
             }
-            let mut att = gemm_attn_qk(&qh, rows, &qkv, t, dh, 3 * d, d + col0);
+            // Each query still sees all keys. Split evenly so a short last
+            // block never crosses the integer kernels' 128-row threshold.
+            let block = rows.div_ceil(rows.div_ceil(384));
+            let mut out = crate::pool::any(rows * dh);
+            for (q, dst) in qh.chunks(block * dh).zip(out.chunks_mut(block * dh)) {
+                let count = q.len() / dh;
+                let mut att = gemm_attn_qk(q, count, &qkv, t, dh, 3 * d, d + col0);
+                att.chunks_exact_mut(t).for_each(softmax);
+                let values = gemm_attn_wv(&att, count, t, &qkv, dh, 3 * d, 2 * d + col0);
+                give(att);
+                dst.copy_from_slice(&values);
+                give(values);
+            }
             give(qh);
-            att.chunks_exact_mut(t).for_each(softmax);
-            let out = gemm_attn_wv(&att, rows, t, &qkv, dh, 3 * d, 2 * d + col0);
-            give(att);
             out
         });
         give(qkv);
@@ -800,13 +836,13 @@ impl Model {
         for out in heads_out {
             give(out);
         }
-        let mut x: Vec<f32> = x[..rows * d].to_vec();
+        let mut x = crate::pool::copy(&x[..rows * d]);
         let o = l.o.apply(&ctx, rows);
         give(ctx);
         x.iter_mut().zip(&o).for_each(|(a, b)| *a += b);
         give(o);
 
-        let mut h = x.clone();
+        let mut h = crate::pool::copy(&x);
         layer_norm(&mut h, d, &l.ln2.0, &l.ln2.1);
         let mut f = l.fc1.apply(&h, rows);
         give(h);

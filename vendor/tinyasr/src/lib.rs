@@ -155,7 +155,7 @@ pub struct Files<'a> {
 /// The loaded models; read-only, so one instance can serve several sessions.
 pub struct Models {
     asr: model::Model,
-    vad: Vad,
+    vad: alloc::sync::Arc<Vad>,
     pub(crate) para: Option<tinypar::TinyPar>,
     #[cfg(feature = "std")]
     exec: Option<alloc::sync::Arc<par::Exec>>,
@@ -165,7 +165,7 @@ impl Models {
     pub fn load(f: Files) -> Result<Models, &'static str> {
         Ok(Models {
             asr: crate::model::Model::from_bytes(f.asr)?,
-            vad: Vad::from_onnx(f.vad)?,
+            vad: Vad::from_onnx(f.vad)?.into(),
             para: None,
             #[cfg(feature = "std")]
             exec: None,
@@ -182,7 +182,7 @@ impl Models {
         let vad_bytes = std::fs::read(vad).map_err(|_| "vad file: cannot read")?;
         Ok(Models {
             asr: crate::model::Model::from_file(asr.as_ref())?,
-            vad: Vad::from_onnx(&vad_bytes)?,
+            vad: Vad::from_onnx(&vad_bytes)?.into(),
             para: None,
             exec: None,
         })
