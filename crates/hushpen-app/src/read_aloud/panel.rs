@@ -22,8 +22,11 @@ const SCOPE: &str = "read";
 
 pub fn render(read: &Entity<ReadAloud>, cx: &mut App) -> impl IntoElement + use<> {
     let palette = theme::palette(cx);
-    let mut rows = voice_rows(palette, read, SCOPE, cx);
-    rows.push(speed_row(palette, read, SCOPE, cx));
+    let rows = ui::same_width(None, || {
+        let mut rows = voice_rows(palette, read, SCOPE, cx);
+        rows.push(speed_row(palette, read, SCOPE, cx));
+        rows
+    });
     let mut advanced = blend_rows(palette, read, SCOPE, cx);
     advanced.push(format_row(palette));
     let toggle = read.clone();
@@ -138,10 +141,11 @@ fn text_group(palette: Palette, read: &Entity<ReadAloud>, cx: &App) -> impl Into
             open,
         ),
     );
+    let actions = ui::same_width(None, || actions_row(palette, read, cx));
     ui::group(
         hook::id(SCOPE, "text.group"),
         palette,
-        vec![actions_row(palette, read, cx), area, footer],
+        vec![actions, area, footer],
     )
 }
 
@@ -195,7 +199,7 @@ pub fn voice_rows(
         palette,
         hook::id(scope, "model.row"),
         "Voice model",
-        Some(model_detail(model).to_owned()),
+        Some(model_note(model).to_owned()),
         ui::pop_up(
             palette,
             ui::PopUp {
@@ -215,17 +219,10 @@ pub fn voice_rows(
             let voice = view.voice();
             let options = &view.focus.options;
             let menu = open.then(|| voice_menu(read, scope, Menu::Voice, voice, &[], options));
-            // The rows of the mix sit under Advanced, so the voice says that it is mixed.
-            let detail = match view.mix().filter(|_| !view.blend().is_empty()) {
-                Some(mix) => {
-                    let parts: Vec<_> = mix
-                        .parts
-                        .iter()
-                        .map(|(each, share)| format!("{} {share}%", each.name()))
-                        .collect();
-                    format!("Mixed: {}", parts.join(", "))
-                }
-                None => voice.group().to_owned(),
+            // The rows of the mix are folded, so the voice says that it is mixed.
+            let detail = match view.blend().len() {
+                0 => voice.group().to_owned(),
+                more => format!("Mix of {} voices", more + 1),
             };
             (voice.name(), detail, menu)
         }
@@ -272,12 +269,9 @@ fn own_voices_row(
     view: &ReadAloud,
 ) -> AnyElement {
     let (detail, label) = match view.own_voices().len() {
-        0 => (
-            "Make a voice from a short recording".to_owned(),
-            "Clone a Voice\u{2026}",
-        ),
-        1 => ("1 voice".to_owned(), "Manage Voices\u{2026}"),
-        count => (format!("{count} voices"), "Manage Voices\u{2026}"),
+        0 => ("From a short recording".to_owned(), "Clone a Voice"),
+        1 => ("1 voice".to_owned(), "Manage Voices"),
+        count => (format!("{count} voices"), "Manage Voices"),
     };
     let open = read.clone();
     ui::labeled_row(
@@ -297,7 +291,16 @@ fn own_voices_row(
     )
 }
 
-/// What sets the voice models apart, in one line.
+/// What sets the chosen voice model apart, in the few words its row has room for.
+fn model_note(model: VoiceModel) -> &'static str {
+    match model {
+        VoiceModel::Kokoro => "Voices can be mixed",
+        VoiceModel::Phonon => "Uses less memory",
+        VoiceModel::NeuTts => "Can clone a voice",
+    }
+}
+
+/// What sets the voice models apart, for the menu.
 fn model_detail(model: VoiceModel) -> &'static str {
     match model {
         VoiceModel::Kokoro => "Voices can be mixed",
@@ -430,7 +433,7 @@ pub fn blend_rows(
         let weight = view.weight();
         rows.push(ui::slider_row(
             palette,
-            &format!("{} is {}% of the voice", voice.name(), share_of(voice)),
+            &format!("{} is {}%", voice.name(), share_of(voice)),
             ui::Slider {
                 id: hook::id(scope, "weight"),
                 label: "Amount",
@@ -471,31 +474,34 @@ pub fn blend_rows(
                 let _ = read.update(cx, |read, cx| read.remove_blend_voice(index, cx));
             }
         };
-        let controls = div()
-            .flex()
-            .items_center()
-            .gap(px(space::XS))
-            .child(ui::pop_up(
-                palette,
-                ui::PopUp {
-                    id: hook::indexed(scope, "blend", index),
-                    label: "Mix with",
-                    current: each.name(),
-                    enabled: true,
-                    focus: pick,
-                    menu,
-                },
-                toggle(read, Menu::Blend(index)),
-            ))
-            .child(ui::button(
-                palette,
-                hook::indexed(scope, "blendRemove", index),
-                "Remove",
-                Kind::Plain,
-                Some(remove),
-                true,
-                remover,
-            ));
+        // Two controls in one row share a width of their own, so both fit beside the name.
+        let controls = ui::same_width(None, || {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::XS))
+                .child(ui::pop_up(
+                    palette,
+                    ui::PopUp {
+                        id: hook::indexed(scope, "blend", index),
+                        label: "Mix with",
+                        current: each.name(),
+                        enabled: true,
+                        focus: pick,
+                        menu,
+                    },
+                    toggle(read, Menu::Blend(index)),
+                ))
+                .child(ui::button(
+                    palette,
+                    hook::indexed(scope, "blendRemove", index),
+                    "Remove",
+                    Kind::Plain,
+                    Some(remove),
+                    true,
+                    remover,
+                ))
+        });
         rows.push(ui::labeled_row(
             palette,
             hook::indexed(scope, "blend.row", index),
@@ -505,7 +511,7 @@ pub fn blend_rows(
         ));
         rows.push(ui::slider_row(
             palette,
-            &format!("{} is {}% of the voice", each.name(), share_of(each)),
+            &format!("{} is {}%", each.name(), share_of(each)),
             ui::Slider {
                 id: hook::indexed(scope, "blendWeight", index),
                 label: "Amount",
@@ -529,9 +535,9 @@ pub fn blend_rows(
         hook::id(scope, "add.row"),
         "Mix voices",
         Some(match more {
-            0 => format!("{MIX_MAX_VOICES} voices is the most a mix can have"),
-            1 => "You can add 1 more voice".to_owned(),
-            _ => format!("You can add {more} more voices"),
+            0 => format!("{MIX_MAX_VOICES} voices is the most"),
+            1 => "1 more fits".to_owned(),
+            _ => format!("{more} more fit"),
         }),
         ui::button(
             palette,
@@ -560,7 +566,7 @@ pub fn speed_row(palette: Palette, read: &Entity<ReadAloud>, scope: &str, cx: &A
     };
     ui::slider_row(
         palette,
-        "How fast the voice reads",
+        "",
         ui::Slider {
             id: hook::id(scope, "speed"),
             label: "Speed",
@@ -599,7 +605,7 @@ pub fn preview_row(
         } else if previewing {
             "Playing\u{2026}".to_owned()
         } else {
-            "Reads a short sample with this voice and speed".to_owned()
+            "Reads a short sample".to_owned()
         }),
         div()
             .flex()

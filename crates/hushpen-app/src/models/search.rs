@@ -17,15 +17,13 @@ pub(super) struct Search {
     pub clear: Option<FocusHandle>,
     /// The Benchmarks button after the field.
     pub benchmarks: Option<FocusHandle>,
-    pub packs: Option<FocusHandle>,
-    pub show_packs: bool,
 }
 
 /// Whether `row` matches every word of `query`, in its name, description, languages, size, or
 /// the word New of its badge, or the whole query is part of the name of its section. The section
 /// takes the whole query, so "text to speech" keeps the voices and not the speech to text rows.
 /// Case does not matter; an empty query matches every row.
-pub fn matches(row: &Row, query: &str) -> bool {
+pub fn matches(row: &Row, query: &str, bytes: u64) -> bool {
     let phrase = query.split_whitespace().collect::<Vec<_>>().join(" ");
     let phrase = phrase.to_lowercase();
     if !phrase.is_empty()
@@ -40,7 +38,7 @@ pub fn matches(row: &Row, query: &str) -> bool {
         row.entry.name,
         row.entry.id,
         languages_text(row.entry.languages),
-        format_size(row.entry.bytes()),
+        format_size(bytes),
     );
     if let Some(info) = &row.entry.info {
         haystack.push(' ');
@@ -70,7 +68,7 @@ impl Models {
         self.search.field = Some(field);
         self.search.clear = Some(cx.focus_handle().tab_stop(true));
         self.search.benchmarks = Some(cx.focus_handle().tab_stop(true));
-        self.search.packs = Some(cx.focus_handle().tab_stop(true));
+        self.attach_packs(window, cx);
         self.attach_access(window, cx);
     }
 

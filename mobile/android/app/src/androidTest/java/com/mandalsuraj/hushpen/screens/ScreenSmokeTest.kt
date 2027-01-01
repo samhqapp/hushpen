@@ -190,6 +190,7 @@ class ScreenSmokeTest {
             shows("Size and Layout")
         }
         compose.onNodeWithText("Reset Toolbar").performScrollTo().assertIsDisplayed()
+        reach("Advanced").performClick()
         compose.onNodeWithText("Clear Recent Emoji").performScrollTo().assertIsDisplayed()
         back()
         gone("Size and Layout")

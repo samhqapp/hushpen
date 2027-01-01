@@ -74,9 +74,11 @@ public final class Model {
     public let folder: URL
 
     public static var defaultFolder: URL {
+        #if DEBUG
         if let env = ProcessInfo.processInfo.environment["COHERE_METAL_DIR"], !env.isEmpty {
             return URL(fileURLWithPath: env, isDirectory: true)
         }
+        #endif
         #if os(macOS)
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/cohere-metal/nano", isDirectory: true)
         #else
@@ -93,10 +95,11 @@ public final class Model {
         entries = index.tensors
         let length = 484884480
         try Model.check(config: config, entries: entries, fileLength: length)
-        guard let buffer = device.makeBuffer(length: length, options: .storageModeShared) else {
+        // Reserve the cache checksum after the last tensor for one atomic write.
+        guard let buffer = device.makeBuffer(length: length + 32, options: .storageModeShared) else {
             throw EngineError.badModel("cannot allocate Nano weights")
         }
-        try repack(folder, entries, buffer.contents())
+        try loadWeights(folder, entries, buffer, length)
         self.buffer = buffer
     }
 

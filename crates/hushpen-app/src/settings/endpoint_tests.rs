@@ -129,9 +129,13 @@ fn frame(cx: &mut TestAppContext, rig: &Rig) {
         .unwrap();
 }
 
+/// The middle of the element, where a click lands, is inside the part of the page that shows.
 fn visible(cx: &mut TestAppContext, rig: &Rig, id: &'static str) -> bool {
     cx.update_window(rig.handle, |_, window, _| {
-        window.try_find(id).is_some_and(|found| found.visible())
+        let page = window.find("content.scroll").bounds();
+        window
+            .try_find(id)
+            .is_some_and(|found| found.visible() && page.contains(&found.bounds().center()))
     })
     .unwrap()
 }

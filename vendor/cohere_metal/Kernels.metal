@@ -1993,6 +1993,7 @@ kernel void dec_next(device const ArgmaxPair *pairs [[buffer(0)]],
                      device float *x [[buffer(5)]],
                      device DispatchIndirectArgs *indirectArgs [[buffer(6)]],
                      constant int &numIndirect [[buffer(7)]],
+                     constant int &vocab [[buffer(8)]],
                      uint tid [[thread_position_in_threadgroup]],
                      uint lane [[thread_index_in_simdgroup]],
                      uint sg [[simdgroup_index_in_threadgroup]])
@@ -2024,9 +2025,12 @@ kernel void dec_next(device const ArgmaxPair *pairs [[buffer(0)]],
             if (ov > best || (ov == best && oi < idx)) { best = ov; idx = oi; }
         }
         if (lane == 0) {
+            // All unordered scores can leave the argmax sentinel in idx.
+            // Stop before reading the embedding and report the bad token to the host.
+            if (idx < 0 || idx >= vocab) idx = -1;
             tokens[pos + 1] = idx;
             next = idx;
-            finished = idx == st->eos || pos + 2 >= st->maxLen;
+            finished = idx < 0 || idx == st->eos || pos + 2 >= st->maxLen;
         }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -2102,12 +2106,13 @@ kernel void dec_next_margin(device const float *logits [[buffer(0)]],
             }
         }
         if (lane == 0) {
+            if (i1 < 0 || i1 >= vocab) i1 = -1;
             tokens[pos + 1] = i1;
             const float m = b1 - b2;
             margins[pos + 1] = m;
-            if (isWord[i1] != 0 && m < margins[0]) margins[0] = m;
+            if (i1 >= 0 && isWord[i1] != 0 && m < margins[0]) margins[0] = m;
             next = i1;
-            finished = i1 == st->eos || pos + 2 >= st->maxLen;
+            finished = i1 < 0 || i1 == st->eos || pos + 2 >= st->maxLen;
         }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -2166,9 +2171,10 @@ kernel void dec_next_prob(device const float *logits [[buffer(0)]],
         }
         if (lane == 0) {
             maxVal = best;
+            if (idx < 0 || idx >= vocab) idx = -1;
             tokens[pos + 1] = idx;
             next = idx;
-            finished = idx == st->eos || pos + 2 >= st->maxLen;
+            finished = idx < 0 || idx == st->eos || pos + 2 >= st->maxLen;
         }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);

@@ -21,6 +21,7 @@ pub(crate) const RULE: &str =
 #[derive(Default)]
 pub(crate) struct Calls {
     pub(crate) profile: Option<Tuned>,
+    pub(crate) language: Option<String>,
     pub(crate) asked: usize,
     pub(crate) seen: Vec<(String, Duration)>,
     /// The dictionary words each cleanup was told to keep.
@@ -38,6 +39,10 @@ struct Scripted {
 impl Cleaner for Scripted {
     fn set_profile(&mut self, profile: Tuned) {
         self.calls.lock().unwrap().profile = Some(profile);
+    }
+
+    fn set_language(&mut self, language: &str) {
+        self.calls.lock().unwrap().language = Some(language.to_owned());
     }
 
     fn prepare(&self, _: &CancelToken, _: &Progress) -> Result<(), String> {
@@ -181,6 +186,51 @@ fn auto_applies_the_destination_profiles_edits_without_changing_the_pick(cx: &mu
         rig.storage.settings.get("cleanup.profile"),
         Some(json!("auto"))
     );
+}
+
+/// Parakeet and Cohere do not say which language they heard.
+#[gpui_kit::test]
+fn english_words_from_an_engine_that_names_no_language_are_cleaned_as_english(
+    cx: &mut TestAppContext,
+) {
+    let (rig, _inserter) = setup(cx);
+    rig.outcomes.lock().unwrap().clear();
+    say(&rig, outcome_text(SPOKEN, "und"));
+    let calls = ai_answers(cx, &rig, Attempt::Done(RULE.into()), Ok(()));
+
+    hold_run(cx, &rig, 1_000);
+
+    assert_eq!(calls.lock().unwrap().language.as_deref(), Some("en"));
+}
+
+/// Nemotron Unified hears no language: under Auto, the one its live job names is the guess made
+/// from the system setting.
+#[gpui_kit::test]
+fn a_guess_from_the_system_setting_is_not_the_language_heard(cx: &mut TestAppContext) {
+    let (rig, _inserter) = setup(cx);
+    rig.outcomes.lock().unwrap().clear();
+    let calls = ai_answers(cx, &rig, Attempt::Done(RULE.into()), Ok(()));
+
+    send_at(cx, &rig, 1_000, AppEvent::HoldDown).unwrap();
+    let (live, answer) = std::sync::mpsc::channel();
+    live.send(outcome_text("ich komme morgen nach hause", "en"))
+        .unwrap();
+    rig.controller.update(cx, |controller, _| {
+        let session = controller.machine.session();
+        controller.run_of(session).live = Some(super::runs::Live {
+            job: crate::remote_jobs::LiveJob::Routed {
+                closed: Arc::default(),
+                answer,
+            },
+            model: hushpen_core::catalog::SPEECH_UNIFIED.into(),
+            language: "auto".into(),
+        });
+    });
+    send_at(cx, &rig, 3_000, AppEvent::HoldUp).unwrap();
+    settle(cx, &rig);
+
+    assert_eq!(calls.lock().unwrap().language.as_deref(), Some(""));
+    assert_eq!(only_row(&rig).language_detected, None);
 }
 
 #[gpui_kit::test]

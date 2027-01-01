@@ -91,7 +91,7 @@ struct OnboardingScreen: View {
             VStack(spacing: 32) {
                 hero("waveform", "Welcome to Hushpen", "Speak instead of typing, in every app.")
                 VStack(alignment: .leading, spacing: 22) {
-                    point("keyboard", "A keyboard that types what you say", "Tap the blue microphone button above the keys, speak, and the text appears where you type.")
+                    point("keyboard", "A keyboard that types what you say", "Tap the microphone above the keys, speak, and the text appears where you type.")
                     point("lock", "Your speech stays on this \(deviceKind)", "This \(deviceKind) turns it into text. You need no account.")
                 }
             }
@@ -124,7 +124,7 @@ struct OnboardingScreen: View {
             if canPractice {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("Try Dictation").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    Text("Hold the globe key and choose Hushpen. Then tap the blue microphone button above the keys and speak.")
+                    Text("Hold the globe key and choose Hushpen. Then tap the microphone above the keys and speak.")
                         .foregroundStyle(.secondary)
                     TextField("Your words appear here", text: $text, axis: .vertical)
                         .lineLimit(3...6)

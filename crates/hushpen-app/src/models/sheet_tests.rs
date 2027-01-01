@@ -8,8 +8,8 @@ use crate::theme::space;
 use crate::views::View;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, Point, ScrollDelta, TestAppContext, WindowBounds,
-    WindowOptions, point, px, size,
+    AnyWindowHandle, Bounds, Point, ScrollDelta, TestAppContext, WindowBounds, WindowOptions,
+    point, px, size,
 };
 use hushpen_core::error::MODEL_NO_SPACE;
 use sha2::{Digest, Sha256};
@@ -357,9 +357,7 @@ fn focused(cx: &mut TestAppContext, handle: AnyWindowHandle, id: &str) -> bool {
 }
 
 #[gpui_kit::test]
-fn the_view_groups_models_and_offers_set_as_default_only_for_other_speech_rows(
-    cx: &mut TestAppContext,
-) {
+fn the_view_groups_models_and_each_row_offers_what_it_can_do(cx: &mut TestAppContext) {
     let (rig, _) = rig(cx);
     for id in ["speech", "qwen3.5-2b", "voice"] {
         rig.models
@@ -381,26 +379,23 @@ fn the_view_groups_models_and_offers_set_as_default_only_for_other_speech_rows(
             present(cx, handle, &format!("models.list.{kind}")),
             "{kind}"
         );
-        assert!(
-            present(cx, handle, &format!("models.help.{kind}")),
-            "{kind}"
-        );
     }
-    for index in 0..3 {
-        assert!(present(cx, handle, &format!("models.info.{index}")));
-        assert!(present(cx, handle, &format!("models.delete.{index}")));
-    }
-    // One badge per row: the default speech row is new too, but says only Default.
-    assert!(!present(cx, handle, "models.new.0"));
+    assert!(present(cx, handle, "models.new.0"));
     assert!(present(cx, handle, "models.new.1"));
     assert!(!present(cx, handle, "models.new.2"), "the voice is not new");
-    assert!(
-        !present(cx, handle, "models.select.0"),
-        "the speech model is already the default"
-    );
-    // The default speech row has the Default badge after its name, and no state word.
-    assert_eq!(label(cx, handle, "models.default.0"), "Default");
+    // The button of the model a dictation uses says so, and nothing says it twice.
+    assert_eq!(label(cx, handle, "models.current.0"), "SPEECH is in use");
+    assert!(!present(cx, handle, "models.select.0"));
     assert!(!present(cx, handle, "models.state.0"));
+    assert_eq!(label(cx, handle, "models.card.speech.name"), "SPEECH");
+    assert_eq!(
+        label(cx, handle, "models.card.speech.about"),
+        "In use for speech to text"
+    );
+    assert_eq!(
+        label(cx, handle, "models.card.cleanup.about"),
+        "Not in use: AI cleanup is off"
+    );
     assert!(
         present(cx, handle, "models.accuracy.1"),
         "cleanup rows have meters"
@@ -410,26 +405,43 @@ fn the_view_groups_models_and_offers_set_as_default_only_for_other_speech_rows(
         "voice rows have none"
     );
     assert_eq!(
-        label(cx, handle, "models.accuracy.0"),
+        label(cx, handle, "models.accuracy.1"),
         "Accuracy: Good (3 of 5)"
     );
-    assert_eq!(label(cx, handle, "models.speed.0"), "Speed: Fast (4 of 5)");
-    assert_eq!(label(cx, handle, "models.delete.0"), "Delete SPEECH");
+    assert_eq!(label(cx, handle, "models.speed.1"), "Speed: Fast (4 of 5)");
     assert!(
-        !present(cx, handle, "models.select.1"),
-        "Settings picks the cleanup model"
+        !present(cx, handle, "models.accuracy.0"),
+        "speech rows have measured numbers"
+    );
+    assert_eq!(
+        label(cx, handle, "models.right.0"),
+        "Not tested in your language"
     );
     assert!(
-        !present(cx, handle, "models.select.2"),
+        present(cx, handle, "models.downloaded.2"),
         "Read aloud picks the voice"
     );
-    assert_eq!(label(cx, handle, "models.info.2"), "Details of Voice");
+    assert_eq!(label(cx, handle, "models.row.2"), "Details of Voice");
 
-    click(cx, handle, "models.info.0");
+    click(cx, handle, "models.row.0");
     assert_eq!(label(cx, handle, "models.sheet.status"), "Default");
     click(cx, handle, "models.sheet.done");
-    click(cx, handle, "models.info.1");
+    click(cx, handle, "models.row.1");
     assert_eq!(label(cx, handle, "models.sheet.status"), "Downloaded");
+    click(cx, handle, "models.sheet.done");
+
+    // Use on a cleanup model turns AI cleanup on with it, and opens no details.
+    click(cx, handle, "models.select.1");
+    assert!(!present(cx, handle, "models.sheet"));
+    assert!(present(cx, handle, "models.current.1"));
+    assert_eq!(
+        label(cx, handle, "models.card.cleanup.about"),
+        "In use for text cleanup"
+    );
+    let used = rig
+        .models
+        .read_with(cx, |models, _| models.active_cleanup());
+    assert_eq!(used.as_deref(), Some("qwen3.5-2b"));
 }
 
 #[gpui_kit::test]
@@ -440,7 +452,7 @@ fn details_delete_removes_the_download_and_closes(cx: &mut TestAppContext) {
         .unwrap();
     settle(cx, &rig);
     let handle = window(cx, &rig);
-    click(cx, handle, "models.info.2");
+    click(cx, handle, "models.row.2");
     click(cx, handle, "models.sheet.delete");
     assert!(!present(cx, handle, "models.sheet"));
     assert_eq!(voice_state(cx, &rig), ModelState::NotDownloaded);
@@ -451,7 +463,7 @@ fn the_details_sheet_shows_the_facts_and_its_actions_work(cx: &mut TestAppContex
     let (rig, _) = rig(cx);
     let handle = window(cx, &rig);
     assert!(!present(cx, handle, "models.sheet"));
-    click(cx, handle, "models.info.2");
+    click(cx, handle, "models.row.2");
 
     assert!(present(cx, handle, "models.sheet"));
     assert!(focused(cx, handle, "models.sheet.done"), "Done takes focus");
@@ -508,10 +520,10 @@ fn the_details_sheet_shows_the_facts_and_its_actions_work(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn tab_stays_in_the_sheet_and_esc_gives_focus_back_to_the_info_button(cx: &mut TestAppContext) {
+fn tab_stays_in_the_sheet_and_esc_gives_focus_back_to_the_row(cx: &mut TestAppContext) {
     let (rig, _) = rig(cx);
     let handle = window(cx, &rig);
-    click(cx, handle, "models.info.0");
+    click(cx, handle, "models.row.0");
     let inside = [
         "models.sheet.source",
         "models.sheet.show",
@@ -527,12 +539,12 @@ fn tab_stays_in_the_sheet_and_esc_gives_focus_back_to_the_info_button(cx: &mut T
     }
     press(cx, handle, "escape");
     assert!(!present(cx, handle, "models.sheet"));
-    assert!(focused(cx, handle, "models.info.0"));
+    assert!(focused(cx, handle, "models.row.0"));
 
-    click(cx, handle, "models.info.0");
+    click(cx, handle, "models.row.0");
     click(cx, handle, "models.sheet.done");
     assert!(!present(cx, handle, "models.sheet"));
-    assert!(focused(cx, handle, "models.info.0"));
+    assert!(focused(cx, handle, "models.row.0"));
 }
 
 /// The sheet fades in over the scrim and rises a few pixels into place as it opens.
@@ -548,7 +560,7 @@ fn the_sheet_rises_into_place_as_it_opens(cx: &mut TestAppContext) {
         })
         .unwrap()
     };
-    click(cx, handle, "models.info.0");
+    click(cx, handle, "models.row.0");
     let opening = top(cx);
     cx.executor().advance_clock(motion::BASE);
     cx.update_window(handle, |_, window, cx| window.simulate_next_frame(cx))
@@ -577,13 +589,13 @@ const TOOLTIP: &str = "tooltip.text";
 fn no_tooltip_shows_over_the_details_sheet(cx: &mut TestAppContext) {
     let (rig, _) = rig(cx);
     let handle = window(cx, &rig);
-    hover(cx, handle, "models.info.0");
+    hover(cx, handle, "models.speed.1");
     wait_for_tooltip(cx, handle);
-    assert_eq!(label(cx, handle, TOOLTIP), "Details");
+    assert_eq!(label(cx, handle, TOOLTIP), "Speed: Fast (4 of 5)");
 
     // A click before the delay is over opens the sheet; the delay runs out under it.
-    hover(cx, handle, "models.info.1");
-    click(cx, handle, "models.info.1");
+    hover(cx, handle, "models.accuracy.1");
+    click(cx, handle, "models.accuracy.1");
     assert!(present(cx, handle, "models.sheet"));
     wait_for_tooltip(cx, handle);
     assert!(
@@ -593,7 +605,7 @@ fn no_tooltip_shows_over_the_details_sheet(cx: &mut TestAppContext) {
     press(cx, handle, "escape");
 
     // A tooltip that is up when the sheet opens goes away.
-    hover(cx, handle, "models.info.0");
+    hover(cx, handle, "models.speed.1");
     wait_for_tooltip(cx, handle);
     assert!(present(cx, handle, TOOLTIP));
     cx.update_window(handle, |_, window, cx| {
@@ -607,6 +619,16 @@ fn no_tooltip_shows_over_the_details_sheet(cx: &mut TestAppContext) {
         !present(cx, handle, TOOLTIP),
         "the tooltip stays over the sheet"
     );
+}
+
+/// Brings the last rows of the page into sight.
+fn scroll_to_end(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+    cx.update_window(handle, |_, window, cx| {
+        let far = gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(-5_000.0));
+        window.scroll("content.scroll", gpui_kit::ScrollDelta::Pixels(far), cx);
+    })
+    .unwrap();
+    render(cx, handle);
 }
 
 #[gpui_kit::test]
@@ -629,6 +651,7 @@ fn in_use_names_the_local_model_and_edits_the_idle_rule(cx: &mut TestAppContext)
     assert!(label(cx, handle, "models.inUse.memory.value").starts_with("Not loaded"));
     assert!(label(cx, handle, "models.inUse.rule.value").contains("after 15 minutes idle"));
 
+    scroll_to_end(cx, handle);
     click(cx, handle, "models.inUse.more");
     let minutes = rig
         .storage
@@ -661,6 +684,7 @@ fn in_use_without_a_ready_device_opens_devices(cx: &mut TestAppContext) {
     rig.storage.settings.set_remote(&remote).unwrap();
     let handle = window(cx, &rig);
     click(cx, handle, "models.toggle.inUse");
+    scroll_to_end(cx, handle);
     click(cx, handle, "models.inUse.devices");
     assert!(!present(cx, handle, "models.heading.inUse"));
 }

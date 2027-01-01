@@ -66,7 +66,11 @@ final class AlignmentHeads {
         config = align
         self.model = model
         let device = gpu.device
+        #if NANO_METALLIB
+        let library = gpu.library
+        #else
         let library = try device.makeLibrary(source: Alignment, options: GPU.metal4Options())
+        #endif
         self.library = library
         func pipe(_ name: String) throws -> MTLComputePipelineState {
             try device.makeComputePipelineState(function: library.makeFunction(name: name)!)

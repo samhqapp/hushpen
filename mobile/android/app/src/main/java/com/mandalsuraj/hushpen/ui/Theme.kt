@@ -91,7 +91,7 @@ data class IosColors(
     val buttonRed: Color,
     /** Lies over the page behind an alert or sheet. */
     val dim: Color,
-    /** The sidebar and the list half of a split view. */
+    /** The list half of a split view. */
     val side: Color,
     val sideChosen: Color,
     val sideField: Color,
@@ -99,7 +99,7 @@ data class IosColors(
     /** The same colors on a sheet, which Apple lifts off the page in Dark. */
     fun raised() = if (dark) copy(page = Color(0xFF1C1C1E), item = Color(0xFF2C2C2E), track = Color(0xFF424245), separator = Color(0xFF444448), glass = Color(0xFF363639)) else this
 
-    /** The same colors in the sidebar and in the list half of a split view. In Dark a card there is as much lighter than its ground as on a sheet. */
+    /** The same colors in the list half of a split view. In Dark a card there is as much lighter than its ground as on a sheet. */
     fun beside() = copy(page = side, item = if (dark) Color(0xFF282D30) else item, field = sideField, glass = sideField)
 
     companion object {

@@ -234,9 +234,9 @@ Hushpen starts with a TinyASR model by Telegram for your language. You can switc
 | Whisper Small Q5 | 190 MB | Translating speech to English. |
 | Whisper Base Q5 | 60 MB | Older or slower computers. |
 
-For English corrections, the default local option is Kirinki Edit 14M (54 MB).
-It removes fillers and fixes capitalization and punctuation. You can keep your
-current cleanup model or choose a different one. Models download only when you ask.
+AI cleanup is off until you turn it on. On a computer, the suggested local model
+is S1-mini by Superwhisper (484 MB, English). You can keep your current cleanup
+model or choose a different one. Models download only when you ask.
 
 </details>
 

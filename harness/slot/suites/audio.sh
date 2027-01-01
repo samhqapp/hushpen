@@ -193,7 +193,6 @@ within "$paused_at" "$later" 20 || failures+="the position moved from $paused_at
 shot aud-002-paused
 alive || failures+="the app is gone; "
 check_failures "VAL-AUD-002 playback" "the position grew $grew ms in 2 s (of $duration ms), sink peak not silent, the click at the middle went to $after_seek ms, Pause held at $paused_at ms" "$failures"
-$HC click history.back >/dev/null
 
 echo "== VAL-AUD-003 the default sweep removes audio older than 30 days and keeps the text"
 failures=""
@@ -230,7 +229,6 @@ rendered history.play || failures+="the 29-day detail has no Play control; "
 rendered history.audio-missing && failures+="the 29-day detail says its audio is missing; "
 $HC state | jq '{settings: .settings, history: {rows: .history.rows, detail: .history.detail}}' >"$RUN_OUT/aud-003-state.json"
 check_failures "VAL-AUD-003 default sweep" "retention $(retention_of): the 31-day WAV is gone with audio_path NULL and audio_removed_at set, text unchanged and found by search, 'Audio removed' and no Play; the 29-day WAV and Play remain (list index of OLD31: $old_index)" "$failures"
-$HC click history.back >/dev/null
 
 echo "== VAL-AUD-006 missing audio is handled without a crash"
 failures=""
@@ -254,7 +252,6 @@ $HC tree >"$RUN_OUT/aud-006-tree.json"
 ps -o pid,stat,etime,cmd -p "$(ui_pid)" >"$RUN_OUT/aud-006-ps.txt"
 alive || failures+="the app is gone; "
 check_failures "VAL-AUD-006 missing audio" "hand-deleted: '$note'; swept: '$swept_note'; no Play, Reprocess disabled, app pid $(ui_pid) up" "$failures"
-$HC click history.back >/dev/null
 
 echo "== VAL-AUD-004 forever keeps old audio, never keeps none"
 failures=""
@@ -272,7 +269,6 @@ ls -l /data/audio >"$RUN_OUT/aud-004-forever-audio.txt"
 open_detail OLD400
 shot aud-004-forever-detail
 rendered history.play || failures+="the 400-day detail has no Play control; "
-$HC click history.back >/dev/null
 
 # 005 first half: the same rows, retention now 30d
 echo "== VAL-AUD-005 a retention change from forever to 30d applies at the next start"
@@ -291,7 +287,6 @@ ls -l /data/audio >"$RUN_OUT/aud-005-audio.txt"
 open_detail OLD40
 shot aud-005-detail
 case "$(tree_text history.audio-missing)" in *"Audio removed"*) ;; *) failures5+="the 40-day detail says '$(tree_text history.audio-missing)'; " ;; esac
-$HC click history.back >/dev/null
 check_failures "VAL-AUD-005 change applies at the next sweep" "forever kept the 40-day WAV; after the change to 30d and a restart it is gone and the 29-day WAV stays (the daily repeat is the fake-clock cargo test)" "$failures5"
 check_failures "VAL-AUD-004 forever" "with forever the 400-day and 40-day WAVs and their Play controls stayed after a restart" "$failures"
 

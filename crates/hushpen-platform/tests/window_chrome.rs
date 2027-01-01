@@ -6,7 +6,7 @@
 
 #[cfg(target_os = "macos")]
 fn main() {
-    use hushpen_platform::window::{SizeLimits, WindowHandle, lock_chrome};
+    use hushpen_platform::window::{SizeLimits, WindowHandle, lock_chrome, resize_chrome};
     use objc2::MainThreadMarker;
     use objc2_app_kit::{
         NSBackingStoreType, NSView, NSWindow, NSWindowButton, NSWindowCollectionBehavior,
@@ -66,6 +66,17 @@ fn main() {
         window.collectionBehavior(),
         NSWindowCollectionBehavior::FullScreenNone
     );
+
+    let picked = SizeLimits {
+        width: 1034,
+        min_height: 660,
+        max_height: 660,
+    };
+    assert!(resize_chrome(handle, picked).expect("resize the window"));
+    let picked = NSSize::new(1034.0, 660.0);
+    assert_eq!(window.contentMinSize(), picked);
+    assert_eq!(window.contentMaxSize(), picked);
+    assert_eq!(content.frame().size, picked, "it has the size at once");
     assert!(!window.isVisible(), "the window never showed");
     println!("window_chrome: ok");
 }

@@ -263,6 +263,7 @@ impl LlamaSession<'_> {
         &mut self,
         prompt_len: usize,
         max_tokens: usize,
+        longest_reply: Option<usize>,
         cancel: &CancelFlag,
     ) -> Result<(Vec<u8>, u32), JobError> {
         let vocab = self.model.vocab();
@@ -283,6 +284,13 @@ impl LlamaSession<'_> {
             }
             bytes.extend(vocab.token_to_piece(token, false, None));
             written += 1;
+            // This reply would be thrown away, so the rest of it need not be written.
+            if longest_reply.is_some_and(|longest| reply_chars(&bytes) > longest) {
+                return Err(JobError::failed(
+                    error::LLM_GUARD_REJECTED,
+                    "the reply grew longer than a cleanup may be",
+                ));
+            }
             self.batch.clear();
             let at = i32::try_from(position).map_err(|_| too_long())?;
             self.batch
@@ -330,7 +338,7 @@ impl Session for LlamaSession<'_> {
         };
         let fed_from = if cacheable { prefix.len() } else { 0 };
         self.feed(&full[fed_from..], fed_from, true, cancel)?;
-        let (bytes, written) = self.generate(full.len(), max_tokens, cancel)?;
+        let (bytes, written) = self.generate(full.len(), max_tokens, job.longest_reply, cancel)?;
 
         let text = clean_output(&String::from_utf8_lossy(&bytes));
         let prompt_tokens = u32::try_from(full.len()).unwrap_or(u32::MAX);
@@ -351,6 +359,21 @@ impl Session for LlamaSession<'_> {
     fn page_out(&mut self) -> std::io::Result<u64> {
         pageout::page_out(&self.weights)
     }
+}
+
+/// The characters of the reply so far, as [`clean_output`] leaves it: no think block and no space
+/// around it. A character that is still being written does not count.
+fn reply_chars(bytes: &[u8]) -> usize {
+    // Bytes that are no text at all count as they will show in the reply. Only a last character
+    // that can still be finished waits.
+    let unfinished = bytes
+        .utf8_chunks()
+        .last()
+        .map(|chunk| chunk.invalid())
+        .filter(|tail| std::str::from_utf8(tail).is_err_and(|error| error.error_len().is_none()))
+        .map_or(0, <[u8]>::len);
+    let whole = String::from_utf8_lossy(&bytes[..bytes.len() - unfinished]);
+    clean_output(&whole).chars().count()
 }
 
 /// The size of the next prompt chunk, from how long the last one took. It doubles while chunks
@@ -381,6 +404,26 @@ fn generate_failed(detail: String) -> JobError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_counts_what_a_cleanup_would_keep() {
+        assert_eq!(reply_chars(b"  Hello there.\n"), 12);
+        assert_eq!(reply_chars("<think>\n\n</think>\n\nनमस्ते".as_bytes()), 6);
+        assert_eq!(reply_chars(b"<think> still thinking about it"), 0);
+        // The second letter is half written.
+        assert_eq!(reply_chars(&"né".as_bytes()[..2]), 1);
+        assert_eq!(reply_chars(b""), 0);
+    }
+
+    #[test]
+    fn a_broken_byte_does_not_stop_the_count() {
+        let mut bytes = b"ok\xff".to_vec();
+        bytes.extend_from_slice(&[b'a'; 100]);
+        assert_eq!(reply_chars(&bytes), 103);
+        // And a half written last character still waits.
+        bytes.push(0xc3);
+        assert_eq!(reply_chars(&bytes), 103);
+    }
 
     #[test]
     fn a_slow_chunk_halves_the_size_down_to_a_floor_that_keeps_the_cancel_bound() {

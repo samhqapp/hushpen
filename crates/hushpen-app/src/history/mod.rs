@@ -1,24 +1,27 @@
 //! The History view: a paged, searchable list of every dictation outcome, import, and read
-//! aloud, and the detail view of one row with Copy, Export, Reprocess (Read aloud again for a
-//! read), Delete, and the player.
+//! aloud, and beside it the reader of one row with Copy, Play, Transcribe again (Read aloud
+//! again for a read), Export, Delete, and its Details. The reader follows the newest row until
+//! the user picks one.
 //!
 //! The rows live in the history database. The controller writes them and redoes the engine
 //! work; this view reads, searches, and deletes. A delete takes the row out of the database at
 //! once and keeps it, with its audio, for the undo window. When the window ends, or the app
 //! quits, or the app starts again, the audio file goes too.
 
+pub(crate) mod day;
 mod delete;
-mod detail;
+mod details;
 pub mod export;
 mod list;
-pub use list::{Answer, STRIP_HEIGHT};
+pub use list::{Answer, HEADING_HEIGHT, STRIP_HEIGHT};
 pub mod panel;
 pub mod playback;
+mod reader;
+pub mod report;
 pub(crate) mod save_dialog;
 mod sweep;
-mod timing;
-mod transcript;
 
+use crate::about::{Opener, SystemOpener};
 use crate::controller::{Controller, ReprocessState, failure_for};
 use crate::hook;
 use crate::storage::Storage;
@@ -26,7 +29,7 @@ use delete::{Undo, sweep_trash};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     App, AppContext as _, Bounds, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    Pixels, ScrollHandle, Window,
+    Pixels, Point, ScrollHandle, Window,
 };
 use hushpen_store::history::{self, Cursor, Row};
 use hushpen_store::suggestion::Suggestion;
@@ -41,9 +44,13 @@ use std::time::Duration;
 pub const PAGE: usize = 50;
 /// The height of one list row. Every row has this height, so the list can leave out the rows
 /// that are far from the screen and stand in for them with space.
-pub const ROW_HEIGHT: f32 = 48.0;
+pub const ROW_HEIGHT: f32 = 44.0;
 /// How long a deleted transcript can come back.
 pub const UNDO_WINDOW: Duration = Duration::from_secs(8);
+/// How long the copy button says Copied.
+const COPIED_FOR: Duration = Duration::from_millis(1_200);
+/// The version of the text the reader shows first. See [`reader::versions`].
+const FINAL: &str = "final";
 
 pub struct Focus {
     pub clear: FocusHandle,
@@ -51,12 +58,11 @@ pub struct Focus {
     pub clear_cancel: FocusHandle,
     pub undo: FocusHandle,
     pub more: FocusHandle,
-    pub back: FocusHandle,
     pub play: FocusHandle,
     pub seek: FocusHandle,
     pub copy: FocusHandle,
     pub undo_cleanup: FocusHandle,
-    pub copy_original: FocusHandle,
+    pub version: FocusHandle,
     pub reprocess: FocusHandle,
     pub read_again: FocusHandle,
     pub delete: FocusHandle,
@@ -76,9 +82,21 @@ pub struct History {
     next: Option<Cursor>,
     total: i64,
     search_ms: f64,
+    /// For each row, whether it is the first of its day.
+    headings: Vec<bool>,
+    /// The row in the reader.
     detail: Option<Row>,
-    /// The timed pieces of the open row, for the detail view of an import.
+    /// The user opened that row. Until then the reader follows the newest one.
+    picked: bool,
+    /// The timed pieces of the open row, for the reader of an import.
     detail_segments: Vec<history::Segment>,
+    /// The key of the text the reader shows. See [`reader::versions`].
+    version: &'static str,
+    /// The row whose copy button says Copied.
+    copied: Option<String>,
+    copy_generation: u64,
+    /// The timing report while its sheet is open.
+    report: Option<report::Report>,
     undo: Option<Undo>,
     undo_generation: u64,
     undo_window: Duration,
@@ -88,18 +106,16 @@ pub struct History {
     notice: Option<String>,
     /// Rows are chosen with a click instead of opened.
     selecting: bool,
-    hovered_row: Option<String>,
     selection: Vec<String>,
-    /// The format row of the detail view.
+    /// The format row of the reader.
     export_menu: bool,
     export_busy: bool,
     export_dir: Option<PathBuf>,
     last_export: Option<export::Exported>,
     seen_revision: u64,
-    /// The scroll position of the pane that holds the list.
+    /// The scroll positions of the list and of the reader.
     scroll: ScrollHandle,
-    /// The pane shows this view now, so a new search starts the list at its top.
-    on_screen: bool,
+    reader_scroll: ScrollHandle,
     /// The scroll range at the time the next page was last asked for.
     asked_at: Cell<f32>,
     playback: Option<playback::Playback>,
@@ -108,7 +124,10 @@ pub struct History {
     pub(crate) seek_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Tests play without a sound device.
     silent_playback: bool,
+    /// Opens the new GitHub issue of a timing report. A test watches it.
+    opener: Rc<dyn Opener>,
     pub(crate) focus: Focus,
+    report_focus: report::ReportFocus,
     pub(crate) row_focus: Vec<FocusHandle>,
     /// Open suggestions by transcript id, each with the focus of its Add, Never, and ✕.
     suggestions: HashMap<String, Vec<Strip>>,
@@ -156,12 +175,11 @@ impl History {
             clear_cancel: handle(cx),
             undo: handle(cx),
             more: handle(cx),
-            back: handle(cx),
             play: handle(cx),
             seek: handle(cx),
             copy: handle(cx),
             undo_cleanup: handle(cx),
-            copy_original: handle(cx),
+            version: handle(cx),
             reprocess: handle(cx),
             read_again: handle(cx),
             delete: handle(cx),
@@ -181,8 +199,14 @@ impl History {
             next: None,
             total: 0,
             search_ms: 0.0,
+            headings: Vec::new(),
             detail: None,
+            picked: false,
             detail_segments: Vec::new(),
+            version: FINAL,
+            copied: None,
+            copy_generation: 0,
+            report: None,
             undo: None,
             undo_generation: 0,
             undo_window: UNDO_WINDOW,
@@ -190,7 +214,6 @@ impl History {
             message: None,
             notice: None,
             selecting: false,
-            hovered_row: None,
             selection: Vec::new(),
             export_menu: false,
             export_busy: false,
@@ -198,29 +221,21 @@ impl History {
             last_export: None,
             seen_revision,
             scroll: ScrollHandle::new(),
-            on_screen: true,
+            reader_scroll: ScrollHandle::new(),
             asked_at: Cell::new(0.0),
             playback: None,
             tick_generation: 0,
             seek_bounds: Rc::new(Cell::new(Bounds::default())),
             silent_playback: cfg!(test),
+            opener: Rc::new(SystemOpener),
             focus,
+            report_focus: report::ReportFocus::new(cx),
             row_focus: Vec::new(),
             suggestions: HashMap::new(),
         };
         view.reload(cx);
         view.start_sweeps(cx);
         view
-    }
-
-    /// Takes the scroll position of the pane that shows the list.
-    pub fn use_scroll(&mut self, scroll: ScrollHandle) {
-        self.scroll = scroll;
-    }
-
-    /// Says whether the content pane shows this view or another one.
-    pub fn set_on_screen(&mut self, on_screen: bool) {
-        self.on_screen = on_screen;
     }
 
     #[cfg(test)]
@@ -307,27 +322,107 @@ impl History {
         let row = history::get(&self.storage.database, id)
             .map_err(|error| error.to_string())?
             .ok_or("That transcript is no longer in the history.")?;
-        if self.detail.as_ref().is_none_or(|open| open.id != row.id) {
-            self.playback = None;
+        self.show(Some(row));
+        self.picked = true;
+        if let Some(index) = self.rows.iter().position(|row| row.id == id) {
+            self.reveal_row(index);
         }
-        self.detail_segments = self.segments_of(Some(&row));
-        self.detail = Some(row);
-        self.hovered_row = None;
         self.message = None;
         self.notice = None;
-        self.export_menu = false;
         self.confirm_clear = false;
         cx.notify();
         Ok(())
     }
 
+    /// Puts `row` in the reader. Another row starts at its top, with its final text.
+    fn show(&mut self, row: Option<Row>) {
+        let id = |row: &Option<Row>| row.as_ref().map(|row| row.id.clone());
+        if id(&self.detail) != id(&row) {
+            self.playback = None;
+            self.export_menu = false;
+            self.version = FINAL;
+            self.reader_scroll.set_offset(Point::default());
+        }
+        self.detail_segments = self.segments_of(row.as_ref());
+        self.detail = row;
+    }
+
+    /// The keyboard moved to the row at `index`: the reader opens it. A meeting waits for
+    /// Enter, since it opens in Notes, and so does the choice of a row for an export.
+    pub(super) fn follow_focus(&mut self, index: usize, cx: &mut Context<Self>) {
+        let row = self.rows.get(index).filter(|row| row.kind != "meeting");
+        if let Some(id) = row.map(|row| row.id.clone())
+            && !self.selecting
+        {
+            let _ = self.open(&id, cx);
+        }
+    }
+
+    /// Lets go of the picked row: the reader shows the newest one again.
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.playback = None;
-        self.export_menu = false;
-        self.detail_segments.clear();
-        if self.detail.take().is_some() {
-            cx.notify();
+        self.picked = false;
+        self.settle_reader();
+        cx.notify();
+    }
+
+    /// Reads the open row again, and finds another one when it is gone, when a search leaves it
+    /// out, or when a newer one came and the user picked none.
+    fn settle_reader(&mut self) {
+        let playing = self.playback.is_some();
+        let open = self.detail.as_ref().filter(|open| {
+            (self.picked || playing)
+                && (self.query.is_empty() || self.rows.iter().any(|row| row.id == open.id))
+        });
+        let open = open.and_then(|open| {
+            history::get(&self.storage.database, &open.id)
+                .ok()
+                .flatten()
+        });
+        let row = open.or_else(|| {
+            self.picked = false;
+            self.rows.iter().find(|row| row.kind != "meeting").cloned()
+        });
+        self.show(row);
+    }
+
+    /// Shows another text of the open row, such as the words before the cleanup.
+    pub(super) fn show_version(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        self.version = key;
+        self.picked = true;
+        cx.notify();
+    }
+
+    /// Copy in the reader: the text it shows. The button says so for a moment.
+    pub(super) fn copy_shown(&mut self, id: &str, cx: &mut Context<Self>) {
+        let versions = self.detail.as_ref().map(reader::versions);
+        let shown = versions
+            .iter()
+            .flatten()
+            .find(|version| version.key == self.version && version.key != FINAL);
+        let done = match shown {
+            Some(version) => {
+                self.copy_text(version.text.clone(), "copied-original", cx);
+                true
+            }
+            None => self.copy(Some(id), cx).is_ok(),
+        };
+        if !done {
+            return;
         }
+        self.copied = Some(id.to_owned());
+        self.copy_generation += 1;
+        let generation = self.copy_generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED_FOR).await;
+            let _ = this.update(cx, |me, cx| {
+                if me.copy_generation == generation {
+                    me.copied = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn row(&self, id: Option<&str>) -> Result<Row, String> {
@@ -446,6 +541,7 @@ impl History {
         });
         match started {
             Ok(()) => {
+                self.picked = true;
                 self.message = None;
                 cx.notify();
                 Ok(())

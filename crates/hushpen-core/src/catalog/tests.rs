@@ -62,11 +62,38 @@ fn phone_models_use_physical_memory_and_keep_the_desktop_catalog() {
         let pinned = match entry.kind {
             ModelKind::Speech => embedded().whisper(&entry.id),
             ModelKind::Cleanup => embedded().llm(&entry.id),
-            ModelKind::Voice | ModelKind::VoiceExtra | ModelKind::Speakers => None,
+            _ => None,
         };
         assert!(std::ptr::eq(entry, pinned.unwrap()));
     }
-    assert_eq!(offered(), [LLM_EDIT, LLM_CLEANUP, LLM_GENERAL]);
+    assert_eq!(offered(), [LLM_CLEANUP, LLM_EDIT, LLM_GENERAL]);
+}
+
+#[test]
+fn a_phone_names_every_model_it_has_too_little_memory_for() {
+    let large = |memory| {
+        phone_models_too_large(memory)
+            .into_iter()
+            .map(|(entry, size)| (entry.id.as_str(), size))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        large(3_000_000_000),
+        [
+            (SPEECH_NANO, 4),
+            (SPEECH_UNIFIED, 6),
+            (LLM_EDIT, 6),
+            (LLM_CLEANUP, 6)
+        ]
+    );
+    assert_eq!(large(4_000_000_000), []);
+    // Together with the offered ones they are the whole phone catalog, on every phone.
+    for memory in [0, 1_000_000_000, 2_500_000_000, 3_700_000_000, u64::MAX] {
+        assert_eq!(
+            phone_models(memory).len() + large(memory).len(),
+            phone_models(u64::MAX).len()
+        );
+    }
 }
 
 #[test]
@@ -160,6 +187,7 @@ fn every_embedded_model_has_its_kind_and_its_details() {
     for kind in ModelKind::ALL {
         let list = match kind {
             ModelKind::Speech => &embedded().whisper,
+            ModelKind::SpeechExtra => unreachable!("the catalog has no list of these"),
             ModelKind::Cleanup => &embedded().llm,
             ModelKind::Voice => &embedded().voice,
             ModelKind::VoiceExtra => &embedded().voice_extras,
@@ -300,11 +328,11 @@ fn the_cleanup_models_are_pinned_by_size_and_hash() {
 }
 
 #[test]
-fn every_machine_gets_kirinki_first_then_s1_mini_and_qwen() {
-    assert_eq!(offered(), [LLM_EDIT, LLM_CLEANUP, LLM_GENERAL]);
-    assert_eq!(embedded().suggested_llm().unwrap().id, LLM_EDIT);
-    assert_eq!(embedded().chosen_llm("").unwrap().id, LLM_EDIT);
-    for chosen in [LLM_CLEANUP, LLM_GENERAL] {
+fn every_machine_gets_s1_mini_first_then_kirinki_and_qwen() {
+    assert_eq!(offered(), [LLM_CLEANUP, LLM_EDIT, LLM_GENERAL]);
+    assert_eq!(embedded().suggested_llm().unwrap().id, LLM_CLEANUP);
+    assert_eq!(embedded().chosen_llm("").unwrap().id, LLM_CLEANUP);
+    for chosen in [LLM_EDIT, LLM_GENERAL] {
         assert_eq!(embedded().chosen_llm(chosen).unwrap().id, chosen);
     }
     // The license asks for this exact name wherever the model is used.
@@ -319,7 +347,11 @@ fn a_retired_or_unknown_choice_moves_to_a_suggested_model() {
     let catalog = embedded();
     assert_eq!(catalog.chosen_llm(LLM_GENERAL).unwrap().id, LLM_GENERAL);
     for stored in ["", "nope"] {
-        assert_eq!(catalog.chosen_llm(stored).unwrap().id, LLM_EDIT, "{stored}");
+        assert_eq!(
+            catalog.chosen_llm(stored).unwrap().id,
+            LLM_CLEANUP,
+            "{stored}"
+        );
     }
     assert_eq!(catalog.chosen_llm("gemma-4-e2b").unwrap().id, LLM_CLEANUP);
     for retired in RETIRED_LLM {

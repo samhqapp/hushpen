@@ -203,7 +203,7 @@ check_failures "VAL-INS-005 rich clipboard" "(a) image/png back with AE $diff; (
 echo "== VAL-INS-006 with no paste receipt, the clipboard is restored at the 2 s cap"
 failures=""
 # Settings opens on General. The paste notice lives on the Dictation page.
-$HC click sidebar.settings.dictation >/dev/null || failures+="could not open Dictation settings; "
+open_page dictation || failures+="could not open Dictation settings; "
 set_clip OLD
 focus "$IDLE"
 ptt_to_chord speech-short.wav || failures+="no paste key was sent; "

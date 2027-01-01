@@ -39,10 +39,12 @@ struct cohere_v2_word {
     char* text; // as written in the transcript, punctuation included
     float t0;   // seconds from the start of the audio
     float t1;
+    bool whole_chunk; // only chunk bounds available
 };
 
 struct cohere_v2_result {
     char* text;
+    bool compact;
     char language[16]; // the language requested ("auto" when detected; the model doesn't report it)
     int n_tokens;      // generated tokens across all chunks (no prompt, no EOS)
     int32_t* tokens;

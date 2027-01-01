@@ -283,9 +283,14 @@ const SCHEMA_V9: &str = "
 ALTER TABLE note ADD COLUMN remind_at INTEGER;
 ";
 
+/// Version 10: what ran for a transcript, as the JSON of `history::Facts`.
+const SCHEMA_V10: &str = "
+ALTER TABLE transcript ADD COLUMN facts TEXT;
+";
+
 pub const MIGRATIONS: &[&str] = &[
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
-    SCHEMA_V9,
+    SCHEMA_V9, SCHEMA_V10,
 ];
 
 /// The `user_version` this build writes.

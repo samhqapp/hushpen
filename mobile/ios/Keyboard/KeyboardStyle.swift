@@ -38,13 +38,14 @@ enum Palette {
     static let title = Color(light: 0x56575D, dark: 0xB9BBC0)
     static let separator = Color(light: 0x3C3C43, dark: 0xFFFFFF, lightAlpha: 0.2, darkAlpha: 0.18)
     static let blue = Color(uiColor: .systemBlue)
-    /// The voice pill until the speech model is ready.
-    static let waiting = Color(light: 0x707075, dark: 0x636366)
+    /// The tools of the bar.
+    static let icon = Color(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.75, darkAlpha: 0.75)
+    /// `icon` over `ground` as one solid color, for the paste button, which may not be see-through.
+    static let pasteIcon = Color(light: 0x38383A, dark: 0xC8C8C8)
+    /// The microphone until the speech model is ready.
+    static let waiting = Color(light: 0x707075, dark: 0x98989D)
     /// The ink of a control that cannot act now. A color, not a fade.
     static let dimInk = Color(uiColor: .tertiaryLabel)
-    static let buttonTint = Color(light: 0x3C3C43, dark: 0xFFFFFF, lightAlpha: 0.12, darkAlpha: 0.16)
-    /// Behind the bars of the voice.
-    static let wave = Color(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.7, darkAlpha: 0.1)
     static let group = Color(light: 0xFFFFFF, dark: 0x363638)
 }
 

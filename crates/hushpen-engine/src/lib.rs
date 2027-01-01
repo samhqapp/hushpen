@@ -45,8 +45,8 @@ mod worker_manager;
 
 pub use asr::{
     AsrEngine, CancelFlag, EngineError, LoadOptions, PcmSource, Segment, TranscribeOptions,
-    Transcript, dictation_language, live_language, preferred_languages, speech_choice,
-    speech_choice_in,
+    Transcript, dictation_language, live_language, live_language_is_a_guess, preferred_languages,
+    speech_choice, speech_choice_in,
 };
 pub use client::{
     ChildSpec, EngineClient, EngineState, Failure, ImportProgress, ImportSpec, JobHandle,

@@ -37,6 +37,6 @@ while :; do
 done
 
 asset=Hushpen-$version-macos-arm64.zip  # the file the Homebrew cask downloads
-sha=$(gh release download $tag -R $repo -p $asset -O - | shasum -a 256 | cut -d' ' -f1)
+sha=$(gh release download $tag -R $repo -p $asset -O - | node "${0:A:h}/verify_mac_release.mjs")
 [[ $sha =~ ^[0-9a-f]{64}$ ]] || die "could not hash $asset from $tag"
 zsh $helper $hotfix --no-upload --url https://github.com/$repo/releases/tag/$tag --sha256 $sha hushpen $version $build hushpen

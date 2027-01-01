@@ -16,7 +16,7 @@ use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::{App, Context, FocusHandle, WindowVisibility};
 use hushpen_audio::{
-    CaptureError, CaptureEvent, DEFAULT_ID, Enhance, EventSink, Finished, InputDevice,
+    CaptureError, CaptureEvent, Connection, DEFAULT_ID, Enhance, EventSink, Finished, InputDevice,
     RecoveredSession, Selection, Sweep, new_session_path, recover_orphans, resolve_selection,
 };
 use hushpen_core::error::{CAPTURE_FAILED, CAPTURE_RECOVERED, MIC_PERMISSION, MIC_UNAVAILABLE};
@@ -237,12 +237,33 @@ impl Mic {
         !matches!(self.selection, Selection::Device(_))
     }
 
+    /// How the microphone in use is connected, as the last list said.
+    pub fn connection(&self) -> Option<Connection> {
+        let wanted = |device: &&InputDevice| match &self.selection {
+            Selection::Device(id) => device.id == *id,
+            Selection::Default | Selection::Missing(_) => device.is_default,
+        };
+        self.devices.iter().find(wanted)?.connection
+    }
+
     /// The name of the system default microphone, when the list has one.
     pub fn default_name(&self) -> Option<&str> {
         self.devices
             .iter()
             .find(|device| device.is_default)
-            .map(|device| device.name.as_str())
+            .map(|device| self.name_of(device))
+    }
+
+    /// What every list calls a microphone: the one the system says is built in is "Built-in", and
+    /// the others keep their name. Two built-in ones keep theirs too, or nobody could tell them
+    /// apart.
+    fn name_of<'a>(&self, device: &'a InputDevice) -> &'a str {
+        let built_in = |device: &InputDevice| device.connection == Some(Connection::BuiltIn);
+        if built_in(device) && self.devices.iter().filter(|one| built_in(one)).count() == 1 {
+            "Built-in"
+        } else {
+            &device.name
+        }
     }
 
     /// The microphones a picker offers, Default first, as `(id, label, chosen)`. The chosen one
@@ -256,7 +277,7 @@ impl Mic {
                 self.devices
                     .iter()
                     .take(MAX_DEVICE_ROWS)
-                    .map(|device| (device.id.clone(), device.name.clone())),
+                    .map(|device| (device.id.clone(), self.name_of(device).to_owned())),
             )
             .map(|(id, label)| {
                 let chosen = id == self.saved;

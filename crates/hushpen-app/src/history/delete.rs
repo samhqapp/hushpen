@@ -26,6 +26,7 @@ impl History {
         if self.playback.as_ref().is_some_and(|open| open.id == row.id) {
             self.playback = None;
         }
+        let place = self.rows.iter().position(|other| other.id == row.id);
         let stored = match history::delete(&self.storage.database, &row.id) {
             Ok(Some(stored)) => stored,
             Ok(None) => return self.refuse("That transcript is already gone.".into(), cx),
@@ -39,9 +40,17 @@ impl History {
         self.undo_generation += 1;
         let generation = self.undo_generation;
         let window = self.undo_window;
-        self.detail = None;
         self.message = None;
+        let was_open = self.detail.as_ref().is_some_and(|open| open.id == row.id);
         self.reload(cx);
+        // The reader goes on with the row that took the place of the deleted one.
+        if was_open && let Some(place) = place.filter(|&place| place > 0) {
+            let next = self.rows.get(place).or(self.rows.last());
+            if let Some(next) = next.filter(|row| row.kind != "meeting").cloned() {
+                self.show(Some(next));
+                self.picked = true;
+            }
+        }
         hook::record_event("history", "deleted");
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(window).await;
@@ -75,6 +84,7 @@ impl History {
         self.undo_generation += 1;
         self.message = None;
         self.reload(cx);
+        let _ = self.open(&undo.stored.row.id, cx);
         hook::record_event("history", "restored");
         Ok(())
     }
@@ -149,7 +159,6 @@ impl History {
                 return self.refuse(format!("The history could not be cleared: {error}"), cx);
             }
         }
-        self.detail = None;
         self.message = None;
         self.selection.clear();
         self.reload(cx);

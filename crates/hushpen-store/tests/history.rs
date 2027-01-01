@@ -1,5 +1,5 @@
 use hushpen_store::db::Database;
-use hushpen_store::history::{self, Reprocessed, Row, Segment};
+use hushpen_store::history::{self, Facts, MicKind, Place, Reprocessed, Row, Segment};
 use std::path::Path;
 use std::time::Instant;
 
@@ -61,6 +61,16 @@ fn a_saved_row_comes_back_with_every_field_and_its_segments() {
     row.cleanup_ms = Some(82);
     row.network_ms = Some(13);
     row.process_ms = Some(461);
+    row.facts = Some(Facts {
+        app_version: Some("2.8.0".to_owned()),
+        speech_on: Some(Place::Here),
+        cleanup_on: Some(Place::Server),
+        cleanup_model: Some("kirinki-edit".to_owned()),
+        gpu: Some(true),
+        in_memory: Some(false),
+        load_ms: Some(1_240),
+        microphone: Some(MicKind::BuiltIn),
+    });
     row.language_requested = Some("auto".to_owned());
     row.language_detected = Some("en".to_owned());
     let segments = [
@@ -155,6 +165,44 @@ fn a_search_of_one_or_two_letters_ignores_accents_and_capitals() {
     assert_eq!(found(&db, "ñ"), ["n"]);
     assert_eq!(found(&db, "an"), ["n"]);
     assert_eq!(found(&db, "юг"), ["x"]);
+    // A letter and its marks are one letter, so these are too short for the trigram index.
+    assert_eq!(found(&db, "e\u{301}v"), ["e"]);
+    history::save(&db, &dictation("m", 4, "m\u{1ead}t"), &[]).unwrap();
+    assert_eq!(found(&db, "a\u{302}\u{323}"), ["m", "n", "e"]);
+}
+
+#[test]
+fn a_short_search_finds_letters_whose_marks_stay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = open(tmp.path());
+    let rows = [
+        ("io", "е\u{308}лка", "е\u{308}л"),
+        ("breve", "И\u{306}горь", "и\u{306}г"),
+        ("tonos", "α\u{301}βγ", "α\u{301}β"),
+        ("dje", "đ\u{301}a", "đ\u{301}a"),
+    ];
+    for (at, (id, text, query)) in rows.into_iter().enumerate() {
+        history::save(&db, &dictation(id, at as i64, text), &[]).unwrap();
+        assert_eq!(found(&db, query), [id], "{query}");
+    }
+}
+
+#[test]
+fn a_short_search_finds_a_row_written_with_the_other_kind_of_letters() {
+    for (text, query) in [
+        ("ёлка", "е\u{308}л"),
+        ("Йгорь", "и\u{306}г"),
+        ("άβγ", "α\u{301}β"),
+        ("がっこう", "か\u{3099}っ"),
+        ("е\u{308}лка", "ёл"),
+        ("α\u{301}βγ", "άβ"),
+        ("か\u{3099}っこう", "がっ"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = open(tmp.path());
+        history::save(&db, &dictation("r", 1, text), &[]).unwrap();
+        assert_eq!(found(&db, query), ["r"], "{query}");
+    }
 }
 
 #[test]
@@ -225,6 +273,7 @@ fn a_reprocessed_row_keeps_its_id_and_search_follows_the_new_text() {
     failed.rule_text = None;
     failed.final_text = None;
     failed.model_id = Some("tiny.en".to_owned());
+    failed.stages = Some("speech=900".to_owned());
     history::save(&db, &failed, &[]).unwrap();
     history::save(
         &db,
@@ -282,6 +331,10 @@ fn a_reprocessed_row_keeps_its_id_and_search_follows_the_new_text() {
             recovered.network_ms
         ),
         (Some(270), Some(180), Some(65), Some(25))
+    );
+    assert_eq!(
+        recovered.stages, None,
+        "the steps of the first run are gone"
     );
     let totals = history::daily_totals(&db).unwrap();
     assert_eq!(

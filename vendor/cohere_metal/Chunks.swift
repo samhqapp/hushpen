@@ -26,7 +26,7 @@ extension ChunkModel {
             timing.add(t)
             if !text.isEmpty { texts.append(text) }
         }
-        return (texts.joined(separator: Engine.separator(language)), timing)
+        return (WordTimes.joinChunks(texts, language), timing)
     }
 
     /// One chunk, skipped when silent, and decoded again as two halves (split at the quietest point near the middle)
@@ -53,7 +53,7 @@ extension ChunkModel {
         total.add(leftT)
         total.add(rightT)
         total.tokens = leftT.tokens + rightT.tokens
-        let combined = [leftText, rightText].filter { !$0.isEmpty }.joined(separator: Engine.separator(language))
+        let combined = WordTimes.joinChunks([leftText, rightText], language)
         return (combined, total)
     }
 
@@ -78,8 +78,7 @@ extension ChunkModel {
             if r.minMargin < minMargin { minMargin = r.minMargin }
             if r.didBeam { anyBeam = true }
         }
-        let sep = Engine.separator(language)
-        return Engine.BeamResult(text: texts.joined(separator: sep), greedyText: greedyTexts.joined(separator: sep),
+        return Engine.BeamResult(text: WordTimes.joinChunks(texts, language), greedyText: WordTimes.joinChunks(greedyTexts, language),
                                  minMargin: minMargin, didBeam: anyBeam, timing: totalTiming, tokens: tokens, reachedEnd: reachedEnd)
     }
 
@@ -90,9 +89,6 @@ extension ChunkModel {
 }
 
 extension Engine {
-    /// Chunk texts join with a space, except in languages written without spaces between words.
-    static func separator(_ language: String) -> String { language == "zh" || language == "ja" ? "" : " " }
-
     static let silencePeakThreshold: Float = 1e-3  // -60 dBFS
     fileprivate static let minRecoverySplitSamples = 4 * 16000
 

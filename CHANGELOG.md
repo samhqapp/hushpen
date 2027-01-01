@@ -2,8 +2,95 @@
 
 ## Unreleased
 
+### New
+
+- **All TinyASR languages in one card on phones and tablets.** In Models, tap
+  "More language packs" under TinyASR. A sheet lists every pack with its
+  languages and its size, and there you download, use, or delete one.
+- **Models shows what your phone is too small for.** Those models are gray, at the
+  end of the list, and say how much memory they need.
+- **Choose what moves while you speak to the phone keyboard.** Voice Picture in
+  the keyboard settings has Liquid, From the Top, Through the Middle, Thick Pulse
+  and Running Bars, each with a small moving preview.
+
+### Improved
+
+- **Settings on phones and tablets start with what you change often.** Language,
+  Models, the keyboard, dictation, and Read Aloud come first. Cleanup, a finished
+  setup, and About are further down, and Advanced is last.
+- **The Android app looks closer to the iPhone app.** Text sizes, spacing, and the
+  cards on Home, History, Settings, and Models now match it.
+- **The tab bar is at the bottom on Android tablets,** as on a phone. The sidebar
+  is gone, and the list beside the page stays.
+- **The icons over the phone keyboard are one even row.** They have one size and
+  one line weight, and the gaps are the same from the settings icon to the
+  microphone, with a few tools or with all of them.
+- **The microphone of the phone keyboard is a plain icon.** It is empty, with a
+  faint light that crosses it, until the speech model is loaded, and then it is
+  filled.
+- **The buttons over the phone keyboard have no shape behind them.** On iPhone,
+  Paste now looks like the other icons. On Android, Undo, Cancel, Retry, and the
+  buttons at the top of a panel do too.
+- **"Open all settings" is always in sight in the settings of the phone
+  keyboard.** It is the last row, under the list, and opens Settings in the app.
+- **A long name stays on one line in the settings of the phone keyboard.** What
+  you chose for Spelling or Language and for Cleanup Preset takes the free room of
+  its row, and ends in three dots when it is still too long.
+- **No title is cut in the keyboard settings of an upright Android tablet.** They
+  stand in two columns there.
+- **The Liquid voice picture grows as tall as Running Bars** when you speak up.
+- **A larger main window, and you pick its size.** It opens at 1175 x 750 instead
+  of 940 x 600. Settings, App & updates, Window size has Auto, 110%, 125% and 150%.
+  Auto is 125%, or what fits on a smaller screen. Text and buttons keep their
+  size.
+- **A new look for the main window.** White cards with round corners on a light
+  gray page, dark cards in Dark, more room in each row, and one color behind the
+  title with no line under it. The app icon and the version are at the top of the
+  sidebar.
+- **The pill answers in the wave.** Working, done, undo and errors now show in the
+  same place as your voice, and one state fades into the next. When the text is
+  only copied, the pill says "Copied" beside the green tick.
+- **Home starts with your numbers and the full year.** Below them are the quick
+  settings and your last dictations.
+- **History shows the list and the text side by side**, with every stage we
+  measured under the text: how long you waited, speech to text, cleanup, the
+  network, the models, the kind of microphone and what ran them.
+- **The microphone of your computer is called "Built-in"** in every list, in place
+  of its long name.
+- **Save a timing report from History.** It has numbers and model names only, no
+  text, sound, app names or dates. You read it first, then save it as a file or
+  open a GitHub issue with it filled in. Hushpen never sends it by itself.
+- **Models shows the two models in use on top.** Every row has one button of the
+  same width, a click on Model, Accuracy, Speed or Size sorts the cleanup and voice
+  models, and the choice stays after a restart. A click on a row opens its details.
+- **Three questions help you pick a speech model.** Say what matters more, if you
+  worry about RAM and how long you talk. The list sorts itself, with the best model
+  for you on top and the words right and time we measured beside each one. It
+  follows your dictation language, and your answers stay after a restart.
+- **The TinyASR language packs have their own sheet with a search.** Use on a
+  pack for another language also changes the dictation language, and says so.
+- **Settings starts from the problem.** It opens on the settings people change
+  most, under "It does not hear me", "It writes the wrong words", "I want another
+  key", "It is in my way" and "It is slow". On top is the way your words take,
+  from the key to your app, with the value of each step now. A step that is off
+  has a dashed line, and one that needs a fix is red and opens it. Models, Devices
+  and About are in Settings now, and the search finds every setting.
+- **Move the dictation bar on a small screen.** Click its top or bottom edge in
+  Settings, Dictation. Cleanup shows an example sentence before and after for each profile.
+- **Shorter help in Settings.** A setting has one short line of help, or none when
+  its name says it all. The menu of the AI model says the size of each model and
+  what it can do. Menus and buttons under each other have the same width.
+- **The pill comes out of a soft blur and goes away the same way,** in less than a
+  fifth of a second. With Reduce Motion it only fades.
+- **Calmer motion.** Page changes, sheets and setup steps
+  take about a third of a second and settle softly. Hover fills, icons and
+  notices fade instead of jumping, and a closed sheet fades out. Buttons still
+  answer at once, and Reduce Motion still turns all of it off.
+
 ### Faster
 
+- **Scrolling takes less work in the phone apps.** The soft fade at the edges
+  no longer redraws the whole page, and a download no longer redraws every model.
 - **Cohere Transcribe 2 Nano is faster on Macs with an M3, M4 or M5 chip**
   running macOS 26 or later.
 - **Hushpen on Windows can use your graphics card for transcription and AI
@@ -14,9 +101,20 @@
   number of word errors.
 - **Hushpen P transcribes files faster on a Mac,** with the same words and less
   memory. A 30 minute file took 11.7 seconds instead of 18.8 in our test.
+- **Get the add-on for long recordings in Models.** It is under Hushpen P on a Mac
+  with Apple silicon, 24 GB of memory and macOS 14 or later. It is 446 MB and only
+  downloads when you ask for it. A 30 minute recording took 4.0 seconds instead
+  of 11.1 in our test. Delete it in its details.
+
+### Changed
+
+- **S1-mini is the suggested AI cleanup model on computers.** A model you already
+  chose stays, and AI cleanup is still off until you turn it on.
 
 ### Fixed
 
+- **Cleanup on your phone still works after an update when you only have
+  S1-mini.** The app could keep a model as its choice that was never downloaded.
 - **Cleanup keeps a name beside the same word at the start of a sentence,** as in
   "Will will be there" and "uh Will will send it", where it dropped one of the two
   words.
@@ -31,8 +129,26 @@
 - **Cleanup keeps a name beside the same word**, as in "will Will be there", and
   keeps "grace period". It turns down an answer with a name nobody said, and
   corrects "Monday no wait Tuesday" without a pause.
+- **A downloaded cleanup model is put to use on iPhone and iPad.** An update
+  could pass over S1-mini that was on the phone already, and a new download
+  stayed unused until you tapped it.
 - **History shows its search field on iPhone and iPad.** It was hidden until you
   pulled the list down.
+- **Kirinki Edit cleans English from Parakeet v3, Cohere and Nemotron Unified**
+  on computers when the language is Auto. It failed unless a larger cleanup
+  model was there.
+- **Kirinki Edit and S1-mini check the language before cleanup** on computers
+  and phones. Short English messages such as "Call me back." and selections
+  with a typo can now be cleaned. If the language is unclear, Hushpen uses a
+  multilingual model when available or skips AI cleanup.
+- **Android frees the speech model before Kirinki Edit runs,** also on a phone
+  with a built-in model, and the Models screen says which model comes first.
+- **Searching with 1 or 2 accented letters works however the letters were
+  typed.**
+- **A skipped microphone check no longer finishes the next one** during setup on
+  a computer.
+- **Cancel during the system model check now reads as a cancel** on phones, not
+  as a model that could not run.
 - **Stop works while Read Aloud still gets ready on Android.** A tap on Stop
   right after Read Aloud was lost, and the text was read anyway.
 - **Cancel no longer blocks the next cleanup with Gemini Nano.** A cancel while

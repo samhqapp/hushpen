@@ -44,7 +44,7 @@ struct QuickSettingsScreen: View {
                 }
                 .padding(16)
             }
-            .scrollEdgeFade()
+            .scrollEdgeFade(over: Color(.systemGroupedBackground))
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Quick Settings")
             .navigationBarTitleDisplayMode(.inline)

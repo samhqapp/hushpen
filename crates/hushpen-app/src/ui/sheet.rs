@@ -8,10 +8,11 @@ use crate::theme::{self, Palette, radius, space};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::{
-    AnyElement, App, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
-    relative,
+    AnyElement, App, Bounds, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Pixels, Point, Role, ScrollHandle, SharedString, StatefulInteractiveElement,
+    Styled, Window, canvas, div, px, relative,
 };
+use std::cell::Cell;
 
 /// The most of the window height a sheet takes.
 const SHEET_MAX_HEIGHT: f32 = 0.9;
@@ -75,6 +76,19 @@ pub fn sheet(
         .rounded(px(radius::WINDOW))
         .border(theme::hairline())
         .border_color(palette.separator)
+        .relative()
+        .child(
+            // The whole card, with its hairline.
+            canvas(
+                move |bounds, _, _| {
+                    let origin = bounds.origin - SCRIM.get();
+                    LAST.set(Some((Bounds { origin, ..bounds }, arrival)));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset(-theme::hairline()),
+        )
         .child(div().flex_none().child(sheet.header))
         .child(scroll)
         .child(div().flex_none().child(sheet.footer));
@@ -89,8 +103,56 @@ pub fn sheet(
         .items_center()
         .justify_center()
         .bg(theme::faded(palette.scrim, arrival))
+        .child(
+            canvas(|bounds, _, _| SCRIM.set(bounds.origin), |_, _, _, _| {})
+                .absolute()
+                .inset_0(),
+        )
         .child(motion::arrive(card, arrival, motion::TRAVEL))
         .into_any_element()
+}
+
+thread_local! {
+    /// Where the open sheet's scrim starts in the window: not at 0 inside a drawn Linux frame.
+    static SCRIM: Cell<Point<Pixels>> = const { Cell::new(Point {
+        x: Pixels::ZERO,
+        y: Pixels::ZERO,
+    }) };
+    /// Where the open sheet's card was last drawn on its scrim and how far it had come in, so a
+    /// closed one fades out from that place and that strength.
+    static LAST: Cell<Option<(Bounds<Pixels>, f32)>> = const { Cell::new(None) };
+}
+
+/// What a sheet leaves behind as it closes: the scrim and the blank card fade out together.
+/// `open` says whether a sheet shows in this frame. The closed sheet is already gone, so this
+/// takes no clicks and no focus: the next click goes to the view under it.
+pub fn sheet_leaving(open: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let gone = motion::change("sheet.leaving", open, motion::SLIDE, window, cx);
+    if open || gone >= 1.0 {
+        return None;
+    }
+    let palette = theme::palette(cx);
+    let (card, arrival) = LAST.get()?;
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .bg(theme::faded(palette.scrim, arrival * (1.0 - gone)))
+            .child(
+                div()
+                    .id("sheet.left")
+                    .test_support()
+                    .absolute()
+                    .left(card.origin.x)
+                    .top(card.origin.y + px(motion::NUDGE * gone))
+                    .w(card.size.width)
+                    .h(card.size.height)
+                    .bg(palette.content)
+                    .rounded(px(radius::WINDOW))
+                    .opacity(motion::fade(arrival) * (1.0 - motion::fade(gone))),
+            )
+            .into_any_element(),
+    )
 }
 
 #[cfg(test)]
@@ -140,6 +202,79 @@ mod tests {
                 |_, _, _| {},
             ))
         }
+    }
+
+    /// A button under a sheet that closes.
+    struct Under {
+        open: bool,
+        clicks: usize,
+    }
+
+    impl Render for Under {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .relative()
+                .child(
+                    div()
+                        .id("under")
+                        .test_support()
+                        .size(px(100.0))
+                        .on_click(cx.listener(|under, _, _, _| under.clicks += 1)),
+                )
+                .children(super::sheet_leaving(self.open, window, cx))
+                .children(self.open.then(|| {
+                    let sheet = Sheet {
+                        id: "sheet".into(),
+                        scrim: "sheet.scrim".into(),
+                        label: "Short".into(),
+                        header: div().h(px(30.0)).into_any_element(),
+                        body: Vec::new(),
+                        footer: div().h(px(24.0)).into_any_element(),
+                        scroll: crate::ui::scroll_handle("sheet.place", window, cx),
+                    };
+                    let trap = cx.focus_handle();
+                    super::sheet(theme::palette(cx), sheet, &trap, 1.0, |_, _, _| {})
+                }))
+        }
+    }
+
+    /// The picture of a closed sheet fades out over the view and never holds back a click.
+    #[gpui_kit::test]
+    fn a_closed_sheet_fades_out_and_lets_clicks_through(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| cx.set_global(motion::tests::Play));
+        let window = cx.open_window(size(px(600.0), px(500.0)), |_, _| Under {
+            open: true,
+            clicks: 0,
+        });
+        let handle: AnyWindowHandle = window.into();
+        let draw = |cx: &mut TestAppContext| {
+            cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        };
+        let place = |cx: &mut TestAppContext, id: &'static str| {
+            cx.update_window(handle, |_, window, _| {
+                window.try_find(id).map(|found| found.bounds())
+            })
+            .unwrap()
+        };
+        draw(cx);
+        let card = place(cx, "sheet").expect("the open sheet");
+        window
+            .update(cx, |under, _, cx| {
+                under.open = false;
+                cx.notify();
+            })
+            .unwrap();
+        draw(cx);
+        assert_eq!(place(cx, "sheet"), None);
+        let left = place(cx, "sheet.left").expect("its picture");
+        assert_eq!(left, card, "the picture starts where the sheet was");
+        cx.update_window(handle, |_, window, cx| window.click("under", cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(window.read_with(cx, |under, _| under.clicks).unwrap(), 1);
     }
 
     #[gpui_kit::test]

@@ -484,6 +484,52 @@ final class AppTests: XCTestCase {
         }
     }
 
+    /// A file of the pinned size with the stamp of a checked download stands in for S1-mini.
+    private func installS1Mini(in root: URL) throws {
+        let file = root.appendingPathComponent("models/llm/s1-mini.gguf")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        XCTAssertTrue(FileManager.default.createFile(atPath: file.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: 484_219_808)
+        try handle.close()
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: file.path)
+        let stamp = "{\"algo\":\"sha256\",\"hash\":\"3b41ebe2502cbd03e811d5d16b022f5ab551eda58d62597d152f89535003c634\",\"size\":484219808,\"mtime_ms\":1700000000000}"
+        try Data(stamp.utf8).write(to: URL(fileURLWithPath: file.path + ".verified"))
+    }
+
+    func testAnUpgradeKeepsADownloadedS1Mini() async throws {
+        let root = folder.appendingPathComponent("upgrade", isDirectory: true)
+        try installS1Mini(in: root)
+        let phone = try await Task.detached { try PhoneRepository(data: root, physicalMemory: 6_000_000_000) }.value
+        defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
+        XCTAssertEqual(phone.selectedCleanupModel, "s1-mini")
+        XCTAssertTrue(phone.localCleanup.ready())
+    }
+
+    func testASavedCleanupModelThatIsNotOnThePhoneGivesWayToS1Mini() async throws {
+        let root = folder.appendingPathComponent("absent", isDirectory: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("config"), withIntermediateDirectories: true)
+        try Data("{\"speechModel\":\"\",\"cleanup\":true,\"cleanupModel\":\"kirinki-edit-14m\"}".utf8).write(to: root.appendingPathComponent("config/phone.json"))
+        try installS1Mini(in: root)
+        let phone = try await Task.detached { try PhoneRepository(data: root, physicalMemory: 6_000_000_000) }.value
+        defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
+        XCTAssertEqual(phone.selectedCleanupModel, "s1-mini")
+        XCTAssertTrue(phone.localCleanup.ready())
+    }
+
+    func testADownloadedCleanupModelIsSelected() async throws {
+        let root = folder.appendingPathComponent("download", isDirectory: true)
+        let phone = try await Task.detached { try PhoneRepository(data: root, physicalMemory: 6_000_000_000) }.value
+        defer { phone.engine.shutdown(); phone.localCleanup.shutdown() }
+        XCTAssertEqual(phone.selectedCleanupModel, "kirinki-edit-14m")
+        // A model that is on the phone already needs no network.
+        try installS1Mini(in: root)
+        let finished = try await phone.download(id: "s1-mini", progress: nil)
+        XCTAssertTrue(finished)
+        XCTAssertEqual(phone.selectedCleanupModel, "s1-mini")
+        XCTAssertTrue(phone.localCleanup.ready())
+    }
+
     func testMissingCleanupSelectionPreservesSpeechAndCleanupChoices() async {
         let speech = repository.selectedModel
         let cleanup = repository.selectedCleanupModel

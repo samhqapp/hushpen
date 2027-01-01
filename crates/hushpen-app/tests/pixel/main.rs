@@ -1,10 +1,9 @@
-//! Offscreen pixel tests: the real window at 940x600 rendered by GPUI's wgpu
+//! Offscreen pixel tests: the real window at 1175x750 rendered by GPUI's wgpu
 //! headless renderer (Mesa lavapipe), with no X server and no display.
 //!
 //! Linux containers only: `cargo test -p hushpen-app --features pixel-tests
 //! -- --test-threads=2` (services.yaml `test-pixel`). Captures are at scale 2,
-//! so a 940x600 window is 1880x1200 pixels and sample points scale with
-//! `width / 940`.
+//! so a 1175x750 window is 2350x1500 pixels.
 //!
 //! Environment:
 //! - `HUSHPEN_PIXEL_BASELINES`: folder with the approved PNGs. Default:
@@ -25,12 +24,14 @@ use gpui_kit::{AppContext as _, HeadlessAppContext, px, size};
 use gpui_wgpu::CosmicTextSystem;
 use hushpen_app::assets::{AppAssets, register_fonts};
 use hushpen_app::flow_bar::view::{
-    CANCELLED_TEXT, Preview, Props, STARTING_TEXT, WAVE_BARS, measure_in, size_of,
+    CANCELLED_TEXT, Preview, Props, STARTING_TEXT, WAVE_BARS, at_rest, drawn_wave, margin,
+    measure_in, size_of,
 };
 use hushpen_app::flow_bar::working::{LONG_WAIT_MS, Mix, Stage};
 use hushpen_app::mic::{MicBackend, MicSession};
 use hushpen_app::settings::SettingsPage;
-use hushpen_app::theme::{self, Appearance, chrome, space};
+use hushpen_app::shell::TWO_COLUMNS;
+use hushpen_app::theme::{self, Appearance, chrome, size, space};
 use hushpen_app::views::View;
 use hushpen_audio::{CaptureError, EventSink, InputDevice};
 use hushpen_core::flow_bar::{Ask, BarState, learn_text, result_text};
@@ -76,17 +77,28 @@ fn headless_in(appearance: Appearance) -> HeadlessAppContext {
     cx
 }
 
+/// The pixels of a capture for one logical pixel.
+const SCALE: u32 = 2;
+
+/// A capture's size in pixels for a window `width` by `height` points.
+fn pixels(width: f32, height: f32) -> (u32, u32) {
+    (width as u32 * SCALE, height as u32 * SCALE)
+}
+
 /// Hex color at a point given in logical pixels.
 fn hex_at(image: &RgbaImage, x: u32, y: u32) -> String {
-    let scale = image.width() / space::WINDOW_WIDTH as u32;
-    let [r, g, b, _] = image.get_pixel(x * scale, y * scale).0;
+    let [r, g, b, _] = image.get_pixel(x * SCALE, y * SCALE).0;
     format!("#{r:02X}{g:02X}{b:02X}")
 }
 
-/// A point inside a sidebar row's fill, right of its label. Rows are 28 px high, 2 px apart,
-/// and the first one starts below the title bar strip.
+/// Where the rows of the sidebar start: under the title bar strip and the icon with the name.
+const NAV_TOP: f32 = space::SIDEBAR_TOP + size::SIDEBAR_BADGE + space::MD;
+
+/// A point inside a sidebar row's fill, right of its label. Rows are 2 px apart.
 fn nav_fill_point(index: u32) -> (u32, u32) {
-    (200, space::SIDEBAR_TOP as u32 + 30 * index + 14)
+    let row = size::NAV_ITEM_HEIGHT;
+    let y = NAV_TOP + (row + space::XXS) * index as f32 + row / 2.0;
+    (200, y as u32)
 }
 
 /// `color` (`0xRRGGBBAA`) laid over the opaque `base`, as `#RRGGBB`.
@@ -200,21 +212,14 @@ fn assert_shell_tokens(
     assert_eq!(hex_at(image, 26, 26), "#FF5F57", "{name}: close light");
     assert_eq!(hex_at(image, 46, 26), "#FEBC2E", "{name}: minimize light");
     let selection = over(selection, sidebar_base);
-    // Manual has no sidebar row; Home stays selected while it shows.
-    let selected = selected.map(|view| {
-        if view == View::Manual {
-            View::Home
-        } else {
-            view
-        }
+    // Manual has no sidebar row; Home stays selected while it shows. Settings stays selected
+    // for the views that open from it.
+    let selected = selected.map(|view| match view {
+        View::Manual => View::Home,
+        view if view.in_settings() => View::Settings,
+        view => view,
     });
-    // Settings swaps the sidebar for its own page list, so the main rows are not there.
-    let main_rows = if selected.is_some_and(View::in_settings) {
-        &[][..]
-    } else {
-        &View::SIDEBAR[..]
-    };
-    for (index, view) in main_rows.iter().copied().enumerate() {
+    for (index, view) in View::SIDEBAR.into_iter().enumerate() {
         let (x, y) = nav_fill_point(index as u32);
         let want = if Some(view) == selected {
             selection.clone()
@@ -228,9 +233,8 @@ fn assert_shell_tokens(
             &format!("{name}: sidebar item {}", view.key()),
         );
     }
-    let scale = image.width() / space::WINDOW_WIDTH as u32;
-    for y in (space::SIDEBAR_TOP as u32 * scale)..image.height() {
-        for x in 0..(space::SIDEBAR_WIDTH as u32 * scale) {
+    for y in (NAV_TOP as u32 * SCALE)..image.height() {
+        for x in 0..(space::SIDEBAR_WIDTH as u32 * SCALE) {
             let [r, g, b, _] = image.get_pixel(x, y).0;
             let spread = r.max(g).max(b) - r.min(g).min(b);
             assert!(
@@ -246,7 +250,7 @@ fn assert_shell_tokens(
     // One level is the far tail of the About icon's shadow, which the scroll area clips there;
     // a hairline is 10 or more.
     let toolbar_bottom = space::TOOLBAR_HEIGHT as u32;
-    for x in (space::SIDEBAR_WIDTH as u32 + 4)..(space::WINDOW_WIDTH as u32 - 4) {
+    for x in (space::SIDEBAR_WIDTH as u32 + 4)..(image.width() / SCALE - 4) {
         assert_near(
             &hex_at(image, x, toolbar_bottom),
             &hex_at(image, x, toolbar_bottom - 1),
@@ -265,6 +269,7 @@ impl MicBackend for OneMicrophone {
             id: "built-in".into(),
             name: "Built-in Microphone".into(),
             is_default: true,
+            connection: Some(hushpen_audio::Connection::BuiltIn),
         }])
     }
 
@@ -305,9 +310,7 @@ fn selected_view(scene: Scene) -> Option<View> {
         | Scene::HistoryRead
         | Scene::HistoryReadDetail
         | Scene::HistoryLearn => Some(View::History),
-        Scene::Home | Scene::HomeExpanded | Scene::HomeRecent | Scene::HomeEmpty => {
-            Some(View::Home)
-        }
+        Scene::Home | Scene::HomeRecent | Scene::HomeEmpty => Some(View::Home),
         Scene::Dictionary => Some(View::Dictionary),
         Scene::Notes | Scene::NotesEmpty | Scene::NoteDetail | Scene::MeetingDetail => {
             Some(View::History)
@@ -316,12 +319,15 @@ fn selected_view(scene: Scene) -> Option<View> {
         Scene::Files(_) => Some(View::Manual),
         Scene::Models
         | Scene::ModelsBottom
+        | Scene::ModelsHead
         | Scene::ModelsSearch
         | Scene::ModelsNoMatch
-        | Scene::ModelsCleanupReady => Some(View::Models),
+        | Scene::ModelsCleanupReady
+        | Scene::ModelsLongRecordings => Some(View::Models),
         Scene::Devices | Scene::DevicesBottom => Some(View::Devices),
         // The scrim dims the whole window, so the shell colors do not hold under a sheet.
         Scene::ModelsDetails
+        | Scene::ModelsPacks
         | Scene::ModelsAccess
         | Scene::Voices(_)
         | Scene::EnhanceTune
@@ -347,7 +353,7 @@ fn selected_view(scene: Scene) -> Option<View> {
 }
 
 /// Runs the three scans over a capture: color only inside the controls and words that may
-/// have it, only the lines a group draws, and rows of one line plus at most one secondary line.
+/// have it, only the lines a group draws, and rows of one line plus at most one line of help.
 /// The reports go to the output folder. Returns what broke a rule.
 fn scan_shot(scene: Scene, name: &str, shot: &Shot, failures: &mut Vec<String>) {
     let (colors, color_problems) = scan::colored_regions(&shot.image, &shot.nodes);
@@ -379,7 +385,8 @@ fn check_scenes(scenes: &[Scene], appearance: Appearance) {
     for scene in scenes {
         let shot = scenes::capture(*scene, appearance);
         let name = format!("{}-{}", scene.name(), appearance.key());
-        assert_eq!(shot.image.dimensions(), (1880, 1200), "{name}");
+        let window = pixels(space::WINDOW_WIDTH, space::WINDOW_HEIGHT);
+        assert_eq!(shot.image.dimensions(), window, "{name}");
         check_image(&name, &shot.image, &mut failures);
         scan_shot(*scene, &name, &shot, &mut failures);
         if let Some(view) = selected_view(*scene) {
@@ -388,7 +395,13 @@ fn check_scenes(scenes: &[Scene], appearance: Appearance) {
                 Scene::AboutBottom
                     | Scene::HomeRecent
                     | Scene::ModelsBottom
+                    // The sort header stays under the toolbar, and its card has an edge.
+                    | Scene::ModelsHead
+                    | Scene::ModelsLongRecordings
                     | Scene::DevicesBottom
+                    | Scene::Settings(
+                        SettingsShot::Bottom | SettingsShot::Search | SettingsShot::NoMatch
+                    )
                     | Scene::Files(FilesShot::Queue)
             );
             assert_shell_tokens(&shot.image, appearance, Some(view), scrolled, &name);
@@ -401,54 +414,29 @@ fn check_scenes(scenes: &[Scene], appearance: Appearance) {
     );
 }
 
-/// The tallest window, in points: the views are checked here as well as at the least height.
-const TALL: f32 = 900.0;
+/// The window on a screen that has no room for the whole one, in points: the least size it takes.
+const LEAST: (f32, f32) = (940.0, 600.0);
 
-/// The views whose lists and scroll areas must stretch with the window.
-fn tall_scenes() -> Vec<Scene> {
+/// The views that must still fit their controls in the least window.
+fn least_scenes() -> Vec<Scene> {
     vec![
         Scene::Home,
         Scene::Settings(SettingsShot::Page(SettingsPage::General)),
         Scene::Models,
-        Scene::Files(FilesShot::Empty),
-        Scene::Files(FilesShot::Queue),
         Scene::History,
     ]
 }
 
-fn check_tall_scenes(appearance: Appearance) {
-    check_tall(appearance, tall_scenes());
-}
-
-fn check_tall(appearance: Appearance, scenes: Vec<Scene>) {
+fn check_least(appearance: Appearance, scenes: Vec<Scene>) {
     let mut failures = Vec::new();
     for scene in scenes {
-        let shot = scenes::capture_at(scene, appearance, TALL);
-        let name = format!("{}-tall-{}", scene.name(), appearance.key());
-        assert_eq!(shot.image.dimensions(), (1880, 1800), "{name}");
+        let shot = scenes::capture_at(scene, appearance, LEAST);
+        let name = format!("{}-least-{}", scene.name(), appearance.key());
+        assert_eq!(shot.image.dimensions(), pixels(LEAST.0, LEAST.1), "{name}");
         check_image(&name, &shot.image, &mut failures);
         scan_shot(scene, &name, &shot, &mut failures);
         if let Some(view) = selected_view(scene) {
             assert_shell_tokens(&shot.image, appearance, Some(view), false, &name);
-        }
-        // The content pane is painted to the bottom edge, not cut off at 600.
-        let content = match appearance {
-            Appearance::Dark => theme::dark::CONTENT,
-            Appearance::Light => theme::light::CONTENT,
-        };
-        // Inside the 24 pt margin, left of the groups, 3 pt above the window bottom.
-        assert_eq!(
-            hex_at(&shot.image, 240, 897),
-            format!("#{:06X}", content >> 8),
-            "{name}: content at the bottom"
-        );
-        let node = |id: &str| shot.nodes.iter().find(|node| node.id == id && node.visible);
-        if let Some(scroll) = node("content.scroll") {
-            assert!(
-                scroll.rect.bottom() > space::WINDOW_HEIGHT + 100.0,
-                "{name}: the scroll area ends at {} and does not follow the height",
-                scroll.rect.bottom()
-            );
         }
     }
     assert!(
@@ -458,14 +446,39 @@ fn check_tall(appearance: Appearance, scenes: Vec<Scene>) {
     );
 }
 
+/// Every page of Settings where its cards are the narrowest: the first width with two columns,
+/// and the least window.
 #[test]
-fn the_views_stretch_to_the_tallest_window_in_dark() {
-    check_tall_scenes(Appearance::Dark);
+fn every_help_of_settings_fits_one_line() {
+    let mut failures = Vec::new();
+    for window in [(TWO_COLUMNS, space::WINDOW_HEIGHT), LEAST] {
+        for page in SettingsPage::ALL {
+            let scene = Scene::Settings(SettingsShot::Unfolded(page));
+            let shot = scenes::capture_at(scene, Appearance::Light, window);
+            let (texts, problems) = scan::help_report(&shot.nodes);
+            // General needs no help, and Permissions shows the words of the first-run steps.
+            let bare = [SettingsPage::General, SettingsPage::Permissions].contains(&page);
+            if texts == 0 && !bare {
+                failures.push(format!("{page:?} at {}: no help found", window.0));
+            }
+            failures.extend(
+                problems
+                    .into_iter()
+                    .map(|problem| format!("{page:?} at {}: {problem}", window.0)),
+            );
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
-fn the_views_stretch_to_the_tallest_window_in_light() {
-    check_tall_scenes(Appearance::Light);
+fn the_views_fit_the_least_window_in_dark() {
+    check_least(Appearance::Dark, least_scenes());
+}
+
+#[test]
+fn the_views_fit_the_least_window_in_light() {
+    check_least(Appearance::Light, least_scenes());
 }
 
 #[test]
@@ -501,7 +514,6 @@ fn home_history_and_about_match_their_approved_baselines() {
         check_scenes(
             &[
                 Scene::Home,
-                Scene::HomeExpanded,
                 Scene::HomeRecent,
                 Scene::HomeEmpty,
                 Scene::History,
@@ -509,7 +521,7 @@ fn home_history_and_about_match_their_approved_baselines() {
             ],
             appearance,
         );
-        check_tall(appearance, vec![Scene::Home]);
+        check_least(appearance, vec![Scene::Home]);
     }
 }
 
@@ -519,15 +531,18 @@ fn speech_models_match_their_approved_baselines() {
         Scene::Models,
         Scene::ModelsBottom,
         Scene::ModelsDetails,
+        Scene::ModelsPacks,
+        Scene::ModelsHead,
         Scene::ModelsSearch,
         Scene::ModelsNoMatch,
         Scene::ModelsCleanupReady,
+        Scene::ModelsLongRecordings,
         Scene::ModelsAccess,
         Scene::ModelsDevice,
     ];
     for appearance in [Appearance::Light, Appearance::Dark] {
         check_scenes(&scenes, appearance);
-        check_tall(appearance, vec![Scene::Models]);
+        check_least(appearance, vec![Scene::Models]);
     }
 }
 
@@ -536,15 +551,11 @@ fn speech_models_match_their_approved_baselines() {
 #[test]
 fn model_badges_center_their_caps() {
     for appearance in [Appearance::Light, Appearance::Dark] {
-        let shot = scenes::capture(Scene::Models, appearance);
+        let shot = scenes::capture(Scene::ModelsBottom, appearance);
         let badges: Vec<_> = shot
             .nodes
             .iter()
-            .filter(|node| {
-                node.visible
-                    && (node.id.starts_with("models.default.")
-                        || node.id.starts_with("models.new."))
-            })
+            .filter(|node| node.visible && node.id.starts_with("models.new."))
             .collect();
         assert!(badges.len() >= 2, "{appearance:?}: the badges are drawn");
         for node in badges {
@@ -568,7 +579,7 @@ fn model_badges_center_their_caps() {
 /// pressed-in copy of the text (the other way) does not count. A part-covered edge row counts by
 /// its share.
 fn cap_gaps(image: &RgbaImage, rect: scan::Rect, appearance: Appearance) -> (f32, f32) {
-    let scale = (image.width() / space::WINDOW_WIDTH as u32) as f32;
+    let scale = SCALE as f32;
     let gray = |x: f32, y: u32| {
         let [r, g, b, _] = image.get_pixel(x as u32, y).0;
         (f32::from(r) + f32::from(g) + f32::from(b)) / 3.0
@@ -602,7 +613,7 @@ fn cap_gaps(image: &RgbaImage, rect: scan::Rect, appearance: Appearance) -> (f32
     ((ink_top - top) / scale, (bottom - ink_bottom) / scale)
 }
 
-/// Every scene has one Light and one Dark baseline, at 940x600 at scale two, that differ and
+/// Every scene has one Light and one Dark baseline, at the window size at scale two, that differ and
 /// follow the palette; no baseline of the old window size or of a scene that is gone is left.
 #[test]
 fn the_light_and_dark_baselines_differ_and_follow_the_palette_for_every_scene() {
@@ -614,13 +625,18 @@ fn the_light_and_dark_baselines_differ_and_follow_the_palette_for_every_scene() 
             .unwrap_or_else(|error| panic!("{name}: {error}"))
             .to_rgba8()
     };
+    let margin = (
+        space::WINDOW_WIDTH as u32 - 15,
+        space::WINDOW_HEIGHT as u32 - 30,
+    );
     let mut known = Vec::new();
     for scene in Scene::all() {
         let name = scene.name();
         let dark = load(format!("{name}-dark"));
         let light = load(format!("{name}-light"));
-        assert_eq!(dark.dimensions(), (1880, 1200), "{name}: dark size");
-        assert_eq!(light.dimensions(), (1880, 1200), "{name}: light size");
+        let window = pixels(space::WINDOW_WIDTH, space::WINDOW_HEIGHT);
+        assert_eq!(dark.dimensions(), window, "{name}: dark size");
+        assert_eq!(light.dimensions(), window, "{name}: light size");
         assert_ne!(dark, light, "{name}");
         // The right margin of the content pane: no view draws there, not even a full list. A
         // sheet dims it with the scrim.
@@ -632,13 +648,13 @@ fn the_light_and_dark_baselines_differ_and_follow_the_palette_for_every_scene() 
             }
         };
         assert_near(
-            &hex_at(&dark, 928, 580),
+            &hex_at(&dark, margin.0, margin.1),
             &content(theme::dark::SCRIM, theme::dark::CONTENT),
             1,
             &format!("{name}: dark content"),
         );
         assert_near(
-            &hex_at(&light, 928, 580),
+            &hex_at(&light, margin.0, margin.1),
             &content(theme::light::SCRIM, theme::light::CONTENT),
             1,
             &format!("{name}: light content"),
@@ -646,9 +662,9 @@ fn the_light_and_dark_baselines_differ_and_follow_the_palette_for_every_scene() 
         known.push(format!("{name}-dark.png"));
         known.push(format!("{name}-light.png"));
     }
-    for scene in tall_scenes() {
+    for scene in least_scenes() {
         for appearance in [Appearance::Dark, Appearance::Light] {
-            known.push(format!("{}-tall-{}.png", scene.name(), appearance.key()));
+            known.push(format!("{}-least-{}.png", scene.name(), appearance.key()));
         }
     }
     let flow_bars: Vec<String> = flow_bar_states()
@@ -668,10 +684,11 @@ fn the_light_and_dark_baselines_differ_and_follow_the_palette_for_every_scene() 
 #[test]
 fn onboarding_takes_the_whole_window_with_no_sidebar() {
     for (appearance, content) in [
-        (Appearance::Dark, "#1E1E1E"),
-        (Appearance::Light, "#F5F5F5"),
+        (Appearance::Dark, theme::dark::CONTENT),
+        (Appearance::Light, theme::light::CONTENT),
     ] {
         let shot = scenes::capture(Scene::Onboarding(Step::Permissions), appearance);
+        let content = format!("#{:06X}", content >> 8);
         assert_eq!(hex_at(&shot.image, 100, 450), content, "no sidebar color");
         assert_eq!(hex_at(&shot.image, 26, 26), "#FF5F57", "close light");
         assert_eq!(hex_at(&shot.image, 46, 26), "#FEBC2E", "minimize light");
@@ -683,7 +700,7 @@ fn onboarding_takes_the_whole_window_with_no_sidebar() {
 fn the_shortcut_and_menu_buttons_keep_their_letters() {
     for (page, id) in [
         (SettingsPage::Shortcuts, "settings.shortcut.hold.text"),
-        (SettingsPage::General, "settings.flowbar.position.current"),
+        (SettingsPage::General, "settings.general.profile.current"),
     ] {
         let scene = Scene::Settings(SettingsShot::Page(page));
         let shot = scenes::capture(scene, Appearance::Dark);
@@ -695,20 +712,18 @@ fn the_shortcut_and_menu_buttons_keep_their_letters() {
     }
 }
 
-/// A search shows the matching rows of each section under its heading, and nothing else.
+/// A search on a page of Settings shows the names of the matching rows, and nothing else.
 #[test]
-fn a_settings_search_keeps_the_matching_rows_under_their_headings() {
-    let shot = scenes::capture(Scene::Settings(SettingsShot::Search), Appearance::Dark);
+fn a_settings_search_shows_only_the_matching_rows() {
+    let shot = scenes::capture(
+        Scene::Settings(SettingsShot::SearchOnPage),
+        Appearance::Dark,
+    );
     let shown = |id: &str| shot.nodes.iter().any(|node| node.id == id && node.visible);
-    for id in [
-        "settings.audio.heading",
-        "settings.audio.mic",
-        "settings.recording.heading",
-        "settings.storage.retention",
-    ] {
+    for id in ["settings.hit.audio.mic", "settings.hit.storage.retention"] {
         assert!(shown(id), "{id} shows");
     }
-    for id in ["settings.general.heading", "settings.storage.changeFolder"] {
+    for id in ["settings.hit.storage.dataFolder", "settings.dictate"] {
         assert!(!shown(id), "{id} is filtered out");
     }
 }
@@ -746,29 +761,33 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
         ..Props::new(state)
     };
     let asked = |ask: Ask| message(BarState::Ask(ask), &ask.text(), false);
-    let mut hover = message(BarState::Undo, result_text(false), false);
-    hover.hover = true;
     let mut history_hover = message(BarState::Error, "No speech heard", true);
     history_hover.hover = true;
     let mut recover_hover = message(BarState::Cancelled, CANCELLED_TEXT, false);
     recover_hover.hover = true;
-    // A bar on its way in and one on its way out: the whole pill fades and scales a little in
-    // place, at the size of its state.
+    // A bar on its way in and one on its way out: the whole pill blurs and fades in place, at the
+    // size of its state.
     let appearing = Props {
-        presence: 0.6,
-        scale: 0.984,
+        presence: 0.9,
+        blur: 2.5,
         ..listening.clone()
     };
     let leaving = Props {
-        presence: 0.3,
-        scale: 0.972,
+        presence: 0.6,
+        blur: 5.0,
         ..message(BarState::Undo, result_text(false), false)
     };
-    // The done mark and the undo button grow in after the size has settled.
-    let marks_in = Props {
-        marks: 0.5,
-        mark_scale: 0.95,
-        ..message(BarState::Undo, result_text(false), false)
+    // The wave folds into the tick: the bars half together, then the tick half drawn.
+    let folding = |done: f32| {
+        let wave = working(Stage::Transcribing, None, 420);
+        let props = message(BarState::Undo, result_text(false), false);
+        let mut layers = at_rest(&props);
+        layers.middles[0].bars = drawn_wave(&wave);
+        layers.middles[0].done = done;
+        Props {
+            layers: Some(layers),
+            ..props
+        }
     };
     vec![
         ("flowbar-idle", Props::new(BarState::Idle)),
@@ -810,8 +829,8 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
             "flowbar-undo",
             message(BarState::Undo, result_text(false), false),
         ),
-        ("flowbar-undo-hover", hover),
-        ("flowbar-undo-marks-in", marks_in),
+        ("flowbar-folding-bars", folding(0.25)),
+        ("flowbar-folding-tick", folding(0.55)),
         ("flowbar-leaving", leaving),
         (
             "flowbar-cancelled",
@@ -873,11 +892,15 @@ fn capture_flow_bar_in(mut props: Props, appearance: Appearance) -> RgbaImage {
     // The window takes the size of the pill, so the line is measured before it opens.
     cx.update(|cx| measure_in(&mut props, cx));
     let (width, height) = props.frame.unwrap_or_else(|| size_of(&props));
+    let around = 2.0 * margin(&props);
     let handle = cx
-        .open_window(size(px(width), px(height)), move |window, cx| {
-            let bar = cx.new(|_| Preview(props));
-            cx.new(|cx| gpui_kit::base::Root::new(bar, window, cx))
-        })
+        .open_window(
+            size(px(width + around), px(height + around)),
+            move |window, cx| {
+                let bar = cx.new(|_| Preview(props));
+                cx.new(|cx| gpui_kit::base::Root::new(bar, window, cx))
+            },
+        )
         .expect("open the headless window");
     cx.run_until_parked();
     cx.capture_screenshot(handle.into())

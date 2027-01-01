@@ -51,7 +51,7 @@ pub fn render(tuning: &Entity<Tuning>, window: &mut Window, cx: &mut App) -> Opt
         label: title.into(),
         header: body.remove(0),
         body,
-        footer: footer(palette, tuning, page, me, close).into_any_element(),
+        footer: ui::same_width(None, || footer(palette, tuning, page, me, close)),
         scroll,
     };
     Some(ui::sheet(palette, sheet, &me.focus.trap, arrival, on_key))
@@ -219,7 +219,7 @@ fn tune_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
     let bass = slider(
         "bass",
         "Bass",
-        "Lower it if you sound muffled.",
+        "Lower it if muffled.",
         (values.bass_db + 12.0) / 18.0,
         db_text(values.bass_db),
         &focus.bass,
@@ -229,7 +229,7 @@ fn tune_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
     let treble = slider(
         "treble",
         "Treble",
-        "Raise it for clearer consonants.",
+        "Raise it if unclear.",
         (values.treble_db + 6.0) / 18.0,
         db_text(values.treble_db),
         &focus.treble,
@@ -243,7 +243,7 @@ fn tune_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
             palette,
             id("noiseReduction"),
             "Noise reduction",
-            "Can make the text worse. For noisy rooms only. Skips a quiet voice.",
+            "For noisy rooms only. Can make the text worse.",
             on,
             &focus.noise,
             move |cx| tuning.update(cx, |me, cx| me.set_noise_reduction(!on, cx)),
@@ -318,7 +318,7 @@ fn find_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
                 } => {
                     format!("Recording, {seconds} s. Press Stop when you are done.")
                 }
-                _ => "Press Record, then read the lines in your normal voice.".to_owned(),
+                _ => "Press Record, then read in your normal voice.".to_owned(),
             };
             let button = ui::button(
                 palette,
@@ -545,7 +545,7 @@ fn footer(
                 ui::button(
                     palette,
                     id("find"),
-                    "Find best settings…",
+                    "Find best settings",
                     Kind::Plain,
                     Some(&focus.find),
                     idle,
@@ -592,13 +592,8 @@ fn footer(
             }
         }
     }
-    div()
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap(px(space::SM))
-        .children(buttons)
-        .child(ui::button(
+    let done = || {
+        ui::button(
             palette,
             id("done"),
             "Done",
@@ -606,6 +601,19 @@ fn footer(
             Some(&focus.done),
             true,
             close,
-        ))
+        )
+    };
+    div()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(px(space::SM))
+        .children(buttons)
+        .child(if page == Page::Tune {
+            // Three buttons of one width are wider than the sheet.
+            ui::own_width(done)
+        } else {
+            done()
+        })
         .into_any_element()
 }

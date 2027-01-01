@@ -7,6 +7,8 @@
 //! other values for one [`PROCESSOR`] under `processors`: Kokoro does (see `kokoro`). An entry with
 //! `only` is in the catalog of that processor alone.
 
+pub mod measured;
+
 use crate::llm_prompt::{Profile, Tuned};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -126,6 +128,9 @@ pub const RETIRED_SPEECH: &[&str] = &[
 pub enum ModelKind {
     /// A speech model (`models/whisper/<file>`, including Parakeet).
     Speech,
+    /// The part of [`SPEECH_DEFAULT`] that only some Macs can use, see [`parakeet_encoder`]. The
+    /// catalog has no list of these, and the Models view shows it under its model.
+    SpeechExtra,
     /// An AI cleanup model (`models/llm/<id>.gguf`).
     Cleanup,
     /// A voice model for Read aloud (`models/tts/<id>/`).
@@ -137,6 +142,7 @@ pub enum ModelKind {
 }
 
 impl ModelKind {
+    /// Every kind with a list in the catalog.
     pub const ALL: [ModelKind; 5] = [
         ModelKind::Speech,
         ModelKind::Cleanup,
@@ -149,6 +155,7 @@ impl ModelKind {
     pub fn key(self) -> &'static str {
         match self {
             ModelKind::Speech => "speech",
+            ModelKind::SpeechExtra => "speech_extra",
             ModelKind::Cleanup => "cleanup",
             ModelKind::Voice => "voice",
             ModelKind::VoiceExtra => "voice_extra",
@@ -160,6 +167,7 @@ impl ModelKind {
     fn list(self) -> &'static str {
         match self {
             ModelKind::Speech => "whisper",
+            ModelKind::SpeechExtra => "speech_extras",
             ModelKind::Cleanup => "llm",
             ModelKind::Voice => "voice",
             ModelKind::VoiceExtra => "voice_extras",
@@ -319,10 +327,10 @@ pub struct Catalog {
     pub speakers: Vec<ModelEntry>,
 }
 
-/// The suggested cleanup model: Kirinki Edit corrects plain English and nothing else. It is a
+/// Kirinki Edit corrects plain English and nothing else. It is a
 /// word-edit tagger with a runtime of its own, not a llama.cpp model.
 pub const LLM_EDIT: &str = "kirinki-edit-14m";
-/// The generative cleanup model for English: small and fast, cleanup only.
+/// The suggested cleanup model, a generative one for English: small and fast, cleanup only.
 pub const LLM_CLEANUP: &str = "s1-mini";
 /// The cleanup model that also does Command Mode and other languages.
 pub const LLM_GENERAL: &str = "qwen3.5-2b";
@@ -344,6 +352,8 @@ pub const PHONE_RETIRED_SPEECH: [&str; 1] = [SPEECH_TURBO];
 pub const PHONE_MEMORY_FACTOR: u64 = 3;
 const PHONE_UNKNOWN_MEMORY: u64 = 2_100_000_000;
 const PHONE_CLEANUP_MEMORY: u64 = 4_000_000_000;
+/// The memory sizes phones are sold with, in GB.
+const PHONE_SIZES: [u8; 7] = [2, 3, 4, 6, 8, 12, 16];
 
 fn phone_memory(physical_memory_bytes: u64) -> u64 {
     if physical_memory_bytes == 0 {
@@ -398,6 +408,26 @@ pub fn phone_models(physical_memory_bytes: u64) -> Vec<&'static ModelEntry> {
                 .filter(|_| memory >= PHONE_CLEANUP_MEMORY)
                 .filter_map(|id| catalog.llm(id)),
         )
+        .collect()
+}
+
+/// The phone models that need more memory than this phone has, each with the smallest phone that
+/// runs it, as the size in GB it is sold with. A phone never downloads or loads one of these.
+pub fn phone_models_too_large(physical_memory_bytes: u64) -> Vec<(&'static ModelEntry, u8)> {
+    let offered = phone_models(physical_memory_bytes);
+    phone_models(u64::MAX)
+        .into_iter()
+        .filter(|entry| !offered.iter().any(|other| other.id == entry.id))
+        .filter_map(|entry| {
+            let size = PHONE_SIZES.into_iter().find(|size| {
+                // The system keeps a part for itself and reports the rest.
+                let reported = u64::from(*size) * (1 << 30) / 100 * 85;
+                phone_models(reported)
+                    .iter()
+                    .any(|other| other.id == entry.id)
+            })?;
+            Some((entry, size))
+        })
         .collect()
 }
 
@@ -528,7 +558,10 @@ impl Catalog {
                 ModelKind::Voice | ModelKind::VoiceExtra => {
                     format!("{}/{}", entry.voice_folder(), file.file)
                 }
-                ModelKind::Speech | ModelKind::Cleanup | ModelKind::Speakers => file.file.clone(),
+                ModelKind::Speech
+                | ModelKind::SpeechExtra
+                | ModelKind::Cleanup
+                | ModelKind::Speakers => file.file.clone(),
             };
             if let Some(file) = entry.files.iter().find(|f| !places.insert(place(f))) {
                 return Err(format!("the file `{}` is listed twice", file.file));
@@ -613,10 +646,10 @@ impl Catalog {
         self.voice_extras.iter().find(|entry| entry.id == id)
     }
 
-    /// The AI cleanup models, best first: [`LLM_EDIT`], [`LLM_CLEANUP`], then [`LLM_GENERAL`].
+    /// The AI cleanup models, best first: [`LLM_CLEANUP`], [`LLM_EDIT`], then [`LLM_GENERAL`].
     /// Every machine gets all; none is over 1.5 GB.
     pub fn offered_llm(&self) -> Vec<&ModelEntry> {
-        [LLM_EDIT, LLM_CLEANUP, LLM_GENERAL]
+        [LLM_CLEANUP, LLM_EDIT, LLM_GENERAL]
             .into_iter()
             .filter_map(|id| self.llm(id))
             .collect()

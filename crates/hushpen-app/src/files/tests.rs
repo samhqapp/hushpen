@@ -220,7 +220,7 @@ fn the_home_tabs_sit_at_the_right_end_of_the_title_bar(cx: &mut TestAppContext) 
         .unwrap();
     let gap = f32::from(pane.right()) - f32::from(control.right());
     assert!(
-        (gap - crate::theme::space::XXL).abs() < 0.5,
+        (gap - crate::theme::space::PAGE_MARGIN).abs() < 0.5,
         "the pane margin at the right: {gap}"
     );
     let center_y = f32::from(control.origin.y) + f32::from(control.size.height) / 2.0;

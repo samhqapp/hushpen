@@ -1,6 +1,47 @@
 import Foundation
 import Metal
 
+#if NANO_METALLIB
+import MachO
+
+func nanoLibrary() throws -> DispatchData {
+    var size: UInt = 0
+    let header = UnsafeRawPointer(_dyld_get_image_header(0)!).assumingMemoryBound(to: mach_header_64.self)
+    guard let bytes = getsectiondata(header, "__TEXT", "__nano_metal", &size) else {
+        throw EngineError.badModel("missing Metal library")
+    }
+    return DispatchData(bytes: UnsafeRawBufferPointer(start: bytes, count: Int(size)))
+}
+#endif
+
+// EOF is only observed between requests. Also exit during startup or inference
+// if the host crashes, including before the exit observer is installed.
+guard CommandLine.arguments.count == 4, let parent = pid_t(CommandLine.arguments[3]) else { exit(2) }
+let watcher = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .global())
+watcher.setEventHandler { _exit(0) }
+watcher.resume()
+guard getppid() == parent else { exit(2) }
+
+// Models unlinks the GGUF, then waits for this lock before clearing the
+// cache. Register first and check the inode again to cover startup races.
+let modelFD = open(CommandLine.arguments[1], O_RDONLY)
+guard modelFD >= 0, flock(modelFD, LOCK_SH) == 0 else { exit(2) }
+let removal = DispatchSource.makeFileSystemObjectSource(fileDescriptor: modelFD,
+    eventMask: .delete, queue: .global())
+removal.setEventHandler { _exit(0) }
+removal.resume()
+var modelStat = stat()
+guard fstat(modelFD, &modelStat) == 0, modelStat.st_nlink > 0 else { exit(2) }
+
+let started = ProcessInfo.processInfo.systemUptime
+func profileLoad(_ phase: String) {
+    #if DEBUG
+    if ProcessInfo.processInfo.environment["HUSHPEN_NANO_PROFILE"] != nil {
+        fputs("Nano \(phase) \(Int((ProcessInfo.processInfo.systemUptime - started)*1000)) ms\n", stderr)
+    }
+    #endif
+}
+
 // One model per process. EOF, a thrown error or a Metal failure lets the
 // parent retry the window it still owns, including after a Swift trap.
 guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.apple9),
@@ -9,6 +50,7 @@ else { exit(2) }
 
 let model = URL(fileURLWithPath: CommandLine.arguments[1])
 let session = try NanoSession(model: model, device: device)
+profileLoad("ready")
 let output = FileHandle.standardOutput
 try output.write(contentsOf: Data("ready\n".utf8))
 while true {
@@ -26,9 +68,11 @@ while true {
         pcm.withUnsafeMutableBytes { buf in
             guard fread(buf.baseAddress!, 4, count, stdin) == count else { exit(4) }
         }
+        guard pcm.allSatisfy(\.isFinite) else { exit(5) }
         let result = try session.transcribe(pcm, language)
-        let words: [[String: Any]] = result.words.map { ["word": $0.text, "start": $0.start, "end": $0.end] }
-        var response = try JSONSerialization.data(withJSONObject: ["text": result.text, "words": words])
+        let words: [[String: Any]] = result.words.map { [($0.wholeChunk ? "chunk" : "word"): $0.text, "start": $0.start, "end": $0.end] }
+        let compact = WordTimes.isTimedByToken(result.text, language: language)
+        var response = try JSONSerialization.data(withJSONObject: ["text": result.text, "words": words, "compact": compact])
         response.append(10)
         try output.write(contentsOf: response)
     }

@@ -7,7 +7,7 @@
 
 use crate::db::Database;
 use crate::{Error, Result, time};
-use hushpen_core::dictionary::search_fold;
+use hushpen_core::dictionary::{search_fold, search_len};
 use rusqlite::types::Value;
 use rusqlite::{OptionalExtension as _, Row as SqlRow, params, params_from_iter};
 use std::collections::hash_map::RandomState;
@@ -17,7 +17,62 @@ use std::io;
 const COLUMNS: &str = "id, created_at, kind, status, error_code, duration_ms, model_id, \
     language_requested, language_detected, prompt, raw_text, rule_text, llm_text, llm_outcome, \
     final_text, instruction, insert_outcome, target_app, source_name, audio_path, audio_removed_at, \
-    transcribe_ms, cleanup_ms, network_ms, process_ms, stages";
+    transcribe_ms, cleanup_ms, network_ms, process_ms, stages, facts";
+
+/// Where a step ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Place {
+    /// This computer.
+    Here,
+    /// Another computer of the user, over the network.
+    Device,
+    /// The AI server the user entered.
+    Server,
+}
+
+/// How a microphone is connected. Never which one it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MicKind {
+    BuiltIn,
+    Usb,
+    Bluetooth,
+    Other,
+}
+
+/// What ran for one transcript, for the Details of History. A fact that is not known is left
+/// out. It stays in this database: sync leaves the column out.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Facts {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speech_on: Option<Place>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cleanup_on: Option<Place>,
+    /// The catalog id of a cleanup model that ran here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cleanup_model: Option<String>,
+    /// The speech model ran on the graphics chip.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<bool>,
+    /// The speech model was in memory when the recording stopped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_memory: Option<bool>,
+    /// How long the speech model took to load, when it loaded for this transcript.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub microphone: Option<MicKind>,
+}
+
+impl Facts {
+    fn json(facts: Option<&Self>) -> Option<String> {
+        serde_json::to_string(facts?).ok()
+    }
+}
 
 /// One `transcript` row.
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -53,6 +108,8 @@ pub struct Row {
     pub audio_path: Option<String>,
     #[serde(skip)]
     pub audio_removed_at: Option<i64>,
+    #[serde(skip)]
+    pub facts: Option<Facts>,
 }
 
 /// One `segment` row: a piece of the text with its time span.
@@ -102,6 +159,7 @@ pub struct Reprocessed {
     pub rule_text: String,
     pub final_text: String,
     pub segments: Vec<Segment>,
+    pub facts: Option<Facts>,
 }
 
 fn row_of(row: &SqlRow<'_>) -> rusqlite::Result<Row> {
@@ -132,6 +190,10 @@ fn row_of(row: &SqlRow<'_>) -> rusqlite::Result<Row> {
         network_ms: row.get(23)?,
         process_ms: row.get(24)?,
         stages: row.get(25)?,
+        // Facts of a newer version that this one cannot read are not worth losing the row.
+        facts: row
+            .get::<_, Option<String>>(26)?
+            .and_then(|json| serde_json::from_str(&json).ok()),
     })
 }
 
@@ -380,7 +442,7 @@ pub(crate) fn apply_remote(db: &Database, stored: &Stored) -> Result<()> {
 pub(crate) fn synced_fields() -> impl Iterator<Item = &'static str> {
     COLUMNS
         .split(", ")
-        .filter(|key| !matches!(*key, "id" | "audio_path" | "audio_removed_at"))
+        .filter(|key| !matches!(*key, "id" | "audio_path" | "audio_removed_at" | "facts"))
 }
 
 fn insert(conn: &rusqlite::Connection, row: &Row, update: bool) -> rusqlite::Result<()> {
@@ -394,7 +456,7 @@ fn insert(conn: &rusqlite::Connection, row: &Row, update: bool) -> rusqlite::Res
     conn.execute(
         &format!(
             "INSERT INTO transcript ({COLUMNS}) VALUES \
-             (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26){conflict}"
+             (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27){conflict}"
         ),
         params![
             row.id,
@@ -423,6 +485,7 @@ fn insert(conn: &rusqlite::Connection, row: &Row, update: bool) -> rusqlite::Res
             row.network_ms,
             row.process_ms,
             row.stages,
+            Facts::json(row.facts.as_ref()),
         ],
     )?;
     Ok(())
@@ -521,7 +584,7 @@ pub fn page(db: &Database, query: &str, after: Option<&Cursor>, limit: usize) ->
     let mut args: Vec<Value> = Vec::new();
     let query = query.trim();
     if !query.is_empty() {
-        if query.chars().count() >= 3 {
+        if search_len(query) >= 3 {
             sql.push_str(
                 " AND rowid IN (SELECT rowid FROM transcript_fts WHERE transcript_fts MATCH ?)",
             );
@@ -588,7 +651,8 @@ pub fn reprocess(db: &Database, id: &str, result: &Reprocessed) -> Result<()> {
             "UPDATE transcript SET status = 'completed', error_code = NULL, model_id = ?2, \
              language_detected = ?3, prompt = ?4, raw_text = ?5, rule_text = ?6, llm_text = ?8, \
              llm_outcome = ?9, final_text = ?7, transcribe_ms = ?10, cleanup_ms = ?11, \
-             network_ms = ?12, process_ms = ?13, language_requested = ?14 WHERE id = ?1",
+             network_ms = ?12, process_ms = ?13, language_requested = ?14, facts = ?15, stages = NULL \
+             WHERE id = ?1",
             params![
                 id,
                 result.model_id,
@@ -604,6 +668,7 @@ pub fn reprocess(db: &Database, id: &str, result: &Reprocessed) -> Result<()> {
                 result.network_ms,
                 result.process_ms,
                 result.language_requested,
+                Facts::json(result.facts.as_ref()),
             ],
         )?;
         if changed == 0 {

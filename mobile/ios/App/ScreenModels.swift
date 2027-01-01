@@ -41,6 +41,8 @@ final class ModelsModel {
     private let repository: PhoneRepository
     private(set) var models: [Model] = []
     private(set) var details: [String: ModelDetails] = [:]
+    private(set) var languages: [String: [String]] = [:]
+    private(set) var tooLarge: [LargeModel] = []
     private(set) var retired: [StoredModel] = []
     private(set) var selectedModel = ""
     private(set) var selectedCleanupModel = ""
@@ -70,6 +72,8 @@ final class ModelsModel {
         speechElsewhere = repository.speechElsewhere
         models = value.models
         details = value.details
+        languages = value.languages
+        tooLarge = value.tooLarge
         retired = value.retired
         selectedModel = value.selectedModel
         selectedCleanupModel = value.selectedCleanupModel

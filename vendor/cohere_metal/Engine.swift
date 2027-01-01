@@ -222,6 +222,7 @@ public final class Engine: ChunkModel {
         encCosSin = ropeTablePacked(maxT3 + 8, D / cfg.encoder.heads, cfg.encoder.rope_theta)
         decCosSin = ropeTablePacked(maxLen + 8, cfg.decoder.head_dim, cfg.decoder.rope_theta)
         try warmPipelines()
+        gpu.finishArchive()
         guard cfg.decoder.dim == 1024 else { throw EngineError.badModel("dec_next expects a decoder width of 1024") }
         guard cfg.prompts.values.allSatisfy({ $0.values.allSatisfy { $0.count <= Engine.maxRows } }) else { throw EngineError.badModel("prompt longer than \(Engine.maxRows)") }
         encRefs = try resolveEncoder(subConv0W: subConv0WOff, subDw1W: subDw1WOff, subDw2W: subDw2WOff, encDwW: encDwWOffs)
@@ -683,6 +684,9 @@ public final class Engine: ChunkModel {
         if let error = cb.error ?? inflight.compactMap(\.error).first { throw error }
         let written = prompt.count..<Self.tokensWritten(st, maxLen: maxLen)
         let ids = written.map { Int(tok[$0]) }
+        guard ids.allSatisfy({ (0..<cfg.decoder.vocab).contains($0) }) else {
+            throw EngineError.badModel("invalid decoder token")
+        }
         let probs = confidence ? Array(UnsafeBufferPointer(start: beamState!.probsBuf.contents().assumingMemoryBound(to: Float.self), count: maxLen)[written]) : []
         return (ids, probs, cb, encodedSteps, cpuEncode, st[1] == 0 && ids.count >= maxSteps)
     }
@@ -795,7 +799,7 @@ public final class Engine: ChunkModel {
             timing.add(t)
             texts[i] = text
         }
-        return (texts.filter { !$0.isEmpty }.joined(separator: Engine.separator(language)), timing)
+        return (WordTimes.joinChunks(texts, language), timing)
     }
 
     // MARK: - encoding helpers
@@ -1365,7 +1369,7 @@ public final class Engine: ChunkModel {
         let qkvN = (dc.heads + 2 * dc.kv_heads) * dc.head_dim
         var sBytes = Int32(S), eps = Float(dc.eps), maxT3Bytes = Int32(maxT3)
         var numHeadPairs = Int32((dc.vocab + dec.head.perGroup - 1) / dec.head.perGroup)
-        var numIndirect = Int32(10)
+        var numIndirect = Int32(10), vocab = Int32(dc.vocab)
         let selfAttnSize = MTLSize(width: dec.selfAttnThreads, height: 1, depth: 1)
         let selfAttnOneSize = MTLSize(width: dec.selfAttnOneThreads, height: 1, depth: 1)
         let crossAttnSize = MTLSize(width: dec.crossAttnThreads, height: 1, depth: 1)
@@ -1451,6 +1455,7 @@ public final class Engine: ChunkModel {
             bound.bind(e, xd, offset: 0, index: 5)
             bound.bind(e, indirectArgs, offset: 0, index: 6)
             bound.bytes(e, &numIndirect, length: 4, index: 7)
+            bound.bytes(e, &vocab, length: 4, index: 8)
             if rows == 1 {
                 e.dispatchThreadgroups(indirectBuffer: indirectArgs, indirectBufferOffset: 9 * 12,
                                        threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))

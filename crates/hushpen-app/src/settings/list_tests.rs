@@ -1,9 +1,10 @@
-//! The Settings list in a window: the headings, the search field in the toolbar, the empty
-//! result, Esc, Cmd+F or Ctrl+F, and the slider.
+//! The Settings pages in a window: what each page holds, the ways to General and back, the search
+//! and its hits, Esc, Cmd+F or Ctrl+F, the sliders and the pickers.
 
-use super::Section;
+use super::search::{self, ROWS};
 use super::tests::{Rig, read, rig, value};
-use super::{SettingsPage, slots};
+use super::{Place, Section, SettingsPage, slots};
+use crate::controller::testkit;
 use crate::shell::Shell;
 use crate::shortcuts::Shortcuts;
 use crate::theme;
@@ -12,7 +13,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Bounds, Entity, Focusable as _, Point, ScrollDelta,
-    TestAppContext, WindowBounds, WindowOptions, point, px, size,
+    SharedString, TestAppContext, WindowBounds, WindowOptions, point, px, size,
 };
 use hushpen_core::shortcut::{Platform, Slot};
 use serde_json::json;
@@ -65,7 +66,8 @@ fn frame(cx: &mut TestAppContext, shown: &Shown) {
         .unwrap();
 }
 
-fn has(cx: &mut TestAppContext, shown: &Shown, id: &'static str) -> bool {
+fn has(cx: &mut TestAppContext, shown: &Shown, id: impl Into<SharedString>) -> bool {
+    let id = id.into();
     cx.update_window(shown.handle, |_, window, _| window.try_find(id).is_some())
         .unwrap()
 }
@@ -104,6 +106,12 @@ fn search(cx: &mut TestAppContext, shown: &Shown, query: &str) {
     frame(cx, shown);
 }
 
+fn typed(cx: &mut TestAppContext, shown: &Shown, text: &str) {
+    cx.update_window(shown.handle, |_, window, cx| window.input(text, cx))
+        .unwrap();
+    frame(cx, shown);
+}
+
 fn press(cx: &mut TestAppContext, shown: &Shown, key: &str) {
     cx.update_window(shown.handle, |_, window, cx| window.press(key, cx))
         .unwrap();
@@ -131,105 +139,116 @@ fn search_focused(cx: &mut TestAppContext, shown: &Shown) -> bool {
     .unwrap()
 }
 
-fn leak(id: String) -> &'static str {
-    Box::leak(id.into_boxed_str())
-}
-
-fn top(cx: &mut TestAppContext, shown: &Shown, id: &'static str) -> f32 {
-    cx.update_window(shown.handle, |_, window, _| {
-        f32::from(window.find(id).bounds().origin.y)
-    })
-    .unwrap()
-}
-
-fn click(cx: &mut TestAppContext, shown: &Shown, id: &'static str) {
-    cx.update_window(shown.handle, |_, window, cx| window.click(id, cx))
-        .unwrap();
-    frame(cx, shown);
+/// Scrolls to the control and clicks it.
+fn click(cx: &mut TestAppContext, shown: &Shown, id: impl Into<SharedString>) {
+    testkit::click_scrolled(cx, shown.handle, id);
 }
 
 fn page(cx: &TestAppContext, shown: &Shown) -> SettingsPage {
     read(cx, &shown.rig, |me| me.page)
 }
 
-#[gpui_kit::test]
-fn each_page_shows_only_its_own_sections_and_names_the_others(cx: &mut TestAppContext) {
-    let shown = shown(cx);
-    assert_eq!(page(cx, &shown), SettingsPage::General, "General first");
-    for at in SettingsPage::ALL {
-        click(cx, &shown, leak(format!("sidebar.settings.{}", at.key())));
-        assert_eq!(page(cx, &shown), at);
-        for section in Section::ALL {
-            let group = leak(format!("settings.{}", section.key()));
-            if section.page() != at {
-                assert!(!has(cx, &shown, group), "{section:?} is not on {at:?}");
-            }
-        }
-    }
-    // A page's own section has no heading; the others on it do, in order.
-    click(cx, &shown, "sidebar.settings.general");
-    assert!(has(cx, &shown, "settings.general"));
-    assert!(!has(cx, &shown, "settings.general.heading"));
-    assert!(
-        top(cx, &shown, "settings.flowbar.heading") < top(cx, &shown, "settings.updates.heading")
-    );
-    click(cx, &shown, "sidebar.settings.audio");
-    assert!(
-        has(cx, &shown, "settings.audio.mic"),
-        "the one microphone row"
-    );
-    assert!(has(cx, &shown, "home.mic.picker") && has(cx, &shown, "home.mic.record"));
-    click(cx, &shown, "sidebar.settings.dictation");
-    assert_eq!(
-        label(cx, &shown, "settings.recording.heading").as_deref(),
-        Some("Recording")
-    );
-    assert!(has(cx, &shown, "settings.storage.retention"));
-    assert!(!has(cx, &shown, "settings.audio.maxMinutes"));
-    click(cx, &shown, "settings.advanced.rows.toggle");
-    assert!(has(cx, &shown, "settings.audio.maxMinutes"));
-    click(cx, &shown, "sidebar.settings.advanced");
-    assert!(
-        top(cx, &shown, "settings.engine.heading") < top(cx, &shown, "settings.storage.heading")
-    );
-    assert!(!has(cx, &shown, "settings.sections"), "no tab bar");
+fn active(cx: &TestAppContext, shown: &Shown) -> View {
+    shown.shell.read_with(cx, |shell, _| shell.active())
+}
+
+fn go(cx: &mut TestAppContext, shown: &Shown, page: SettingsPage) {
+    shown
+        .shell
+        .update(cx, |shell, cx| shell.open_settings(page, cx));
+    frame(cx, shown);
 }
 
 #[gpui_kit::test]
-fn the_sidebar_swaps_to_the_pages_and_back_returns_the_main_list(cx: &mut TestAppContext) {
+fn the_list_on_general_opens_every_place_and_each_page_has_only_its_own_cards(
+    cx: &mut TestAppContext,
+) {
     let shown = shown(cx);
-    let active = |cx: &mut TestAppContext| shown.shell.read_with(cx, |shell, _| shell.active());
-    assert!(has(cx, &shown, "sidebar.back"));
-    assert!(!has(cx, &shown, "sidebar.home"), "the main list is gone");
-    click(cx, &shown, "sidebar.settings.cleanup");
-    click(cx, &shown, "sidebar.back");
-    assert_eq!(
-        active(cx),
-        View::Home,
-        "Back lands on the view before Settings"
-    );
-    assert!(has(cx, &shown, "sidebar.home"));
-    assert!(!has(cx, &shown, "sidebar.back"));
+    assert_eq!(page(cx, &shown), SettingsPage::General, "General first");
+    for place in Place::LISTS.into_iter().flatten() {
+        go(cx, &shown, SettingsPage::General);
+        click(cx, &shown, format!("settings.list.{}", place.key()));
+        match place {
+            Place::Page(at) => {
+                assert_eq!((active(cx, &shown), page(cx, &shown)), (View::Settings, at));
+                for section in Section::ALL {
+                    if section.place() != place {
+                        let card = format!("settings.{}.heading", section.key());
+                        assert!(!has(cx, &shown, card), "{section:?} is not on {at:?}");
+                    }
+                }
+            }
+            Place::View(view) => assert_eq!(active(cx, &shown), view),
+        }
+    }
 
-    // The page is remembered, in the store too, for the menu bar's Settings and Cmd+,.
-    click(cx, &shown, "sidebar.settings");
-    assert_eq!(page(cx, &shown), SettingsPage::Cleanup);
+    go(cx, &shown, SettingsPage::Sound);
+    assert!(has(cx, &shown, "settings.audio.mic"), "one microphone row");
+    assert!(has(cx, &shown, "home.mic.picker") && has(cx, &shown, "home.mic.record"));
+    go(cx, &shown, SettingsPage::Dictation);
     assert_eq!(
-        shown.rig.storage.settings.get(super::LAST_PAGE),
-        Some(json!("cleanup"))
+        label(cx, &shown, "settings.speech.heading").as_deref(),
+        Some("Speech")
     );
-    // The store refuses a key it does not know, so every page key must be one it takes.
-    for at in SettingsPage::ALL {
+    assert!(has(cx, &shown, "settings.audio.maxMinutes"));
+    go(cx, &shown, SettingsPage::Calls);
+    assert!(has(cx, &shown, "settings.storage.retention"));
+    assert!(has(cx, &shown, "settings.storage.dataFolder"));
+    go(cx, &shown, SettingsPage::App);
+    assert!(has(cx, &shown, "settings.general.launchAtLogin"));
+}
+
+#[gpui_kit::test]
+fn settings_opens_on_general_whatever_page_was_open_before(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    // A file of an older version holds the page that was open last.
+    rig.storage
+        .settings
+        .set_internal("ui.lastSettingsPage", json!("cleanup"))
+        .unwrap();
+    let shown = show_rig(cx, rig);
+    assert_eq!(page(cx, &shown), SettingsPage::General);
+
+    go(cx, &shown, SettingsPage::Cleanup);
+    click(cx, &shown, "sidebar.home");
+    assert_eq!(active(cx, &shown), View::Home);
+    click(cx, &shown, "sidebar.settings");
+    assert_eq!(
+        (active(cx, &shown), page(cx, &shown)),
+        (View::Settings, SettingsPage::General)
+    );
+    assert!(!has(cx, &shown, "settings.back"), "General is the first");
+    assert!(has(cx, &shown, "sidebar.home"), "the sidebar stays");
+
+    go(cx, &shown, SettingsPage::Cleanup);
+    click(cx, &shown, "settings.back");
+    assert_eq!(page(cx, &shown), SettingsPage::General);
+}
+
+/// Each row of the search table: a search for its name finds it, and the hit opens the place
+/// the row lives on.
+#[gpui_kit::test]
+fn every_setting_is_found_by_its_name_and_its_hit_opens_its_page(cx: &mut TestAppContext) {
+    let shown = shown(cx);
+    for meta in ROWS.iter().filter(|meta| meta.here()) {
+        go(cx, &shown, SettingsPage::App);
+        search(cx, &shown, meta.label);
         assert!(
-            shown
-                .rig
-                .storage
-                .settings
-                .set_internal(super::LAST_PAGE, json!(at.key()))
-                .is_ok(),
-            "add {:?} to SETTINGS_PAGES in the store registry",
-            at
+            search::visible(meta.label).contains(&meta.id),
+            "{}",
+            meta.key
         );
+        click(cx, &shown, format!("settings.hit.{}", meta.key));
+        match meta.id.place() {
+            Place::Page(at) => assert_eq!(
+                (active(cx, &shown), page(cx, &shown)),
+                (View::Settings, at),
+                "{}",
+                meta.key
+            ),
+            Place::View(view) => assert_eq!(active(cx, &shown), view, "{}", meta.key),
+        }
+        assert_eq!(read(cx, &shown.rig, |me| me.query.clone()), "");
     }
 }
 
@@ -237,18 +256,11 @@ fn the_sidebar_swaps_to_the_pages_and_back_returns_the_main_list(cx: &mut TestAp
 fn enter_in_the_search_opens_the_page_of_the_first_hit_and_shows_its_row(cx: &mut TestAppContext) {
     let shown = shown(cx);
     press(cx, &shown, find_key());
-    cx.update_window(shown.handle, |_, window, cx| {
-        window.input("data folder", cx)
-    })
-    .unwrap();
-    frame(cx, &shown);
-    assert!(
-        has(cx, &shown, "settings.storage.dataFolder"),
-        "found on Advanced"
-    );
+    typed(cx, &shown, "data folder");
+    assert!(has(cx, &shown, "settings.hit.storage.dataFolder"));
     press(cx, &shown, "enter");
     frame(cx, &shown);
-    assert_eq!(page(cx, &shown), SettingsPage::Advanced);
+    assert_eq!(page(cx, &shown), SettingsPage::Calls);
     assert_eq!(read(cx, &shown.rig, |me| me.query.clone()), "");
     let (row, pane) = cx
         .update_window(shown.handle, |_, window, _| {
@@ -262,33 +274,35 @@ fn enter_in_the_search_opens_the_page_of_the_first_hit_and_shows_its_row(cx: &mu
         row.top() >= pane.top() && row.bottom() <= pane.bottom(),
         "the row is in view: {row:?} in {pane:?}"
     );
-
-    // "Show in Dictation" beside a heading opens that page too.
-    search(cx, &shown, "keep");
-    click(cx, &shown, "settings.recording.open");
-    assert_eq!(page(cx, &shown), SettingsPage::Dictation);
-    assert!(has(cx, &shown, "settings.storage.retention"));
 }
 
 #[gpui_kit::test]
-fn the_search_field_sits_at_the_right_of_the_toolbar_and_is_300_wide(cx: &mut TestAppContext) {
+fn the_search_field_sits_at_the_right_of_the_toolbar_on_a_page_and_over_the_list_on_general(
+    cx: &mut TestAppContext,
+) {
     let shown = shown(cx);
-    let (field, toolbar) = cx
-        .update_window(shown.handle, |_, window, _| {
+    let bounds = |cx: &mut TestAppContext| {
+        cx.update_window(shown.handle, |_, window, _| {
             (
                 window.find("settings.search").bounds(),
                 window.find("toolbar.drag").bounds(),
+                f32::from(crate::window_chrome::page_margin(window)),
             )
         })
-        .unwrap();
+        .unwrap()
+    };
+    let (field, toolbar, _) = bounds(cx);
+    assert!(field.top() > toolbar.bottom(), "in the page on General");
+
+    go(cx, &shown, SettingsPage::Sound);
+    let (field, toolbar, margin) = bounds(cx);
     assert!(f32::from(field.size.width) >= 300.0, "{field:?}");
-    let right_gap =
-        f32::from(toolbar.origin.x + toolbar.size.width - field.origin.x - field.size.width);
+    let right_gap = f32::from(toolbar.right() - field.right());
     assert!(
-        (right_gap - 24.0).abs() < 0.5,
-        "the field ends at the 24 px margin: {right_gap}"
+        (right_gap - margin).abs() < 0.5,
+        "the field ends at the page margin: {right_gap}"
     );
-    let center = f32::from(field.origin.y) + f32::from(field.size.height) / 2.0;
+    let center = f32::from(field.center().y);
     assert!(
         (center - theme::size::CHROME_CENTER).abs() < 0.5,
         "on the chrome line: {center}"
@@ -296,28 +310,36 @@ fn the_search_field_sits_at_the_right_of_the_toolbar_and_is_300_wide(cx: &mut Te
 }
 
 #[gpui_kit::test]
-fn typing_filters_to_the_matching_rows_under_their_headings(cx: &mut TestAppContext) {
+fn typing_lists_the_matching_rows_with_the_page_of_each(cx: &mut TestAppContext) {
     let shown = shown(cx);
     search(cx, &shown, "input");
-    assert!(has(cx, &shown, "settings.audio.mic"));
-    assert!(has(cx, &shown, "settings.audio.inputGain"));
-    assert!(has(cx, &shown, "settings.audio.heading"));
-    assert!(!has(cx, &shown, "settings.audio.sounds"));
-    assert!(!has(cx, &shown, "settings.general.heading"));
-    assert!(!has(cx, &shown, "settings.general.launchAtLogin"));
+    assert_eq!(
+        label(cx, &shown, "settings.hit.audio.mic").as_deref(),
+        Some("Microphone, Microphone & sounds")
+    );
+    assert!(has(cx, &shown, "settings.hit.audio.inputGain"));
+    assert!(!has(cx, &shown, "settings.hit.audio.sounds"));
+    assert!(
+        !has(cx, &shown, "settings.list.sound"),
+        "the hits take the place of the list"
+    );
+    assert!(
+        has(cx, &shown, "settings.path"),
+        "the rest of General stays"
+    );
     let state = cx.read(|app| shown.rig.settings.read(app).hook_state_json(app));
     assert_eq!(state["query"], "input");
     assert_eq!(state["rows"], json!(["audio.mic", "audio.inputGain"]));
-    assert_eq!(state["sections"], json!(["audio"]));
 
+    go(cx, &shown, SettingsPage::Sound);
     search(cx, &shown, "autostart");
-    assert!(has(cx, &shown, "settings.general.launchAtLogin"));
-    assert!(!has(cx, &shown, "settings.audio.mic"));
+    assert!(has(cx, &shown, "settings.hit.general.launchAtLogin"));
+    assert!(!has(cx, &shown, "settings.audio.mic"), "not the page");
 
     // An empty search shows the open page again.
     search(cx, &shown, "");
-    assert!(!has(cx, &shown, "settings.audio.mic"));
-    assert!(has(cx, &shown, "settings.general.launchAtLogin"));
+    assert!(has(cx, &shown, "settings.audio.mic"));
+    assert!(!has(cx, &shown, "settings.hits"));
 }
 
 #[gpui_kit::test]
@@ -331,47 +353,29 @@ fn the_output_mute_switch_and_idle_pickers_write_the_selected_values(cx: &mut Te
     shown
         .shell
         .update(cx, |shell, cx| shell.attach_models(models, cx));
-    search(cx, &shown, "music");
-    assert!(has(cx, &shown, "settings.audio.muteWhileDictating"));
-    assert!(!has(cx, &shown, "settings.engine.idlePolicy"));
-    cx.update_window(shown.handle, |_, window, cx| {
-        window.click("settings.audio.muteWhileDictating", cx)
-    })
-    .unwrap();
-    frame(cx, &shown);
+    go(cx, &shown, SettingsPage::Sound);
+    click(cx, &shown, "settings.audio.muteWhileDictating");
     assert_eq!(value(&shown.rig, "audio.muteWhileDictating"), json!(false));
 
-    search(cx, &shown, "memory");
-    assert!(!has(cx, &shown, "settings.engine.idlePolicy"));
-    click(cx, &shown, "settings.models.open");
+    search(cx, &shown, "when idle");
+    click(cx, &shown, "settings.hit.engine.idlePolicy");
+    assert_eq!(active(cx, &shown), View::Models);
     assert!(has(cx, &shown, "settings.cleanup.aiModel"));
     let page_out = hushpen_core::os::Os::current()
         .capabilities(false, false)
         .page_out;
     // Keep in memory is the Load before you speak switch (D-59): on writes `keep` and dims both
     // pickers; off goes back to the default rule of the system.
-    cx.update_window(shown.handle, |_, window, cx| {
-        window.click("settings.engine.loadBeforeSpeak", cx)
-    })
-    .unwrap();
-    frame(cx, &shown);
+    click(cx, &shown, "settings.engine.loadBeforeSpeak");
     let flipped = value(&shown.rig, "engine.idlePolicy");
-    cx.update_window(shown.handle, |_, window, cx| {
-        window.click("settings.engine.loadBeforeSpeak", cx)
-    })
-    .unwrap();
-    frame(cx, &shown);
+    click(cx, &shown, "settings.engine.loadBeforeSpeak");
     let last = value(&shown.rig, "engine.idlePolicy");
     let mut written = [flipped, last.clone()];
     written.sort_by_key(|value| value != &json!("keep"));
     assert_eq!(written, [json!("keep"), json!("unload")]);
     assert_eq!(value(&shown.rig, "engine.idleMinutes"), json!(15));
     if last == json!("keep") {
-        cx.update_window(shown.handle, |_, window, cx| {
-            window.click("settings.engine.loadBeforeSpeak", cx)
-        })
-        .unwrap();
-        frame(cx, &shown);
+        click(cx, &shown, "settings.engine.loadBeforeSpeak");
     }
     let choices: &[&str] = if page_out {
         &["pageout", "unload"]
@@ -384,68 +388,103 @@ fn the_output_mute_switch_and_idle_pickers_write_the_selected_values(cx: &mut Te
         &[]
     };
     for policy in choices {
-        cx.update_window(shown.handle, |_, window, cx| {
-            window.click("settings.engine.idlePolicy", cx)
-        })
-        .unwrap();
-        frame(cx, &shown);
+        click(cx, &shown, "settings.engine.idlePolicy");
         for choice in choices {
-            assert!(
-                cx.update_window(shown.handle, |_, window, _| {
-                    window
-                        .try_find(format!("settings.engine.idlePolicy.option.{choice}"))
-                        .is_some()
-                })
-                .unwrap()
-            );
+            let option = format!("settings.engine.idlePolicy.option.{choice}");
+            assert!(has(cx, &shown, option), "{choice}");
         }
-        cx.update_window(shown.handle, |_, window, cx| {
-            window.click(format!("settings.engine.idlePolicy.option.{policy}"), cx)
-        })
-        .unwrap();
-        frame(cx, &shown);
+        pick(
+            cx,
+            &shown,
+            format!("settings.engine.idlePolicy.option.{policy}"),
+        );
         assert_eq!(value(&shown.rig, "engine.idlePolicy"), json!(policy));
         assert!(has(cx, &shown, "settings.engine.idleMinutes"));
     }
-    cx.update_window(shown.handle, |_, window, cx| {
-        window.click("settings.engine.idleMinutes", cx)
-    })
-    .unwrap();
-    frame(cx, &shown);
-    cx.update_window(shown.handle, |_, window, cx| {
-        window.click("settings.engine.idleMinutes.option.30", cx)
-    })
-    .unwrap();
-    frame(cx, &shown);
+    click(cx, &shown, "settings.engine.idleMinutes");
+    pick(cx, &shown, "settings.engine.idleMinutes.option.30");
     assert_eq!(value(&shown.rig, "engine.idleMinutes"), json!(30));
 }
 
+/// The row says size and language. What a model can do is in the menu, where one compares them.
 #[gpui_kit::test]
-fn a_query_with_no_match_says_so_and_clear_brings_the_list_back(cx: &mut TestAppContext) {
+fn the_ai_model_menu_says_what_each_model_can_do(cx: &mut TestAppContext) {
+    let ai = super::tests::ai_rig(cx);
+    let shown = show_rig(cx, ai.rig);
+    go(cx, &shown, SettingsPage::Cleanup);
+    let row = label(cx, &shown, "settings.cleanup.aiModel.row.detail").unwrap();
+    assert!(row.ends_with(" MB · English only"), "{row}");
+    click(cx, &shown, "settings.cleanup.aiModel");
+    for (id, name, line) in [
+        (
+            "settings.cleanup.aiModel.option.s1-mini",
+            "S1-mini, ",
+            "You pick the tone and the format",
+        ),
+        (
+            "settings.cleanup.aiModel.option.qwen3.5-2b",
+            "Qwen3.5 2B, ",
+            "edits by voice",
+        ),
+    ] {
+        let option = label(cx, &shown, id).unwrap_or_else(|| panic!("no option {id}"));
+        assert!(option.starts_with(name), "{option}");
+        assert!(option.contains("B. "), "the size: {option}");
+        assert!(option.ends_with(line), "{option}");
+    }
+}
+
+/// The menus and buttons under each other in one card stand on one line at both ends.
+#[gpui_kit::test]
+fn the_controls_of_a_card_have_one_width(cx: &mut TestAppContext) {
+    let ai = super::tests::ai_rig(cx);
+    let shown = show_rig(cx, ai.rig);
+    go(cx, &shown, SettingsPage::Cleanup);
+    let edges = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(shown.handle, |_, window, _| {
+            let bounds = window.find(id).bounds();
+            (bounds.left(), bounds.right())
+        })
+        .unwrap()
+    };
+    let model = edges(cx, "settings.cleanup.aiModel");
+    let place = edges(cx, "settings.cleanup.where");
+    assert_eq!(model, place);
+}
+
+/// Clicks an option of an open menu, which a scroll would close.
+fn pick(cx: &mut TestAppContext, shown: &Shown, id: impl Into<SharedString>) {
+    let id = id.into();
+    cx.update_window(shown.handle, |_, window, cx| window.click(id, cx))
+        .unwrap();
+    frame(cx, shown);
+}
+
+#[gpui_kit::test]
+fn a_query_with_no_match_says_so_and_an_empty_one_brings_the_page_back(cx: &mut TestAppContext) {
     let shown = shown(cx);
-    search(cx, &shown, "zebra");
-    assert_eq!(
-        label(cx, &shown, "settings.search.empty").as_deref(),
-        Some("No settings match \"zebra\"")
-    );
-    assert!(!has(cx, &shown, "settings.general.heading"));
-    cx.update_window(shown.handle, |_, window, cx| {
-        window.click("settings.search.clear", cx)
-    })
-    .unwrap();
-    frame(cx, &shown);
-    assert_eq!(read(cx, &shown.rig, |me| me.query.clone()), "");
-    assert_eq!(
-        input(cx, &shown).read_with(cx, |input, _| input.value().to_string()),
-        ""
-    );
-    assert!(!has(cx, &shown, "settings.search.empty"));
+    for at in [SettingsPage::General, SettingsPage::App] {
+        go(cx, &shown, at);
+        press(cx, &shown, find_key());
+        typed(cx, &shown, "zebra");
+        assert!(has(cx, &shown, "settings.search.empty"), "{at:?}");
+        press(cx, &shown, "enter");
+        assert_eq!(page(cx, &shown), at, "Enter has nowhere to go");
+        press(cx, &shown, "escape");
+        assert_eq!(read(cx, &shown.rig, |me| me.query.clone()), "");
+        assert_eq!(
+            input(cx, &shown).read_with(cx, |input, _| input.value().to_string()),
+            ""
+        );
+        assert!(!has(cx, &shown, "settings.search.empty"));
+    }
     assert!(has(cx, &shown, "settings.general.launchAtLogin"));
 }
 
 #[gpui_kit::test]
-fn secondary_f_focuses_the_search_and_esc_clears_then_leaves_it(cx: &mut TestAppContext) {
+fn secondary_f_focuses_the_search_and_esc_clears_leaves_it_and_goes_back(cx: &mut TestAppContext) {
     let shown = shown(cx);
+    go(cx, &shown, SettingsPage::Sound);
     assert!(!search_focused(cx, &shown));
     press(cx, &shown, find_key());
     assert!(
@@ -453,9 +492,7 @@ fn secondary_f_focuses_the_search_and_esc_clears_then_leaves_it(cx: &mut TestApp
         "Cmd+F or Ctrl+F puts the caret in the field"
     );
 
-    cx.update_window(shown.handle, |_, window, cx| window.input("sounds", cx))
-        .unwrap();
-    frame(cx, &shown);
+    typed(cx, &shown, "sounds");
     assert_eq!(read(cx, &shown.rig, |me| me.query.clone()), "sounds");
 
     press(cx, &shown, "escape");
@@ -467,37 +504,63 @@ fn secondary_f_focuses_the_search_and_esc_clears_then_leaves_it(cx: &mut TestApp
     assert!(search_focused(cx, &shown), "and keeps the caret");
     press(cx, &shown, "escape");
     assert!(!search_focused(cx, &shown), "the next Esc leaves the field");
+    assert_eq!(page(cx, &shown), SettingsPage::Sound);
+    press(cx, &shown, "escape");
+    assert_eq!(
+        page(cx, &shown),
+        SettingsPage::General,
+        "and the one after it goes back"
+    );
 }
 
 #[gpui_kit::test]
-fn a_search_typed_on_about_opens_the_hits_and_about_still_opens_after_it(cx: &mut TestAppContext) {
+fn on_general_secondary_f_scrolls_to_the_field_over_the_list(cx: &mut TestAppContext) {
     let shown = shown(cx);
-    let open_about = |cx: &mut TestAppContext| {
-        cx.update_window(shown.handle, |_, window, cx| {
-            window.click("sidebar.about", cx)
+    press(cx, &shown, find_key());
+    frame(cx, &shown);
+    assert!(search_focused(cx, &shown));
+    let (field, pane) = cx
+        .update_window(shown.handle, |_, window, _| {
+            (
+                window.find("settings.search").bounds(),
+                window.find("content.scroll").bounds(),
+            )
         })
         .unwrap();
-        frame(cx, &shown);
-        shown.shell.read_with(cx, |shell, _| shell.active())
-    };
-    assert_eq!(open_about(cx), View::About);
-    press(cx, &shown, find_key());
-    assert!(search_focused(cx, &shown), "the field stays on About");
-    cx.update_window(shown.handle, |_, window, cx| window.input("sounds", cx))
-        .unwrap();
-    frame(cx, &shown);
-    assert_eq!(
-        shown.shell.read_with(cx, |shell, _| shell.active()),
-        View::Settings
+    assert!(
+        field.top() >= pane.top() && field.bottom() <= pane.bottom(),
+        "{field:?} in {pane:?}"
     );
-    assert!(search_focused(cx, &shown), "the caret stays in the field");
-    assert!(has(cx, &shown, "settings.audio.sounds"));
-    assert_eq!(open_about(cx), View::About, "with the words still typed");
+}
+
+#[gpui_kit::test]
+fn a_search_typed_on_about_or_devices_shows_the_hits(cx: &mut TestAppContext) {
+    let shown = shown(cx);
+    for view in [View::About, View::Devices] {
+        shown.shell.update(cx, |shell, cx| shell.select(view, cx));
+        frame(cx, &shown);
+        press(cx, &shown, find_key());
+        assert!(search_focused(cx, &shown), "{view:?} has the field");
+        typed(cx, &shown, "beep");
+        assert!(search_focused(cx, &shown), "the caret stays in the field");
+        assert!(has(cx, &shown, "settings.hit.audio.sounds"), "{view:?}");
+        press(cx, &shown, "enter");
+        assert_eq!(
+            (active(cx, &shown), page(cx, &shown)),
+            (View::Settings, SettingsPage::Sound)
+        );
+        shown
+            .shell
+            .update(cx, |shell, cx| shell.select(View::About, cx));
+        frame(cx, &shown);
+        assert_eq!(active(cx, &shown), View::About, "it still opens after that");
+    }
 }
 
 #[gpui_kit::test]
 fn secondary_f_still_works_after_a_search_hides_the_focused_row(cx: &mut TestAppContext) {
     let shown = shown(cx);
+    go(cx, &shown, SettingsPage::App);
     let login = read(cx, &shown.rig, |me| me.control_focus[slots::LOGIN].clone());
     cx.update_window(shown.handle, |_, window, cx| window.focus(&login, cx))
         .unwrap();
@@ -512,8 +575,9 @@ fn secondary_f_still_works_after_a_search_hides_the_focused_row(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-fn a_new_query_puts_the_list_back_at_the_top(cx: &mut TestAppContext) {
+fn a_new_query_puts_a_page_back_at_the_top(cx: &mut TestAppContext) {
     let shown = shown(cx);
+    go(cx, &shown, SettingsPage::Cleanup);
     cx.update_window(shown.handle, |_, window, cx| {
         window.scroll(
             "content.scroll",
@@ -523,36 +587,26 @@ fn a_new_query_puts_the_list_back_at_the_top(cx: &mut TestAppContext) {
     })
     .unwrap();
     frame(cx, &shown);
-    let offset = || {
+    let offset = |cx: &TestAppContext| {
         read(cx, &shown.rig, |me| {
             me.scroll.as_ref().map(|scroll| scroll.offset().y)
         })
     };
-    assert!(offset().is_some_and(|y| y < px(0.0)), "the list scrolled");
+    assert!(offset(cx).is_some_and(|y| y < px(0.0)), "the page scrolled");
     search(cx, &shown, "updates");
-    assert_eq!(
-        read(cx, &shown.rig, |me| me
-            .scroll
-            .as_ref()
-            .map(|s| s.offset().y)),
-        Some(px(0.0))
-    );
+    assert_eq!(offset(cx), Some(px(0.0)));
 }
 
 #[gpui_kit::test]
 fn the_volume_slider_follows_a_press_and_the_arrow_keys(cx: &mut TestAppContext) {
     let shown = shown(cx);
-    search(cx, &shown, "volume");
+    go(cx, &shown, SettingsPage::Sound);
     assert_eq!(
         reading(cx, &shown, "audio.cueVolume").as_deref(),
         Some("5%"),
         "the default"
     );
-    cx.update_window(shown.handle, |_, window, cx| {
-        window.click("settings.audio.cueVolume", cx)
-    })
-    .unwrap();
-    frame(cx, &shown);
+    click(cx, &shown, "settings.audio.cueVolume");
     assert_eq!(
         value(&shown.rig, "audio.cueVolume"),
         json!(0.5),
@@ -576,41 +630,57 @@ fn the_volume_slider_follows_a_press_and_the_arrow_keys(cx: &mut TestAppContext)
     );
 }
 
+/// The slider is on General and on its own page, and both move the same setting.
 #[gpui_kit::test]
 fn the_boost_slider_runs_from_100_to_200_percent(cx: &mut TestAppContext) {
     let shown = shown(cx);
-    search(cx, &shown, "boost");
-    cx.update_window(shown.handle, |_, window, cx| {
-        window.click("settings.audio.inputGain", cx)
-    })
-    .unwrap();
-    frame(cx, &shown);
+    for at in [SettingsPage::General, SettingsPage::Sound] {
+        go(cx, &shown, at);
+        click(cx, &shown, "settings.audio.inputGain");
+        assert_eq!(
+            value(&shown.rig, "audio.inputGain"),
+            json!(1.5),
+            "a press in the middle"
+        );
+        for (key, gain, says) in [
+            ("right", 1.55, "155%"),
+            ("end", 2.0, "200%"),
+            ("home", 1.0, "100%"),
+        ] {
+            press(cx, &shown, key);
+            assert_eq!(value(&shown.rig, "audio.inputGain"), json!(gain));
+            assert_eq!(
+                reading(cx, &shown, "audio.inputGain").as_deref(),
+                Some(says)
+            );
+        }
+    }
+}
+
+/// The small screen: a click on an edge moves the bar, the keys too, and it stays when the bar is
+/// off.
+#[gpui_kit::test]
+fn the_small_screen_moves_the_bar_by_click_and_by_key(cx: &mut TestAppContext) {
+    let shown = shown(cx);
+    go(cx, &shown, SettingsPage::Dictation);
+    click(cx, &shown, "settings.flowbar.position.top");
+    assert_eq!(value(&shown.rig, "overlay.position"), json!("top"));
+    press(cx, &shown, "tab");
+    press(cx, &shown, "space");
+    assert_eq!(value(&shown.rig, "overlay.position"), json!("bottom"));
+    press(cx, &shown, "shift-tab");
+    press(cx, &shown, "enter");
+    assert_eq!(value(&shown.rig, "overlay.position"), json!("top"));
+
+    click(cx, &shown, "settings.flowbar.enabled");
+    assert_eq!(value(&shown.rig, "overlay.enabled"), json!(false));
+    assert!(!has(cx, &shown, "settings.flowbar.idle"));
+    click(cx, &shown, "settings.flowbar.position.bottom");
+    assert_eq!(value(&shown.rig, "overlay.position"), json!("bottom"));
     assert_eq!(
-        value(&shown.rig, "audio.inputGain"),
-        json!(1.5),
-        "a press in the middle"
-    );
-    assert_eq!(
-        reading(cx, &shown, "audio.inputGain").as_deref(),
-        Some("150%")
-    );
-    press(cx, &shown, "right");
-    assert_eq!(value(&shown.rig, "audio.inputGain"), json!(1.55));
-    assert_eq!(
-        reading(cx, &shown, "audio.inputGain").as_deref(),
-        Some("155%")
-    );
-    press(cx, &shown, "end");
-    assert_eq!(value(&shown.rig, "audio.inputGain"), json!(2.0));
-    assert_eq!(
-        reading(cx, &shown, "audio.inputGain").as_deref(),
-        Some("200%")
-    );
-    press(cx, &shown, "home");
-    assert_eq!(value(&shown.rig, "audio.inputGain"), json!(1.0));
-    assert_eq!(
-        reading(cx, &shown, "audio.inputGain").as_deref(),
-        Some("100%")
+        value(&shown.rig, "overlay.enabled"),
+        json!(false),
+        "a place for later"
     );
 }
 
@@ -627,35 +697,30 @@ fn an_off_shortcut_keeps_its_description_and_the_help_says_how_to_change_it(
     });
     let detail = |cx: &mut TestAppContext| {
         frame(cx, &shown);
-        assert!(has(cx, &shown, "settings.shortcuts.help"));
-        label(cx, &shown, "settings.shortcut.row.pasteLast.detail").unwrap()
+        assert!(has(cx, &shown, "settings.dictate.help"));
+        (
+            label(cx, &shown, "settings.shortcut.row.handsFree.detail").unwrap(),
+            label(cx, &shown, "settings.dictate.help").unwrap(),
+        )
     };
-    let help = |cx: &TestAppContext| shortcuts.read_with(cx, |me, _| me.off_help());
-    let described = detail(cx);
-    assert_eq!(help(cx), "");
+    let (described, help) = detail(cx);
+    assert!(help.starts_with("Click a shortcut"), "{help}");
     shortcuts
-        .update(cx, |me, cx| me.set_on(Slot::PasteLast, false, cx))
+        .update(cx, |me, cx| me.set_on(Slot::HandsFree, false, cx))
         .unwrap();
-    assert_eq!(detail(cx), described);
-    assert!(help(cx).contains("Turn a shortcut on"));
+    let (still, help) = detail(cx);
+    assert_eq!(still, described);
+    assert!(help.starts_with("Turn a shortcut on"), "{help}");
 }
 
 #[gpui_kit::test]
 fn the_length_picker_offers_the_range_of_the_store(cx: &mut TestAppContext) {
     let shown = shown(cx);
-    search(cx, &shown, "maximum");
-    cx.update_window(shown.handle, |_, window, cx| {
-        window.click("settings.audio.maxMinutes", cx)
-    })
-    .unwrap();
-    frame(cx, &shown);
+    go(cx, &shown, SettingsPage::Dictation);
+    click(cx, &shown, "settings.audio.maxMinutes");
     assert!(has(cx, &shown, "settings.audio.maxMinutes.option.2"));
     assert!(has(cx, &shown, "settings.audio.maxMinutes.option.60"));
-    cx.update_window(shown.handle, |_, window, cx| {
-        window.click("settings.audio.maxMinutes.option.30", cx)
-    })
-    .unwrap();
-    frame(cx, &shown);
+    pick(cx, &shown, "settings.audio.maxMinutes.option.30");
     assert_eq!(value(&shown.rig, "dictation.maxMinutes"), json!(30));
     assert_eq!(
         label(cx, &shown, "settings.audio.maxMinutes").as_deref(),
@@ -668,24 +733,16 @@ fn the_length_picker_reopens_on_never_and_can_switch_to_four_hours(cx: &mut Test
     let rig = rig(cx);
     rig.settings.update(cx, |me, cx| me.set_max_minutes(0, cx));
     let shown = show_rig(cx, rig);
-    search(cx, &shown, "maximum");
+    go(cx, &shown, SettingsPage::Dictation);
     assert_eq!(
         label(cx, &shown, "settings.audio.maxMinutes").as_deref(),
         Some("Maximum length: Never")
     );
-    cx.update_window(shown.handle, |_, window, cx| {
-        window.click("settings.audio.maxMinutes", cx)
-    })
-    .unwrap();
-    frame(cx, &shown);
+    click(cx, &shown, "settings.audio.maxMinutes");
     assert!(has(cx, &shown, "settings.audio.maxMinutes.option.120"));
     assert!(has(cx, &shown, "settings.audio.maxMinutes.option.180"));
     assert!(has(cx, &shown, "settings.audio.maxMinutes.option.0"));
-    cx.update_window(shown.handle, |_, window, cx| {
-        window.click("settings.audio.maxMinutes.option.240", cx)
-    })
-    .unwrap();
-    frame(cx, &shown);
+    pick(cx, &shown, "settings.audio.maxMinutes.option.240");
     assert_eq!(value(&shown.rig, "dictation.maxMinutes"), json!(240));
     assert_eq!(
         label(cx, &shown, "settings.audio.maxMinutes").as_deref(),
@@ -696,12 +753,8 @@ fn the_length_picker_reopens_on_never_and_can_switch_to_four_hours(cx: &mut Test
 #[gpui_kit::test]
 fn esc_closes_a_picker_and_its_button_keeps_the_focus(cx: &mut TestAppContext) {
     let shown = shown(cx);
-    search(cx, &shown, "maximum");
-    cx.update_window(shown.handle, |_, window, cx| {
-        window.click("settings.audio.maxMinutes", cx)
-    })
-    .unwrap();
-    frame(cx, &shown);
+    go(cx, &shown, SettingsPage::Dictation);
+    click(cx, &shown, "settings.audio.maxMinutes");
     assert!(has(cx, &shown, "settings.audio.maxMinutes.list"));
     press(cx, &shown, "escape");
     assert!(!has(cx, &shown, "settings.audio.maxMinutes.list"));
@@ -711,8 +764,9 @@ fn esc_closes_a_picker_and_its_button_keeps_the_focus(cx: &mut TestAppContext) {
         })
         .unwrap();
     assert_eq!(focused, Some(true));
-    assert!(
-        !has(cx, &shown, "settings.audio.cueVolume"),
-        "the Esc that closes the menu leaves the search as it was"
+    assert_eq!(
+        page(cx, &shown),
+        SettingsPage::Dictation,
+        "the Esc that closes the menu does not go back"
     );
 }

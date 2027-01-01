@@ -158,7 +158,7 @@ pub struct Rig {
 }
 
 /// Settings on the rig's store and microphone, opened on `page` in `shell`: the Microphone row
-/// lives on Audio, Record and the language on Dictation.
+/// lives on Microphone & sounds, Record and the language on Dictation.
 pub fn open_settings(
     cx: &mut TestAppContext,
     rig: &Rig,
@@ -181,6 +181,47 @@ pub fn open_settings(
         shell.attach_settings(settings, cx);
         shell.open_settings(page, cx);
     });
+}
+
+/// Clicks `id` the way a person does: scrolls the page from its top until the control shows.
+pub fn click_scrolled(
+    cx: &mut TestAppContext,
+    handle: gpui_kit::AnyWindowHandle,
+    id: impl Into<gpui_kit::SharedString>,
+) {
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{ScrollDelta, point, px};
+    let id = id.into();
+    let scroll = |cx: &mut TestAppContext, by: f32| {
+        cx.update_window(handle, |_, window, cx| {
+            window.scroll(
+                "content.scroll",
+                ScrollDelta::Pixels(point(px(0.0), px(by))),
+                cx,
+            );
+            window.render_frame(cx);
+        })
+        .unwrap()
+    };
+    scroll(cx, 10_000.0);
+    for _ in 0..60 {
+        let shown = cx
+            .update_window(handle, |_, window, _| {
+                window.try_find(id.clone()).is_some_and(|found| {
+                    found.visible() && found.bounds().bottom() <= window.viewport_size().height
+                })
+            })
+            .unwrap();
+        if shown {
+            break;
+        }
+        scroll(cx, -80.0);
+    }
+    cx.update_window(handle, |_, window, cx| window.click(id, cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .unwrap();
 }
 
 /// `files` are the models on disk (`base`, `tiny.en`, `PARAKEET_ID`, `TURBO_ID`, `SMALL_ID`);

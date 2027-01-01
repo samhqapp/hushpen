@@ -13,10 +13,12 @@ public enum GPUProfile: String, CaseIterable {
 
     public static func detect(device: MTLDevice) -> (profile: GPUProfile, coreCount: Int) {
         let cores = detectGPUCoreCount(device: device)
+        #if DEBUG
         if let raw = ProcessInfo.processInfo.environment["COHERE_METAL_PROFILE"],
            let forced = GPUProfile(rawValue: raw.lowercased()) {
             return (forced, cores)
         }
+        #endif
         // MTLGPUFamilyApple10 = 1010 (M5 / A19+ with GPU Neural Accelerators).
         let isApple10: Bool = {
             if let fam10 = MTLGPUFamily(rawValue: 1010), device.supportsFamily(fam10) { return true }
@@ -58,6 +60,8 @@ public final class GPU {
     public let profile: GPUProfile
     public let gpuCoreCount: Int
     let library: MTLLibrary
+    private var archive: MTLBinaryArchive?
+    private var saveArchive: URL?
     private var pipelines: [String: MTLComputePipelineState] = [:]
 
     public init() throws {
@@ -71,7 +75,35 @@ public final class GPU {
         let detected = GPUProfile.detect(device: device)
         self.profile = detected.profile
         self.gpuCoreCount = detected.coreCount
+        profileLoad("shader start")
+        #if NANO_METALLIB
+        library = try device.makeLibrary(data: nanoLibrary())
+        #else
         library = try device.makeLibrary(source: Kernels, options: Self.metal4Options())
+        #endif
+        profileLoad("shader end")
+        // The metallib still needs device-specific specialisation for each tile.
+        let folder = URL(fileURLWithPath: CommandLine.arguments[2]).deletingLastPathComponent()
+        let url = folder.appendingPathComponent("pipelines.metallib")
+        let descriptor = MTLBinaryArchiveDescriptor()
+        descriptor.url = url
+        archive = try? device.makeBinaryArchive(descriptor: descriptor)
+        if archive == nil {
+            descriptor.url = nil
+            archive = try? device.makeBinaryArchive(descriptor: descriptor)
+            saveArchive = url
+        }
+    }
+
+    func finishArchive() {
+        defer { archive = nil; saveArchive = nil }
+        guard let url = saveArchive, let archive else { return }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try archive.serialize(to: url)
+        } catch {
+            fputs("engine: could not cache Nano pipelines: \(error)\n", stderr)
+        }
     }
 
     /// Compile options for the kernels, which use Metal 4's tensor ops.
@@ -98,7 +130,16 @@ public final class GPU {
             constants.setConstantValue(&v, type: .bool, index: index)
         }
         let function = try library.makeFunction(name: name, constantValues: constants)
-        let state = try device.makeComputePipelineState(function: function)
+        let state: MTLComputePipelineState
+        if let archive {
+            let descriptor = MTLComputePipelineDescriptor()
+            descriptor.computeFunction = function
+            if saveArchive != nil { try? archive.addComputePipelineFunctions(descriptor: descriptor) }
+            descriptor.binaryArchives = [archive]
+            state = try device.makeComputePipelineState(descriptor: descriptor, options: [], reflection: nil)
+        } else {
+            state = try device.makeComputePipelineState(function: function)
+        }
         pipelines[key] = state
         return state
     }

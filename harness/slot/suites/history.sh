@@ -180,8 +180,10 @@ $HC click history.row.0 >/dev/null
 wait_until 5 rendered history.detail || failures+="no detail view; "
 sleep 0.4
 shot hist-011-detail
-[ "$(tree_text history.detail.raw)" = "$(newest raw_text)" ] || failures+="raw shows '$(tree_text history.detail.raw)'; "
-[ "$(tree_text history.detail.rule)" = "$(newest rule_text)" ] || failures+="rule shows '$(tree_text history.detail.rule)'; "
+# The reader draws one text at a time; the state holds them all.
+detail_of() { $HC state | jq -r ".history.detail.$1"; }
+[ "$(detail_of raw_text)" = "$(newest raw_text)" ] || failures+="raw is '$(detail_of raw_text)'; "
+[ "$(detail_of rule_text)" = "$(newest rule_text)" ] || failures+="rule is '$(detail_of rule_text)'; "
 [ "$(tree_text history.detail.final)" = "$(newest final_text)" ] || failures+="final shows '$(tree_text history.detail.final)'; "
 [ "$(tree_text history.detail.app)" = "$(newest target_app)" ] || failures+="app shows '$(tree_text history.detail.app)'; "
 # The detail view names the model and the language (assets/models.json, language.rs), not the ids.
@@ -200,7 +202,6 @@ $HC click history.copy >/dev/null
 sleep 0.5
 [ "$(clip)" = "$final" ] || failures+="after Copy the clipboard reads '$(clip)'; "
 shot hist-012-copy
-$HC click history.back >/dev/null
 check_failures "VAL-HIST-012 copy" "Copy put '$final' on the clipboard" "$failures"
 
 echo "== VAL-HIST-003 cancelled runs: Esc in transcribing makes a row, Esc in listening and a tap make none"

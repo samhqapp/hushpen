@@ -42,6 +42,34 @@ fn pull(to: &Database, from: &Database) -> usize {
 }
 
 #[test]
+fn what_ran_for_a_dictation_stays_on_its_computer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let open = |name: &str| Database::open(&tmp.path().join(name)).unwrap();
+    let (a, b) = (open("a"), open("b"));
+    seed(&a);
+    let facts = Some(history::Facts {
+        app_version: Some("2.8.0".into()),
+        ..Default::default()
+    });
+    let row = Row {
+        id: "measured".into(),
+        kind: "dictation".into(),
+        status: "completed".into(),
+        final_text: Some("Call Ana".into()),
+        facts: facts.clone(),
+        ..Row::default()
+    };
+    history::save(&a, &row, &[]).unwrap();
+    pull(&b, &a);
+    let there = history::get(&b, "measured").unwrap().unwrap();
+    assert_eq!(there.final_text.as_deref(), Some("Call Ana"));
+    assert_eq!(there.facts, None);
+    pull(&a, &b);
+    let here = history::get(&a, "measured").unwrap().unwrap();
+    assert_eq!(here.facts, facts, "and the way back does not clear them");
+}
+
+#[test]
 fn concurrent_note_fields_survive_reversed_batches_and_later_edits() {
     let tmp = tempfile::tempdir().unwrap();
     let open = |name: &str| Database::open(&tmp.path().join(name)).unwrap();

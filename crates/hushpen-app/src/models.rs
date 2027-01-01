@@ -8,11 +8,17 @@
 pub mod access;
 mod details;
 pub(crate) mod files;
+mod helper;
 mod in_use;
+pub mod long_recordings;
+mod order;
+pub mod packs;
 pub mod panel;
 pub mod remote;
 mod search;
 pub mod sheet;
+mod table;
+mod talk_bar;
 
 use crate::about::Opener;
 use crate::engine_host::EngineHost;
@@ -22,7 +28,7 @@ use crate::storage::Storage;
 pub use details::SheetFocus;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
-use gpui_kit::{Context, FocusHandle};
+use gpui_kit::{AppContext as _, Context, Entity, FocusHandle};
 use hushpen_core::catalog::{Catalog, Languages, ModelEntry, ModelKind};
 #[cfg(test)]
 use hushpen_core::error::{DOWNLOAD_FAILED, MODEL_HOST_BLOCKED};
@@ -38,7 +44,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const SETTING: &str = "dictation.modelId";
 
@@ -71,6 +77,8 @@ pub struct Machine {
     pub opener: Rc<dyn Opener>,
     /// Whether this install can run a speaker model. Without it, none is offered.
     pub speakers: bool,
+    /// Gets the add-on for long recordings. Without it, none is offered.
+    pub long_recordings: Option<Arc<long_recordings::Fetch>>,
 }
 
 /// The slots of [`Row::focus`].
@@ -116,6 +124,7 @@ pub struct Models {
     storage: Rc<Storage>,
     opener: Rc<dyn Opener>,
     transfer: Arc<Transfer>,
+    long_recordings: Option<Arc<long_recordings::Fetch>>,
     spawn: Spawner,
     engine: Option<Rc<EngineHost>>,
     events: UnboundedSender<ModelEvent>,
@@ -133,6 +142,14 @@ pub struct Models {
     /// The device picker: its button, then its options; see [`remote::PICKER_SLOTS`].
     pub(crate) picker_focus: Vec<FocusHandle>,
     in_use: in_use::InUse,
+    packs: packs::Packs,
+    /// The column names of every table, [`order::HEADS`] for each kind.
+    heads: Vec<FocusHandle>,
+    /// The two choices of the model helper: what matters more, and RAM.
+    helper_focus: [FocusHandle; 2],
+    talk_bar: Entity<talk_bar::TalkBar>,
+    /// When the last answer changed, so rows may be on the way to a new place.
+    answered: Option<Instant>,
 }
 
 impl Models {
@@ -190,8 +207,13 @@ impl Models {
         sweep_retired_speech(&storage, catalog);
         sweep_retired_voice_files(&storage.data.tts_models_dir());
         let offered = catalog.offered_llm();
+        let add_on = machine
+            .long_recordings
+            .as_ref()
+            .map(|_| long_recordings::entry());
         let rows = speech_order(catalog)
             .into_iter()
+            .chain(&add_on)
             .chain(offered)
             .chain(&catalog.voice)
             .chain(&catalog.voice_extras)
@@ -208,6 +230,7 @@ impl Models {
             storage,
             opener: machine.opener,
             transfer,
+            long_recordings: machine.long_recordings,
             spawn,
             engine,
             events,
@@ -223,6 +246,16 @@ impl Models {
             picker_focus: (0..remote::PICKER_SLOTS)
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
+            packs: packs::Packs::new(cx),
+            heads: (0..ModelKind::ALL.len() * order::HEADS)
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect(),
+            helper_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            talk_bar: {
+                let models = cx.weak_entity();
+                cx.new(|cx| talk_bar::TalkBar::new(models, cx))
+            },
+            answered: None,
         };
         for id in models.scan() {
             models.update_files(&id, cx);
@@ -362,17 +395,13 @@ impl Models {
             .unwrap_or_else(|| hushpen_core::language::AUTO.to_owned())
     }
 
-    /// Whether the view lists `row` before a search. There are many TinyASR packs, so it lists the
-    /// default, the ones for the languages of this computer, and the ones on disk. A search finds
-    /// every pack.
+    /// Whether the model step of onboarding lists `row`. There are many TinyASR packs, so it lists
+    /// the default, the ones for the languages of this computer, and the ones on disk.
     pub(crate) fn listed(&self, row: &Row) -> bool {
         !row.entry.is_tinyasr()
             || row.entry.default
             || row.state != ModelState::NotDownloaded
             || row.entry.id == self.effective()
-            || self
-                .remote_state(row)
-                .is_some_and(|(state, _)| state != ModelState::NotDownloaded)
             || hushpen_engine::preferred_languages()
                 .iter()
                 .any(|code| row.entry.supports_language(code))
@@ -381,17 +410,28 @@ impl Models {
     /// The id of the cleanup model a dictation uses: `None` while AI cleanup is off or goes to an
     /// endpoint. Like Settings, an unknown or retired choice falls back to the first offered.
     pub fn active_cleanup(&self) -> Option<String> {
-        let settings = &self.storage.settings;
-        let on = settings
-            .get("cleanup.llm.enabled")
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false);
-        let endpoint = settings
+        let endpoint = self
+            .storage
+            .settings
             .get("cleanup.llm.provider")
             .is_some_and(|provider| provider.as_str() == Some("endpoint"));
-        if !on || endpoint {
+        if !self.cleanup_on() || endpoint {
             return None;
         }
+        self.chosen_cleanup().map(|row| row.entry.id.clone())
+    }
+
+    fn cleanup_on(&self) -> bool {
+        self.storage
+            .settings
+            .get("cleanup.llm.enabled")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
+    }
+
+    /// The cleanup model of this computer that AI cleanup uses when it is on.
+    pub(crate) fn chosen_cleanup(&self) -> Option<&Row> {
+        let settings = &self.storage.settings;
         let chosen = settings
             .get("cleanup.llm.modelId")
             .and_then(|value| value.as_str().map(str::to_owned))
@@ -408,7 +448,6 @@ impl Models {
             .iter()
             .find(|row| row.entry.id == chosen)
             .or_else(|| offered.first())
-            .map(|row| row.entry.id.clone())
     }
 
     /// The effective model, once its file is verified. Home records only with this.
@@ -519,6 +558,11 @@ impl Models {
             && done.remove_files
         {
             download.discard();
+            if self.rows[index].entry.kind == ModelKind::SpeechExtra
+                && let Err(error) = files::remove(&self.storage.data, &self.rows[index].entry)
+            {
+                log::warn!("MODELS_CANCEL could not remove {id}: {error}");
+            }
         }
         self.rows[index].updating = false;
         if let Some(state) = done.state {
@@ -657,6 +701,9 @@ impl Models {
     pub fn download(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let index = self.index_or_err(id)?;
         self.rows[index].state.download(id)?;
+        if self.waits_for_its_model(&self.rows[index]) {
+            return Err(self.what_it_waits_for());
+        }
         let entry = self.rows[index].entry.clone();
         if let Some(state) = self.downloads.queue_restart(id, entry.bytes()) {
             self.rows[index].state = state;
@@ -685,6 +732,13 @@ impl Models {
         }
         let number = self.downloads.next_job();
         let total = specs.iter().map(|spec| spec.bytes).sum();
+        // The add-on puts its own files in place, so there is nothing to fetch the usual way.
+        let add_on = self
+            .long_recordings
+            .clone()
+            .filter(|_| entry.kind == ModelKind::SpeechExtra);
+        let specs = if add_on.is_some() { Vec::new() } else { specs };
+        let data = self.storage.data.clone();
         let download = Arc::new(
             files::Download::new(folder, specs, updating)
                 .map_err(|error| format!("cannot prepare model download: {error}"))?,
@@ -704,9 +758,12 @@ impl Models {
                     step,
                 });
             };
-            let result = worker.run(&entry, &*transfer, &mut report, |dir| {
-                voices.check_kokoro(dir)
-            });
+            let result = match add_on {
+                Some(fetch) => long_recordings::run(&*fetch, &data, &worker.cancel, &mut report),
+                None => worker.run(&entry, &*transfer, &mut report, |dir| {
+                    voices.check_kokoro(dir)
+                }),
+            };
             let _ = events.unbounded_send(ModelEvent::Finished {
                 id: model,
                 job: number,
@@ -724,12 +781,16 @@ impl Models {
     }
 
     /// Stops a download. The model shows as not downloaded at once; the worker removes the
-    /// partial file as soon as it sees the flag.
+    /// partial file as soon as it sees the flag. The add-on for long recordings keeps its
+    /// partial files, so the next try goes on from there.
     pub fn cancel(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let index = self.index_or_err(id)?;
         self.rows[index].state = self.downloads.cancel(id)?;
         if let Some(download) = self.cancels.get(id) {
             download.cancel.store(true, Ordering::Relaxed);
+        }
+        if self.rows[index].entry.kind == ModelKind::SpeechExtra {
+            hushpen_store::parakeet_encoder::cancel(&self.storage.data);
         }
         self.storage.voice_models.set_updating(id, false);
         self.rows[index].updating = false;
@@ -740,15 +801,18 @@ impl Models {
     }
 
     /// Deletes the files and their stamps. Deleting the default speech model makes another
-    /// downloaded one the default, and the add-ons of a voice model go with it.
+    /// downloaded one the default, and the add-ons of a model go with it.
     pub fn delete(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let index = self.index_or_err(id)?;
         self.rows[index].state.delete(id)?;
         let extras: Vec<(String, ModelState)> = self
-            .of_kind(ModelKind::VoiceExtra)
-            .1
+            .rows
             .iter()
-            .filter(|row| row.entry.id != id && row.entry.voice_folder() == id)
+            .filter(|row| match row.entry.kind {
+                ModelKind::SpeechExtra => id == hushpen_core::catalog::SPEECH_DEFAULT,
+                ModelKind::VoiceExtra => row.entry.id != id && row.entry.voice_folder() == id,
+                _ => false,
+            })
             .map(|row| (row.entry.id.clone(), row.state))
             .collect();
         for (extra, state) in extras {
@@ -760,6 +824,12 @@ impl Models {
         }
         files::remove(&self.storage.data, &self.rows[index].entry)
             .map_err(|error| format!("could not delete {id}: {error}"))?;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if id == hushpen_core::catalog::SPEECH_NANO
+            && let Some(engine) = &self.engine
+        {
+            engine.forget_deleted(id);
+        }
         self.rows[index].state = ModelState::NotDownloaded;
         self.notice = None;
         hook::record_event("models", &format!("delete {id}"));
@@ -799,6 +869,26 @@ impl Models {
         Ok(())
     }
 
+    // Download progress and remote rows keep their catalog sizes. Only the
+    // installed local model owns the extra files in this data folder.
+    fn local_bytes(&self, row: &Row) -> u64 {
+        let bytes = row.entry.bytes();
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if row.entry.id == hushpen_core::catalog::SPEECH_NANO && row.state == ModelState::Ready {
+            return bytes
+                .saturating_add(hushpen_store::nano_cache::bytes(self.storage.data.root()));
+        }
+        bytes
+    }
+
+    fn display_bytes(&self, row: &Row) -> u64 {
+        if self.remote().is_some() {
+            row.entry.bytes()
+        } else {
+            self.local_bytes(row)
+        }
+    }
+
     pub fn state_json(&self) -> Value {
         let active = self.effective();
         let list = |kind: ModelKind| {
@@ -809,7 +899,7 @@ impl Models {
                     json!({
                         "id": row.entry.id,
                         "name": row.entry.name,
-                        "bytes": row.entry.bytes(),
+                        "bytes": self.local_bytes(row),
                         "languages": match row.entry.languages {
                             Languages::Multilingual => "multilingual",
                             Languages::English => "english",
@@ -839,7 +929,11 @@ impl Models {
             })),
             "details": self.details().map(|row| row.entry.id.clone()),
             "query": self.search.query,
+            "sort": self.sort().key(),
+            "helper": self.answers_json(),
+            "packs": self.packs.state_json(),
             "models": list(ModelKind::Speech),
+            "speech_extras": list(ModelKind::SpeechExtra),
             "llm_models": list(ModelKind::Cleanup),
             "access": self.access_model(),
             "has_token": self.has_token(),
@@ -1003,6 +1097,7 @@ impl Machine {
         Self {
             opener: Rc::new(Opened::default()),
             speakers: true,
+            long_recordings: None,
         }
     }
 }

@@ -1,4 +1,5 @@
-//! The dictation group on the Home view: record button, status, transcript, and language.
+//! The parts of a dictation on Home and in Settings: record button, status, transcript, and
+//! language.
 
 use super::{Dictation, Phase};
 use crate::hook;
@@ -8,7 +9,6 @@ use crate::theme::{self, BODY, Palette, StyledType, size, space};
 use crate::ui::{self, Kind, Notice};
 use crate::views::View;
 use gpui_kit::TestSupportExt as _;
-use gpui_kit::assets::IconName;
 use gpui_kit::{
     AnyElement, App, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement, Rgba,
     Role, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
@@ -42,30 +42,65 @@ struct Snapshot {
     codes: Vec<&'static str>,
 }
 
-/// Record, what stops it, the transcript and the language. Without `all` it is the short form at
-/// the top of Home: no language, and a transcript only once there is one.
-pub fn render(
+/// The card "Try it here" of Settings, Dictation: Record, what stops it, and the transcript.
+pub fn try_it(dictation: &Entity<Dictation>, shell: &Entity<Shell>, cx: &App) -> AnyElement {
+    let view = snapshot(dictation, cx);
+    let palette = theme::palette(cx);
+    let me = dictation.read(cx);
+    let header = header(palette, dictation, &view, &me.record_focus, &me.copy_focus);
+    let mut rows = vec![header.into_any_element()];
+    rows.extend(notices(palette, shell, &view, &me.link_focus));
+    if view.show_transcript {
+        rows.push(transcript_row(palette, &view).into_any_element());
+    }
+    let id = hook::id("home", "dictation");
+    ui::card(id, palette, "Try it here", rows, None)
+}
+
+/// The Record button of the title bar on Home. It says Stop while Hushpen listens.
+pub fn record(dictation: &Entity<Dictation>, cx: &App) -> AnyElement {
+    let view = snapshot(dictation, cx);
+    let focus = &dictation.read(cx).record_focus;
+    record_button(theme::palette(cx), dictation, &view, focus).into_any_element()
+}
+
+/// What Home shows above the numbers, when there is something to say: why a dictation cannot
+/// start or what failed, and the words of the last one with Copy.
+pub fn home_rows(
     dictation: &Entity<Dictation>,
     shell: &Entity<Shell>,
-    all: bool,
-    cx: &mut App,
-) -> impl IntoElement + use<> {
+    cx: &App,
+) -> Vec<AnyElement> {
     let view = snapshot(dictation, cx);
-    let (record_focus, copy_focus, link_focus, language_focus, option_focus) = {
-        let me = dictation.read(cx);
-        (
-            me.record_focus.clone(),
-            me.copy_focus.clone(),
-            me.link_focus.clone(),
-            me.language_focus.clone(),
-            me.option_focus.clone(),
-        )
-    };
-
     let palette = theme::palette(cx);
-    let mut rows: Vec<AnyElement> =
-        vec![header(palette, dictation, &view, &record_focus, &copy_focus).into_any_element()];
-    let [models_focus, keys_focus, language_link_focus] = &link_focus;
+    let me = dictation.read(cx);
+    let mut rows = notices(palette, shell, &view, &me.link_focus);
+    if view.show_transcript && !view.transcript.is_empty() {
+        rows.push(
+            ui::row(palette)
+                .id(hook::id("home", "transcript"))
+                .test_support()
+                .role(Role::Paragraph)
+                .aria_value(view.transcript.clone())
+                .py(px(space::MD))
+                .gap(px(space::LG))
+                .child(div().flex_1().min_w_0().child(view.transcript.clone()))
+                .child(copy_button(palette, dictation, &me.copy_focus))
+                .into_any_element(),
+        );
+    }
+    rows
+}
+
+/// Why a dictation cannot start, or what the last one failed on, and why the global keys are off.
+fn notices(
+    palette: Palette,
+    shell: &Entity<Shell>,
+    view: &Snapshot,
+    link_focus: &[FocusHandle; 3],
+) -> Vec<AnyElement> {
+    let [models_focus, keys_focus, _] = link_focus;
+    let mut rows = Vec::new();
     if let Some((message, fix)) = view.notice.clone() {
         rows.push(ui::notice_row(
             palette,
@@ -102,58 +137,41 @@ pub fn render(
             )),
         ));
     }
-    if view.show_transcript && (all || !view.transcript.is_empty()) {
-        rows.push(transcript_row(palette, &view).into_any_element());
-    }
-    if !all {
-        return ui::group(hook::id("home", "dictation"), palette, rows);
-    }
-    rows.push(
-        language_row(palette, dictation, &view, &language_focus, &option_focus).into_any_element(),
-    );
-    if let Some(message) = view.language_notice {
-        rows.push(ui::notice_row(
-            palette,
-            hook::id("home", "language-notice"),
-            message.to_owned(),
-            Notice::Info,
-            Some(open_models(
-                palette,
-                shell,
-                "language-notice.models",
-                language_link_focus,
-            )),
-        ));
-    }
-    ui::group(hook::id("home", "dictation"), palette, rows)
+    rows
 }
 
-/// The language alone, as a row of a settings group, and the notice when the speech model does
-/// not know it.
+/// The parts of the Language row of Settings, which lays them out.
+pub(crate) struct LanguageParts {
+    /// What Automatic heard, or why there is no language to pick.
+    pub detail: String,
+    pub button: AnyElement,
+    /// The speech model does not know the language.
+    pub notice: Option<AnyElement>,
+}
+
+/// The language, with a button at most `most` pixels wide.
 pub(crate) fn language_setting(
     dictation: &Entity<Dictation>,
+    most: Option<f32>,
     open_models: impl Fn(&mut App) + 'static,
     cx: &App,
-) -> Vec<AnyElement> {
+) -> LanguageParts {
     let view = snapshot(dictation, cx);
     let palette = theme::palette(cx);
     let me = dictation.read(cx);
     let toggle = {
         let dictation = dictation.clone();
-        move |cx: &mut App| {
+        move |_: &mut Window, cx: &mut App| {
             dictation.update(cx, |me, cx| {
                 let _ = me.toggle_picker(cx);
             });
         }
     };
-    let mut rows = vec![ui::menu_row(
-        palette,
-        &view.detail,
-        language_pop_up(dictation, &view, &me.language_focus, &me.option_focus),
-        toggle,
-    )];
+    let button = language_pop_up(dictation, &view, &me.language_focus, &me.option_focus);
+    let button = ui::pop_up(palette, button.at_most(most), toggle);
     // An English-only model says so under the title, and has no language to pick.
-    if let Some(message) = view.language_notice.filter(|_| !view.picker_off) {
+    let message = view.language_notice.filter(|_| !view.picker_off);
+    let notice = message.map(|message| {
         let open = ui::button(
             palette,
             hook::id("home", "language-notice.models"),
@@ -163,15 +181,19 @@ pub(crate) fn language_setting(
             true,
             move |_, cx| open_models(cx),
         );
-        rows.push(ui::notice_row(
+        ui::notice_row(
             palette,
             hook::id("home", "language-notice"),
             message.to_owned(),
             Notice::Info,
             Some(open.into_any_element()),
-        ));
+        )
+    });
+    LanguageParts {
+        detail: view.detail,
+        button: button.into_any_element(),
+        notice,
     }
-    rows
 }
 
 fn snapshot(dictation: &Entity<Dictation>, cx: &App) -> Snapshot {
@@ -264,6 +286,53 @@ fn status_tone(palette: Palette, view: &Snapshot) -> Rgba {
     }
 }
 
+fn record_button(
+    palette: Palette,
+    dictation: &Entity<Dictation>,
+    view: &Snapshot,
+    focus: &FocusHandle,
+) -> impl IntoElement + use<> {
+    let listening = view.phase == Phase::Listening;
+    let label = if listening { "Stop" } else { "Record" };
+    let dictation = dictation.clone();
+    let enabled = view.can_record;
+    ui::button(
+        palette,
+        hook::id("home", "record"),
+        label,
+        Kind::Default,
+        enabled.then_some(focus),
+        enabled,
+        move |_: &mut Window, cx: &mut App| {
+            dictation.update(cx, |me, cx| {
+                // A refused start shows its reason in the notice row.
+                let _ = me.toggle(cx);
+            });
+        },
+    )
+}
+
+fn copy_button(
+    palette: Palette,
+    dictation: &Entity<Dictation>,
+    focus: &FocusHandle,
+) -> impl IntoElement + use<> {
+    let dictation = dictation.clone();
+    ui::button(
+        palette,
+        hook::id("home", "copy"),
+        "Copy",
+        Kind::Plain,
+        Some(focus),
+        true,
+        move |_: &mut Window, cx: &mut App| {
+            dictation.update(cx, |me, cx| {
+                let _ = me.copy(cx);
+            });
+        },
+    )
+}
+
 fn header(
     palette: Palette,
     dictation: &Entity<Dictation>,
@@ -271,61 +340,22 @@ fn header(
     record_focus: &FocusHandle,
     copy_focus: &FocusHandle,
 ) -> impl IntoElement + use<> {
-    let listening = view.phase == Phase::Listening;
-    let label = if listening { "Stop" } else { "Record" };
-    let record = {
-        let dictation = dictation.clone();
-        move |_: &mut Window, cx: &mut App| {
-            dictation.update(cx, |me, cx| {
-                // A refused start shows its reason in the notice row.
-                let _ = me.toggle(cx);
-            });
-        }
-    };
-    let copy = {
-        let dictation = dictation.clone();
-        move |_: &mut Window, cx: &mut App| {
-            dictation.update(cx, |me, cx| {
-                let _ = me.copy(cx);
-            });
-        }
-    };
-    let enabled = view.can_record;
-    ui::icon_row(
-        palette,
-        IconName::AudioLines,
-        ui::title(palette).child("Dictation"),
-        None,
-    )
-    .child(
-        ui::value(palette)
-            .id(hook::id("home", "status"))
-            .test_support()
-            .role(Role::Status)
-            .aria_label(view.status.clone())
-            .text_color(status_tone(palette, view))
-            .child(view.status.clone()),
-    )
-    .children((!view.transcript.is_empty()).then(|| {
-        ui::button(
-            palette,
-            hook::id("home", "copy"),
-            "Copy",
-            Kind::Plain,
-            Some(copy_focus),
-            true,
-            copy,
+    ui::row(palette)
+        .child(
+            ui::text_column().child(
+                ui::value(palette)
+                    .id(hook::id("home", "status"))
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(view.status.clone())
+                    .text_color(status_tone(palette, view))
+                    .child(view.status.clone()),
+            ),
         )
-    }))
-    .child(ui::button(
-        palette,
-        hook::id("home", "record"),
-        label,
-        Kind::Default,
-        enabled.then_some(record_focus),
-        enabled,
-        record,
-    ))
+        .children(
+            (!view.transcript.is_empty()).then(|| copy_button(palette, dictation, copy_focus)),
+        )
+        .child(record_button(palette, dictation, view, record_focus))
 }
 
 /// The button of a notice whose fix is in Models.
@@ -412,39 +442,6 @@ fn transcript_row(palette: Palette, view: &Snapshot) -> impl IntoElement + use<>
         // The text is a flex item of the centering row: without a width cap it keeps one line of
         // its full length and the group clips it on both sides.
         .child(div().max_w_full().child(text))
-}
-
-fn language_row(
-    palette: Palette,
-    dictation: &Entity<Dictation>,
-    view: &Snapshot,
-    focus: &FocusHandle,
-    option_focus: &[FocusHandle],
-) -> impl IntoElement + use<> {
-    let toggle = {
-        let dictation = dictation.clone();
-        move |_: &mut Window, cx: &mut App| {
-            dictation.update(cx, |me, cx| {
-                let _ = me.toggle_picker(cx);
-            });
-        }
-    };
-    let detail = ui::secondary(palette)
-        .id(hook::id("home", "language.detail"))
-        .test_support()
-        .aria_label(view.detail.clone())
-        .child(view.detail.clone());
-    ui::icon_row(
-        palette,
-        IconName::Globe,
-        ui::title(palette).child("Language"),
-        Some(detail.into_any_element()),
-    )
-    .child(ui::pop_up(
-        palette,
-        language_pop_up(dictation, view, focus, option_focus),
-        toggle,
-    ))
 }
 
 fn language_pop_up<'a>(

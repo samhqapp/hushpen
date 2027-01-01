@@ -53,7 +53,7 @@ class PageTest {
     }
 
     @Test fun aTapOnTheOpenTabGoesToTheTop() {
-        val tabs = listOf("One", "Two").map { TabItem(it, R.drawable.f7_clock, R.drawable.f7_clock, chosen = it == "One") { } }
+        val tabs = listOf("One", "Two").map { TabItem(it, R.drawable.f7_clock, chosen = it == "One") { } }
         compose.setContent { HushpenTheme { AppFrame(tabs, tabBar = true) { Rows(onBack = null) } } }
         scroll()
         compose.onNodeWithText("Two").performClick()

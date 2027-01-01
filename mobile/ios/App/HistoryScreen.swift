@@ -30,7 +30,7 @@ struct HistoryScreen: View {
             }
             .padding(.horizontal, 16)
         }
-        .scrollEdgeFade()
+        .scrollEdgeFade(over: Color(.systemGroupedBackground))
         .background(Color(.systemGroupedBackground))
         .background { LargeTitleFirst() }
         .overlay {
@@ -72,8 +72,9 @@ struct HistoryScreen: View {
 /// The entries by day, in the order they come.
 func historyDays(_ entries: [HistoryEntry]) -> [(day: Date, entries: [HistoryEntry])] {
     var groups: [(day: Date, entries: [HistoryEntry])] = []
+    let calendar = Calendar.current
     for entry in entries {
-        let day = Calendar.current.startOfDay(for: entry.date)
+        let day = calendar.startOfDay(for: entry.date)
         if groups.last?.day == day { groups[groups.count - 1].entries.append(entry) } else { groups.append((day, [entry])) }
     }
     return groups
@@ -200,7 +201,7 @@ struct HistoryDetail: View {
         }
         .listSectionSpacing(20)
         .contentMargins(.top, 12, for: .scrollContent)
-        .scrollEdgeFade()
+        .scrollEdgeFade(over: Color(.systemGroupedBackground))
         .background(Color(.systemGroupedBackground))
         .navigationTitle(entry.date.formatted(date: .omitted, time: .shortened))
         .navigationSubtitle(entry.date.formatted(.dateTime.weekday(.wide).day().month(.wide)))

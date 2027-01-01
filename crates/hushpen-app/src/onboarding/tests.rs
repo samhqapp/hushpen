@@ -246,6 +246,7 @@ fn device() -> InputDevice {
         id: "default".into(),
         name: "Built-in microphone".into(),
         is_default: true,
+        ..InputDevice::default()
     }
 }
 
@@ -1457,6 +1458,32 @@ fn a_loud_test_without_a_model_still_passes_the_level_check(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn the_words_of_a_skipped_mic_test_do_not_end_the_next_one(cx: &mut TestAppContext) {
+    let fixture = mac(cx, &["base"], "base");
+    go_to(cx, &fixture, Step::MicTest);
+    say(&fixture.rig, outcome_text("from the first test", "en"));
+    say(&fixture.rig, outcome_text("from the second test", "en"));
+    let record = |cx: &mut TestAppContext| {
+        fixture.act(cx, |me, cx| me.toggle_mic_test(cx)).unwrap();
+        level(cx, &fixture, 0.4);
+        fixture.act(cx, |me, cx| me.toggle_mic_test(cx)).unwrap();
+    };
+    record(cx);
+    fixture.act(cx, |me, cx| me.skip(cx));
+    fixture.act(cx, |me, cx| me.back(cx));
+    record(cx);
+
+    let first = fixture.rig.work.borrow_mut().pop_front().unwrap();
+    first();
+    cx.run_until_parked();
+    let test = fixture.read(cx, |me, _| me.mic_test().clone());
+    assert_eq!((test.phase, test.verdict), (MicPhase::Checking, None));
+
+    settle(cx, &fixture.rig);
+    assert!(fixture.read(cx, |me, _| me.mic_test().passed));
+}
+
+#[gpui_kit::test]
 fn the_model_step_is_ready_when_the_file_is_there_and_names_the_default(cx: &mut TestAppContext) {
     let missing = mac(cx, &[], "");
     go_to_unchecked(cx, &missing, Step::Model);
@@ -1785,14 +1812,10 @@ mod window {
         .unwrap();
         frame(cx, handle);
         assert!(present(cx, handle, "settings.permissions.notice"));
-        assert!(
-            !present(cx, handle, "settings.permissions.heading"),
-            "the toolbar names the page"
-        );
 
-        // Only the Permissions page has the rows; a search finds them with a link to it.
+        // Only the Permissions page has the rows; a search on another page leads to it.
         shell.update(cx, |shell, cx| {
-            shell.open_settings(crate::settings::SettingsPage::General, cx)
+            shell.open_settings(crate::settings::SettingsPage::App, cx)
         });
         frame(cx, handle);
         assert!(!present(cx, handle, "settings.permissions.open.microphone"));
@@ -1801,9 +1824,9 @@ mod window {
         })
         .unwrap();
         frame(cx, handle);
-        assert!(present(cx, handle, "settings.permissions.heading"));
+        assert!(!present(cx, handle, "settings.permissions.open.microphone"));
         cx.update_window(handle, |_, window, cx| {
-            window.click("settings.permissions.open", cx)
+            window.click("settings.hit.permissions.microphone", cx)
         })
         .unwrap();
         frame(cx, handle);
@@ -2284,9 +2307,10 @@ mod window {
         let download = rect(cx, handle, "onboarding.model.download.2".into());
         let select = rect(cx, handle, "onboarding.model.select.0".into());
         let delete = rect(cx, handle, "onboarding.model.delete.0".into());
-        assert_eq!((download.2, download.3), (22.0, 22.0), "an icon button");
+        let side = crate::theme::size::BUTTON_HEIGHT;
+        assert_eq!((download.2, download.3), (side, side), "an icon button");
         assert!(select.0 < delete.0);
-        let step = 22.0 + crate::theme::size::MODEL_ICON_GAP;
+        let step = side + crate::theme::size::MODEL_ICON_GAP;
         let details = rect(cx, handle, "onboarding.model.info.0".into());
         assert_eq!(select.0, details.0 + step, "no hole after Details");
         assert_eq!(delete.0, select.0 + step);

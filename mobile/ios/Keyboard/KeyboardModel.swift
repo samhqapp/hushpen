@@ -69,6 +69,7 @@ final class KeyboardModel {
 
     /// Dictate on the left, the tools on the right.
     var leftHanded = false
+    var voicePicture = VoicePicture.liquid
     var haptics = HapticStrength.medium
     var cleanup = false
     var suggests = true
@@ -215,6 +216,7 @@ final class KeyboardModel {
     func readSettings() {
         let previous = (suggests, corrects)
         leftHanded = KeyboardSetting.leftHanded
+        voicePicture = KeyboardSetting.voicePicture(KeyboardSetting.defaults)
         haptics = KeyboardSetting.haptics
         cleanup = KeyboardSetting.cleanup
         suggests = KeyboardSetting.suggestions

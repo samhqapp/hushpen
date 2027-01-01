@@ -14,8 +14,10 @@ import com.mandalsuraj.hushpen.core.Dictionary
 import com.mandalsuraj.hushpen.core.DictionaryEntry
 import com.mandalsuraj.hushpen.core.DownloadProgress
 import com.mandalsuraj.hushpen.core.Engine
+import com.mandalsuraj.hushpen.core.Transcript
 import com.mandalsuraj.hushpen.core.History
 import com.mandalsuraj.hushpen.core.HistoryEntry
+import com.mandalsuraj.hushpen.core.LargeModel
 import com.mandalsuraj.hushpen.core.ModelDetails
 import com.mandalsuraj.hushpen.core.NewHistoryEntry
 import com.mandalsuraj.hushpen.core.LivePartial
@@ -175,6 +177,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val cleaning = AtomicInteger()
     private val mutableModels = MutableStateFlow<List<Model>>(emptyList())
     override val models: StateFlow<List<Model>> = mutableModels
+    private val mutableTooLarge = MutableStateFlow<List<LargeModel>>(emptyList())
+    override val tooLarge: StateFlow<List<LargeModel>> = mutableTooLarge
     private val mutableSelected = MutableStateFlow(preferences.getString("speechModel", "").orEmpty())
     override val selectedModel: StateFlow<String> = mutableSelected
     private val mutableMoved = MutableStateFlow<String?>(null)
@@ -218,13 +222,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             catalog.setLanguages(spokenLanguages(mutableDictation.value.language))
             dictionary = Dictionary(data)
             mutableWords.value = dictionary.list()
-            val cleanupModels = catalog.models().filter { it.kind == ModelKind.CLEANUP }
-            val cleanupModel = cleanupModels.firstOrNull { it.id == mutableSelectedCleanup.value }
-                // Whoever downloaded S1-mini without picking it keeps it.
-                ?: cleanupModels.firstOrNull { it.id == "s1-mini" && it.status == ModelStatus.READY }
-                ?: cleanupModels.firstOrNull { it.recommended }
-                ?: cleanupModels.firstOrNull()
-            mutableSelectedCleanup.value = cleanupModel?.id.orEmpty()
+            mutableSelectedCleanup.value = startCleanup(catalog.models(), mutableSelectedCleanup.value)?.id.orEmpty()
             nativeSystem = NativeSystemLlm().also {
                 it.enabled = mutableCleanup.value
                 it.foreground = activityVisible
@@ -236,6 +234,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             mutablePresets.value = presetStore.list()
             if (mutableRemote.value.enabled) mutableDesktops.value = remoteClient.desktops()
             mutableModels.value = catalog.models()
+            mutableTooLarge.value = catalog.tooLarge()
             leaveRetiredModel()
             if (mutableSelected.value.isEmpty()) {
                 val first = unsavedSpeech(mutableModels.value)
@@ -426,6 +425,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     override fun details(id: String): ModelDetails? = if (ready) catalog.details(id) else null
 
+    override fun languages(id: String): List<String> = if (ready) catalog.facts(id)?.languages.orEmpty().map { it.name } else emptyList()
+
     /** With TinyASR also the languages of its other downloaded packs. Choosing one of them changes the pack. */
     private fun languagesOf(id: String): List<SpeechLanguage> {
         val own = catalog.facts(id)?.languages.orEmpty()
@@ -478,7 +479,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
-    suspend fun transcribe(wav: File): String = withContext(Dispatchers.IO) {
+    suspend fun transcribe(wav: File): String = transcript(wav).text
+
+    suspend fun transcript(wav: File): Transcript = withContext(Dispatchers.IO) {
         initialize()
         val model = mutableSelected.value
         val prompt = dictionary.prompt(model)
@@ -486,18 +489,18 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         val endpoint = mutableOnline.value.speechEndpoint()
         if (desktop != null) {
             lastModel = model
-            return@withContext turns.first { remoteClient.transcribe(desktop, wav.absolutePath, model, language(), prompt).text }
+            return@withContext turns.first { remoteClient.transcribe(desktop, wav.absolutePath, model, language(), prompt) }
         }
         if (endpoint != null) {
             lastModel = endpoint.model
-            return@withContext onlineTranscribe(endpoint, wav.absolutePath, language(), prompt).text
+            return@withContext onlineTranscribe(endpoint, wav.absolutePath, language(), prompt)
         }
         turns.use {
             currentCoroutineContext().ensureActive()
             loadSpeech(model)
             lastModel = model
             currentCoroutineContext().ensureActive()
-            engine.transcribeWith(wav.absolutePath, language(), prompt).text
+            engine.transcribeWith(wav.absolutePath, language(), prompt)
         }
     }
 
@@ -550,15 +553,15 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
-    suspend fun finishLive(job: ULong): String = withContext(Dispatchers.IO) {
+    suspend fun finishLive(job: ULong): Transcript = withContext(Dispatchers.IO) {
         try {
-            engine.finishLive(job).text
+            engine.finishLive(job)
         } finally {
             turns.live(false)
         }
     }
 
-    suspend fun cleanup(raw: String): String = withContext(Dispatchers.IO) {
+    suspend fun cleanup(raw: String, heard: String = ""): String = withContext(Dispatchers.IO) {
         initialize()
         dictionary.snippet(raw)?.let {
             lastOutcome = "off"
@@ -566,7 +569,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
         val prefs = mutableDictation.value
         val plan = presetStore.plan(prefs.profile)
-        val options = CleanupOptions(prefs.rules, prefs.spokenPunctuation, plan.profile)
+        val code = heard.takeUnless { it.isBlank() || it == "und" || it == DictationPrefs.AUTO }
+            ?: prefs.language
+        val options = CleanupOptions(prefs.rules, prefs.spokenPunctuation, plan.profile, language = code)
         val rules = { cleanTextPrompted(raw, null, options, "") }
         val desktop = mutableRemote.value.cleanupDesktop()
         val endpoint = mutableOnline.value.cleanupEndpoint()
@@ -575,7 +580,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
                 !mutableCleanup.value -> rules()
                 desktop != null -> orRules(rules) { remoteClient.cleanup(desktop, raw, options, plan.prompt) }
                 endpoint != null -> orRules(rules) { onlineCleanup(endpoint, raw, options, plan.prompt, dictionary.cleanupWords()) }
-                else -> onDevice { cleanTextPrompted(raw, system, options, plan.prompt) }
+                else -> onDevice(options, plan.prompt) { cleanTextPrompted(raw, system, options, plan.prompt) }
             }
         }
         lastOutcome = cleaned.outcome
@@ -618,10 +623,10 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             (!speech.startsWith(TINY_ASR) || speech == "${TINY_ASR}en")
     }
 
-    private suspend fun onDevice(work: () -> CleanupResult): CleanupResult {
+    private suspend fun onDevice(options: CleanupOptions, prompt: String, work: () -> CleanupResult): CleanupResult {
         local.setEnglish(dictatesEnglish())
         system.setLocal(local)
-        return beside(!nativeSystem.available() && local.ready(), work)
+        return beside(local.ready() && (local.goesFirst(options, prompt) || !nativeSystem.available()), work)
     }
 
     /**
@@ -663,11 +668,12 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
                     local.setEnglish(dictatesEnglish())
                     val here = local.ready()
                     editSystem.setLocal(if (here) local else null)
-                    beside(here && !editNative.available()) { editSystem.cleanParts(text, options, plan.prompt, follow) }
+                    beside(here && (local.goesFirst(options, plan.prompt) || !editNative.available())) { editSystem.cleanParts(text, options, plan.prompt, follow) }
                 }
             }
             val here = desktop == null && endpoint == null
-            send(CleanStep.End(selectionProblem(done.outcome, here, installed = !here || local.ready() || editNative.available())))
+            val otherLanguage = here && !editNative.available() && local.otherLanguage(text)
+            send(CleanStep.End(selectionProblem(done.outcome, here, installed = !here || local.ready() || editNative.available(), otherLanguage = otherLanguage)))
         }
     }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
 
@@ -1245,6 +1251,19 @@ internal fun unsavedSpeech(models: List<Model>): Model? {
         ?: speech.firstOrNull { it.recommended }
 }
 
+/**
+ * The cleanup model to start with: the [saved] one while it is on the phone, else S1-mini, else the recommended one.
+ * An older version saved its default model even when only S1-mini was downloaded.
+ */
+internal fun startCleanup(models: List<Model>, saved: String): Model? {
+    val cleanup = models.filter { it.kind == ModelKind.CLEANUP }
+    val here = cleanup.filter { it.status == ModelStatus.READY || it.status == ModelStatus.NEEDS_VERIFICATION }
+    return here.firstOrNull { it.id == saved }
+        ?: here.firstOrNull { it.id == "s1-mini" }
+        ?: cleanup.firstOrNull { it.recommended }
+        ?: cleanup.firstOrNull()
+}
+
 /** The downloaded TinyASR pack for [language], or null when the model in use stays. [packs] has the languages of each. */
 internal fun packFor(language: String, selected: String, packs: Map<String, List<String>>): String? {
     if (language == DictationPrefs.AUTO || !selected.startsWith(TINY_ASR) || language in packs[selected].orEmpty()) return null
@@ -1270,11 +1289,13 @@ internal const val NO_CLEANUP_MODEL = "CLEANUP_NO_MODEL"
 
 /**
  * Why a cleanup may not replace the selected text, or null for a finished one. [here] is false for a paired computer or
- * an online model, and [installed] is false when this device has no model for it.
+ * an online model, and [installed] is false when this device has no model for it. [otherLanguage] is true when the
+ * model here reads English only and the text is in another language.
  */
-internal fun selectionProblem(outcome: String, here: Boolean, installed: Boolean): String? = when (outcome) {
+internal fun selectionProblem(outcome: String, here: Boolean, installed: Boolean, otherLanguage: Boolean = false): String? = when (outcome) {
     "used" -> null
     in setOf("unavailable", "off") if here && !installed -> NO_CLEANUP_MODEL
+    "unavailable" if otherLanguage -> "This cleanup model reads English only, so the text was kept."
     "unavailable" -> if (here) "The cleanup model is busy or needs more free memory, so the text was kept." else "The cleanup model did not answer, so the text was kept."
     "guard_rejected" -> "The cleanup changed too much, so the text was kept."
     "off" -> "There was nothing to clean up."

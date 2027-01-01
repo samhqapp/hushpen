@@ -55,9 +55,22 @@ pub struct CleanupOptions {
     /// text is `guard_rejected`. `off` means that no line needed a model, such as in a short list.
     #[uniffi(default = false)]
     pub selected_text: bool,
+    /// Language reported for this recording, or the fixed dictation language.
+    #[uniffi(default = "")]
+    pub language: String,
 }
 
 impl CleanupOptions {
+    pub(crate) fn english(&self, raw: &str, local: Option<&LocalCleanup>) -> bool {
+        if !self.selected_text && !matches!(self.language.as_str(), "" | "auto" | "und") {
+            return self.language == "en";
+        }
+        local.map_or_else(
+            || hushpen_core::language::reads_as_english(raw),
+            |model| model.english_text(raw, self.selected_text),
+        )
+    }
+
     pub(crate) fn profile(&self) -> Result<Profile, MobileError> {
         Profile::parse(&self.profile).ok_or_else(|| MobileError::invalid("unknown cleanup profile"))
     }
@@ -162,10 +175,21 @@ impl SystemCleanup {
         let tuned = tuned(&options, prompt)?;
         let local = lock(&self.local).clone();
         let _loaded = local.as_deref().map(LocalCleanup::stay_loaded);
-        let local = local.as_deref().map(|local| (local, local.watch()));
+        let local = local.as_deref().map(|local| {
+            let english = options.english(&raw, Some(local));
+            (local, local.watch(), english)
+        });
         let watch = self.cancels.watch();
         clean_pieces(&raw, &options, |piece| {
-            self.run(piece.to_owned(), CLEANUP_TIMEOUT, &tuned, watch, local)
+            let whole = options.selected_text;
+            self.run(
+                piece.to_owned(),
+                CLEANUP_TIMEOUT,
+                &tuned,
+                watch,
+                local,
+                whole,
+            )
         })
     }
 
@@ -182,12 +206,24 @@ impl SystemCleanup {
         let tuned = tuned(&options, prompt)?;
         let local = lock(&self.local).clone();
         let _loaded = local.as_deref().map(LocalCleanup::stay_loaded);
-        let local = local.as_deref().map(|local| (local, local.watch()));
+        let local = local
+            .as_deref()
+            .map(|local| (local, local.watch(), local.english_text(&raw, true)));
         let watch = self.cancels.watch();
         clean_parts(
             &raw,
-            |piece| self.run(piece.to_owned(), CLEANUP_TIMEOUT, &tuned, watch, local),
-            || watch.cancelled() || local.is_some_and(|(_, watch)| watch.cancelled()),
+            // A part is selected text too: it is cleaned whole or keeps its words.
+            |piece| {
+                self.run(
+                    piece.to_owned(),
+                    CLEANUP_TIMEOUT,
+                    &tuned,
+                    watch,
+                    local,
+                    true,
+                )
+            },
+            || watch.cancelled() || local.is_some_and(|(_, watch, _)| watch.cancelled()),
             parts.as_ref(),
         )
     }
@@ -237,12 +273,17 @@ impl SystemCleanup {
 impl SystemCleanup {
     fn clean_for(&self, raw: String, timeout: Duration) -> Result<CleanupResult, MobileError> {
         let local = lock(&self.local).clone();
+        let rule = rule_text(&raw)?;
+        let local = local
+            .as_deref()
+            .map(|local| (local, local.watch(), local.english_text(&raw, false)));
         self.run(
-            rule_text(&raw)?,
+            rule,
             timeout,
             &Tuned::built_in(Profile::General),
             self.cancels.watch(),
-            local.as_deref().map(|local| (local, local.watch())),
+            local,
+            false,
         )
     }
 
@@ -252,24 +293,29 @@ impl SystemCleanup {
         timeout: Duration,
         tuned: &Tuned,
         watch: Watch<'_>,
-        local: Option<(&LocalCleanup, Watch<'_>)>,
+        local: Option<(&LocalCleanup, Watch<'_>, bool)>,
+        whole: bool,
     ) -> Result<CleanupResult, MobileError> {
         if rule.len() > 1024 * 1024 {
             return Err(MobileError::invalid("cleanup text exceeds 1 MiB"));
         }
-        if let Some((editor, local_watch)) = local
-            && editor.prefers_editor(&rule, tuned)
+        if let Some((editor, local_watch, english)) = local
+            && editor.prefers_editor(tuned, english)
         {
-            return editor.run(rule, tuned, local_watch);
+            return editor.run(rule, tuned, local_watch, english, whole);
         }
         let ask = self.ask(watch, rule.clone(), tuned.prompt.clone());
-        Ok(match self.invoke(timeout, watch, ask) {
+        let answer = self.invoke(timeout, watch, ask);
+        if watch.cancelled() {
+            return Ok(result(rule, Outcome::Timeout));
+        }
+        Ok(match answer {
             Ok(Some(Ok(output))) => match guard::check(&rule, &output) {
                 Ok(text) => result(text, Outcome::Used),
                 Err(_) => result(rule, Outcome::GuardRejected),
             },
             Ok(None) => match local {
-                Some((local, watch)) => local.run(rule, tuned, watch)?,
+                Some((local, watch, english)) => local.run(rule, tuned, watch, english, whole)?,
                 None => result(rule, Outcome::Unavailable),
             },
             Ok(Some(Err(_))) => result(rule, Outcome::Error),
@@ -513,6 +559,7 @@ mod tests {
             spoken_punctuation: false,
             profile: "general".into(),
             selected_text: true,
+            language: String::new(),
         };
         let model = Arc::new(Loud(Mutex::new(None)));
         let system = SystemCleanup::new(Arc::clone(&model) as Arc<dyn SystemLlm>);
@@ -549,6 +596,7 @@ mod tests {
             spoken_punctuation,
             profile: profile.into(),
             selected_text: false,
+            language: String::new(),
         };
         let raw = " um hello comma there ";
         let text = |options| clean_text_with(raw.into(), None, options).unwrap().text;
@@ -627,6 +675,33 @@ mod tests {
         assert_eq!(cleanup.clean("hello there".into()).unwrap().outcome, "used");
     }
 
+    /// The cancel and the answer of a fast check can arrive in one wait, so the answer wins it.
+    #[test]
+    fn a_cancel_during_a_fast_check_is_a_timeout() {
+        #[derive(Default)]
+        struct Cancelling(Mutex<Option<Arc<SystemCleanup>>>);
+        impl SystemLlm for Cancelling {
+            fn available(&self) -> bool {
+                // Long enough for the caller to be waiting, and well within one wait.
+                std::thread::sleep(Duration::from_millis(20));
+                if let Some(cleanup) = lock(&self.0).take() {
+                    cleanup.cancel();
+                }
+                true
+            }
+            fn cleanup(&self, _: String, _: String) -> Result<String, MobileError> {
+                unreachable!("cancelled")
+            }
+        }
+        let model = Arc::new(Cancelling::default());
+        let cleanup = SystemCleanup::new(Arc::clone(&model) as Arc<dyn SystemLlm>);
+        *lock(&model.0) = Some(Arc::clone(&cleanup));
+        assert_eq!(
+            cleanup.clean("hello there".into()).unwrap().outcome,
+            "timeout"
+        );
+    }
+
     #[test]
     fn a_cancel_during_the_check_never_starts_the_system_model() {
         struct Checking(mpsc::Sender<()>, Arc<AtomicBool>);
@@ -675,6 +750,7 @@ mod tests {
             spoken_punctuation: false,
             profile: "general".into(),
             selected_text: false,
+            language: String::new(),
         };
         let running = Arc::clone(&cleanup);
         let job = std::thread::spawn(move || running.clean_with("hello there".into(), options));
@@ -704,6 +780,7 @@ mod tests {
             spoken_punctuation: true,
             profile: "email".into(),
             selected_text: false,
+            language: String::new(),
         };
         for prompt in [
             "Write like a pirate.".to_owned(),
