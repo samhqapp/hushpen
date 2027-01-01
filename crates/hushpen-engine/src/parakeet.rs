@@ -29,7 +29,10 @@ const MAX_SPAN: usize = 20 * SAMPLE_RATE;
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 unsafe extern "C" {
-    fn hushpen_ane_start(context: *mut ffi::parakeet_context) -> *mut ffi::parakeet_state;
+    fn hushpen_ane_start(
+        context: *mut ffi::parakeet_context,
+        path: *const std::ffi::c_char,
+    ) -> *mut ffi::parakeet_state;
     fn hushpen_ane_end(context: *mut ffi::parakeet_context);
 }
 
@@ -68,6 +71,8 @@ unsafe impl Send for Decoder {}
 
 /// One Parakeet model held in memory, with the speech detector that picks what it decodes.
 pub struct ParakeetEngine {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    model_path: std::path::PathBuf,
     context: NonNull<ffi::parakeet_context>,
     decoders: Vec<Decoder>,
     gpu: bool,
@@ -128,6 +133,8 @@ impl ParakeetEngine {
         // On the CPU, a second state would only compete for the same cores.
         let count = if gpu { GPU_DECODERS } else { 1 };
         let mut engine = Self {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            model_path: model.to_owned(),
             context,
             decoders: Vec::with_capacity(count),
             gpu,
@@ -416,8 +423,10 @@ impl AsrEngine for ParakeetEngine {
         // A live stream or file without a duration keeps the ordinary path.
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         if self.gpu && source.duration_ms().is_some_and(|ms| ms >= 300_000)
-            // SAFETY: exclusive access before the workers start.
-            && let Some(state) = NonNull::new(unsafe { hushpen_ane_start(self.context.as_ptr()) })
+            && let Some(bundle) = hushpen_store::parakeet_encoder::installed(&self.model_path)
+            && let Ok(path) = CString::new(bundle.as_os_str().as_encoded_bytes())
+            // SAFETY: exclusive access before workers start. The loader copies the path.
+            && let Some(state) = NonNull::new(unsafe { hushpen_ane_start(self.context.as_ptr(), path.as_ptr()) })
         {
             self.decoders.push(Decoder {
                 context: self.context,

@@ -10,6 +10,7 @@ pub mod history;
 pub mod log_file;
 pub mod meeting;
 pub mod model_files;
+pub mod parakeet_encoder;
 #[cfg(feature = "downloads")]
 pub mod net;
 pub mod note;
