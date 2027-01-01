@@ -11,6 +11,9 @@ use std::time::Instant;
 
 impl Manager {
     pub(super) fn event(&mut self, event: Event) {
+        if !matches!(event, Event::Pong | Event::Ready { .. }) {
+            self.model_progress = Instant::now();
+        }
         match event {
             Event::Ready { protocol, .. } if protocol != PROTOCOL_VERSION => {
                 self.down("protocol mismatch", Restart::Backoff);
@@ -44,6 +47,12 @@ impl Manager {
                 fraction,
                 audio_ms,
             } => {
+                if let Some(inflight) = self.inflight.get_mut(&job)
+                    && inflight.gpu_budget.is_some()
+                    && let Some(ms) = audio_ms
+                {
+                    inflight.gpu_budget = Some(super::deadlines::audio_budget(ms));
+                }
                 if let Some(inflight) = self.inflight.get(&job)
                     && inflight.cancel_deadline.is_none()
                     && let Some(progress) = &inflight.progress
@@ -179,20 +188,40 @@ impl Manager {
             ),
         );
         // A restart brings the dictation model back without anyone asking, when memory allows.
-        if self.unsent_loads.is_empty()
+        let retry_first = self
+            .pending
+            .front()
+            .and_then(|job| job.retry_sent)
+            .is_some_and(|sent| {
+                self.unsent_loads
+                    .front()
+                    .is_none_or(|load| sent < load.sent)
+            });
+        if (self.unsent_loads.is_empty() || retry_first)
             && let Some(spec) = self.current.clone()
         {
             self.held_back = self.reload_refusal(&spec);
             match &self.held_back {
                 Some(why) => self.log.write(Level::Warn, "RELOAD_HELD", why),
-                None => self.unsent_loads.push_back(LoadEntry {
+                None => self.send_load(LoadEntry {
                     spec,
+                    sent: now,
                     discarded: false,
                     reply: None,
                 }),
             }
         }
         while let Some(entry) = self.unsent_loads.pop_front() {
+            while self
+                .pending
+                .front()
+                .and_then(|job| job.retry_sent)
+                .is_some_and(|sent| sent < entry.sent)
+            {
+                if let Some(pending) = self.pending.pop_front() {
+                    self.send_job(pending.job, pending.work, pending.progress, pending.reply);
+                }
+            }
             self.send_load(entry);
         }
         while let Some(pending) = self.pending.pop_front() {

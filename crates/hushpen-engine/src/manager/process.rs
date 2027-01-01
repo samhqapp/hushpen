@@ -115,20 +115,28 @@ impl Manager {
         }
 
         let failure = Failure::new(error::ENGINE_CRASHED, reason);
-        let jobs: Vec<u64> = self.inflight.keys().copied().collect();
+        // A crash during warm-up precedes Loaded, so self.gpu can still be false.
+        let retry = fallback
+            && (self.gpu
+                || self
+                    .sent_loads
+                    .iter()
+                    .any(|load| load.spec.gpu && !load.discarded));
+        let mut jobs: Vec<u64> = self.inflight.keys().copied().collect();
+        jobs.sort_by_key(|job| self.inflight[job].sent);
         for job in jobs {
             let cancelled = self
                 .inflight
                 .get(&job)
                 .is_some_and(|inflight| inflight.cancel_deadline.is_some());
             // The CPU child starts as Fixed, so even a second crash cannot loop.
-            if fallback
-                && self.gpu
+            if retry
                 && !cancelled
                 && let Some(active) = self.inflight.remove(&job)
             {
                 self.pending.push_back(super::Pending {
                     job,
+                    retry_sent: Some(active.sent),
                     work: active.work,
                     progress: active.progress,
                     reply: active.reply,
@@ -144,7 +152,9 @@ impl Manager {
             self.finish(job, outcome, None);
         }
         for entry in self.sent_loads.drain(..) {
-            if let Some(reply) = entry.reply {
+            if retry && !entry.discarded {
+                self.unsent_loads.push_back(entry);
+            } else if let Some(reply) = entry.reply {
                 let _ = reply.send(Err(failure.clone()));
             }
         }

@@ -42,6 +42,7 @@ impl Manager {
             Cmd::Load { spec, reply } => {
                 let entry = LoadEntry {
                     spec,
+                    sent: Instant::now(),
                     discarded: false,
                     reply: Some(reply),
                 };
@@ -63,6 +64,7 @@ impl Manager {
                 } else {
                     self.pending.push_back(Pending {
                         job,
+                        retry_sent: None,
                         work,
                         progress,
                         reply,
@@ -85,8 +87,17 @@ impl Manager {
                     }
                 } else if let Some(inflight) = self.inflight.get_mut(&job)
                     && let Work::Live { finished, .. } = &mut inflight.work
+                    && !*finished
                 {
                     *finished = true;
+                    if self
+                        .running
+                        .as_ref()
+                        .is_some_and(|r| r.start == crate::gpu_pick::Start::Picked)
+                    {
+                        inflight.gpu_budget = super::deadlines::decode_budget(&inflight.work);
+                        self.model_progress = Instant::now();
+                    }
                     self.write(&Request::FinishLive { job });
                 }
             }
@@ -166,7 +177,7 @@ impl Manager {
         }
     }
 
-    pub(super) fn send_load(&mut self, entry: LoadEntry) {
+    pub(super) fn send_load(&mut self, mut entry: LoadEntry) {
         let request = Request::LoadModel {
             path: entry.spec.path.to_string_lossy().into_owned(),
             gpu: entry.spec.gpu,
@@ -174,6 +185,7 @@ impl Manager {
             idle_secs: entry.spec.idle.secs,
             idle_action: entry.spec.idle.action,
         };
+        entry.sent = Instant::now();
         self.sent_loads.push_back(entry);
         self.write(&request);
         self.publish();
@@ -254,9 +266,15 @@ impl Manager {
         if !self.spec.is_remote() && matches!(work, Work::Live { finished: true, .. }) {
             self.write(&Request::FinishLive { job });
         }
+        let gpu_budget = self
+            .running
+            .as_ref()
+            .filter(|r| r.start == crate::gpu_pick::Start::Picked)
+            .and_then(|_| super::deadlines::decode_budget(&work));
         self.inflight.insert(
             job,
             Inflight {
+                gpu_budget,
                 reply,
                 work,
                 progress,

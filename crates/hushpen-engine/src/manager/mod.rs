@@ -74,6 +74,7 @@ struct Running {
 
 struct LoadEntry {
     spec: LoadSpec,
+    sent: Instant,
     discarded: bool,
     /// `None` for the reload after a restart, which nobody waits for.
     reply: Option<Sender<Result<Loaded, Failure>>>,
@@ -81,6 +82,8 @@ struct LoadEntry {
 
 struct Pending {
     job: u64,
+    /// Preserve the order of jobs and model changes across a GPU failure.
+    retry_sent: Option<Instant>,
     work: Work,
     progress: Option<ProgressSink>,
     reply: Sender<JobOutcome>,
@@ -93,6 +96,7 @@ struct Inflight {
     reply: Sender<JobOutcome>,
     progress: Option<ProgressSink>,
     sent: Instant,
+    gpu_budget: Option<std::time::Duration>,
     cancel_deadline: Option<Instant>,
     model: String,
     threads: usize,
@@ -126,6 +130,8 @@ struct Manager {
     restarts: u32,
     /// A picked GPU failed. Stay on the CPU until the device changes.
     cpu_only: bool,
+    /// The model thread is serial. Pongs come from a different thread.
+    model_progress: Instant,
     /// Why the restart reload of `current` waits, until a load or an unload.
     held_back: Option<String>,
     stopped: bool,
@@ -157,6 +163,7 @@ impl Manager {
             gpu: false,
             restarts: 0,
             cpu_only: false,
+            model_progress: Instant::now(),
             held_back: None,
             stopped: setup.parked,
             parked: setup.parked,
