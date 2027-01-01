@@ -1,5 +1,6 @@
 //! What the onboarding gate lets through: no start while closed, the words of a practice
-//! dictation go to onboarding and nowhere else, and an open gate is the normal pipeline.
+//! dictation go to onboarding and into History but into no app, and an open gate is the normal
+//! pipeline.
 
 use super::testkit::*;
 use super::tests::hold_run;
@@ -37,7 +38,7 @@ fn a_closed_gate_refuses_every_start_and_opens_no_microphone(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn a_practice_dictation_goes_to_onboarding_and_leaves_no_trace(cx: &mut TestAppContext) {
+fn a_practice_dictation_goes_to_onboarding_and_into_history(cx: &mut TestAppContext) {
     let rig = rig(cx, &["base"], "base");
     set_gate(cx, &rig, KeyGate::Practice);
     put_on_clipboard(cx, "USER-CLIP");
@@ -55,13 +56,53 @@ fn a_practice_dictation_goes_to_onboarding_and_leaves_no_trace(cx: &mut TestAppC
         "the words are handed over once"
     );
     assert_eq!(clipboard(cx).as_deref(), Some("USER-CLIP"), "no copy");
-    assert_eq!(history_rows(&rig), 0, "a practice run saves no row");
-    assert!(session_wavs(&rig).is_empty(), "and keeps no audio");
-    assert!(kept_wavs(&rig).is_empty());
+    let rows = hushpen_store::history::page(&rig.storage.database, "", None, 50)
+        .unwrap()
+        .rows;
+    assert_eq!(rows.len(), 1, "it is saved like each other dictation");
+    assert_eq!(rows[0].final_text.as_deref(), Some("the quick brown fox"));
+    assert_eq!(rows[0].status, "completed");
+    assert_eq!(
+        rows[0].insert_outcome.as_deref(),
+        Some("none"),
+        "not pasted"
+    );
+    assert!(session_wavs(&rig).is_empty());
+    assert_eq!(kept_wavs(&rig).len(), 1, "with its recording");
     assert!(
         send_at(cx, &rig, 9_000, AppEvent::PasteLast).is_err(),
         "paste last has nothing to repeat"
     );
+}
+
+#[gpui_kit::test]
+fn a_practice_dictation_keeps_no_audio_when_history_keeps_none(cx: &mut TestAppContext) {
+    let rig = rig(cx, &["base"], "base");
+    rig.storage
+        .settings
+        .set("history.audioRetention", serde_json::json!("never"))
+        .unwrap();
+    set_gate(cx, &rig, KeyGate::Practice);
+    say(&rig, outcome_text("the quick brown fox", "en"));
+
+    hold_run(cx, &rig, 1_000);
+
+    assert_eq!(history_rows(&rig), 1);
+    assert!(session_wavs(&rig).is_empty());
+    assert!(kept_wavs(&rig).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_practice_dictation_with_no_words_saves_nothing(cx: &mut TestAppContext) {
+    let rig = rig(cx, &["base"], "base");
+    set_gate(cx, &rig, KeyGate::Practice);
+    say(&rig, outcome_text("", "en"));
+
+    hold_run(cx, &rig, 1_000);
+
+    assert_eq!(history_rows(&rig), 0);
+    assert!(session_wavs(&rig).is_empty());
+    assert!(kept_wavs(&rig).is_empty());
 }
 
 #[gpui_kit::test]
