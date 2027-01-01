@@ -41,7 +41,7 @@ pub use rows::{
     named_lines, notice_row, one_choice_row, press_row, row, short_row, slider_row,
     slider_with_reading, stacked_row, toggle_row,
 };
-pub use scope::{own_width, roomy, same_width};
+pub use scope::{own_width, roomy, same_width, short_sliders};
 pub use sheet::{Sheet, sheet, sheet_leaving};
 pub use tooltip::{covered, tooltip, tooltip_if_cut};
 pub use waiting::waiting;

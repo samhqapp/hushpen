@@ -302,7 +302,13 @@ pub fn swap_icon_button<F: Fn(&mut Window, &mut App) + 'static>(
     press: F,
 ) -> impl IntoElement + use<F> {
     let tones = [palette.label_secondary; 2];
-    let swap = swap_icon(&id, icons, tones, size::NAV_ICON, on);
+    let swap = swap_icon(
+        &id,
+        icons.map(|icon| icon.path()),
+        tones,
+        size::NAV_ICON,
+        on,
+    );
     icon_frame(palette, id, label.to_owned(), tooltip, focus, true, press).child(swap)
 }
 
@@ -310,7 +316,7 @@ pub fn swap_icon_button<F: Fn(&mut Window, &mut App) + 'static>(
 /// new one growing into place. `id` is the control the icon is in.
 pub fn swap_icon(
     id: &SharedString,
-    icons: [IconName; 2],
+    icons: [SharedString; 2],
     tones: [Rgba; 2],
     side: f32,
     on: bool,
@@ -321,14 +327,15 @@ pub fn swap_icon(
         if on { 1.0 } else { 0.0 },
         motion::FAST,
         move |at| {
+            let icons = &icons;
             // A settled frame draws only the icon of the state, as `icon_button` draws it.
-            let layer = move |index: usize, shown: f32| {
+            let layer = |index: usize, shown: f32| {
                 (shown > 0.0).then(|| {
                     let scale = SWAP_ICON_FROM + (1.0 - SWAP_ICON_FROM) * shown;
                     // A five-tap blur during the crossfade. Settled buttons draw a single glyph.
                     let glyph = move || {
                         svg()
-                            .path(icons[index].path())
+                            .path(icons[index].clone())
                             .size_full()
                             .text_color(tones[index])
                     };
@@ -553,7 +560,7 @@ pub(super) fn slider<F: Fn(f32, &mut App) + 'static>(
 ) -> impl IntoElement + use<F> {
     slider_frame(palette, slider, set)
         .flex_none()
-        .w(px(size::SLIDER_WIDTH + 2.0 * FOCUS_OUTSET))
+        .w(px(super::scope::slider_width() + 2.0 * FOCUS_OUTSET))
 }
 
 /// A [`Slider`] as wide as the room beside it, such as the time line of a read.

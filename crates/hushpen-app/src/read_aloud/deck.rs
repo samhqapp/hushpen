@@ -353,9 +353,12 @@ mod tests {
     #[test]
     fn the_length_is_estimated_from_the_parts_that_are_made() {
         assert_eq!(spoken(0).total_ms(1.0), 0);
-        let (some, all) = (spoken(2), spoken(usize::MAX));
+        // One whole part, and the first sound of the next one.
+        let (mut some, all) = (spoken(1), spoken(usize::MAX));
+        some.made(2, some.ends[0] + 10);
         let (guess, real) = (some.total_ms(1.0), all.total_ms(1.0));
         assert!(guess.abs_diff(real) < real / 3, "{guess} for {real}");
+        let some = spoken(1);
         assert_eq!(some.time_of(TEXT.len() - 1), None, "not made yet");
     }
 

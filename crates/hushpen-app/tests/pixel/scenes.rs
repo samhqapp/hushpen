@@ -1186,8 +1186,10 @@ impl Speaks {
     }
 
     fn speak(self, text: &str) -> Result<Pcm, SpeechError> {
-        while self == Speaks::Never {
-            std::thread::park();
+        if self == Speaks::Never {
+            loop {
+                std::thread::park();
+            }
         }
         Ok(Pcm {
             rate: hushpen_speech::SAMPLE_RATE,
@@ -2178,7 +2180,9 @@ fn talk(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, shot: Ta
             cx.run_until_parked();
             // A silent player stands where it is put: the middle of the read.
             click(cx, handle, "read.seek");
-            rest_pointer(cx, handle);
+            cx.update_window(handle, |_, window, cx| window.hover("read.reader", cx))
+                .expect("move the pointer");
+            cx.run_until_parked();
         }
         TalkShot::Starting => click(cx, handle, "read.play"),
         TalkShot::Models => click(cx, handle, "read.model"),

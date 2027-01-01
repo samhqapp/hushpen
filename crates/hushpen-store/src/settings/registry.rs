@@ -436,6 +436,7 @@ const VIEWS: &[&str] = &[
     "history",
     "notes",
     "files",
+    "talkback",
     "dictionary",
     "models",
     "devices",

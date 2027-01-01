@@ -289,6 +289,8 @@ pub mod size {
     /// A slider at the end of a row, and the reading of its value left of it, wide enough for
     /// `200%`, `2.00×`, `120 Hz`, and `+12 dB`.
     pub const SLIDER_WIDTH: f32 = 160.0;
+    /// The slider of a narrow card.
+    pub const SLIDER_SHORT_WIDTH: f32 = 112.0;
     pub const SLIDER_VALUE_WIDTH: f32 = 48.0;
     /// The widest a pop-up button grows before its text is cut.
     pub const POP_UP_MAX_WIDTH: f32 = 240.0;

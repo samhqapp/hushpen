@@ -3,6 +3,7 @@
 
 use super::panel::{model_pop_up, notice_rows, own_voices_row, speed_row, unavailable_row};
 use super::{ReadAloud, SKIP_MS, reader};
+use crate::assets::pill;
 use crate::history::playback::clock;
 use crate::hook;
 use crate::models::ModelState;
@@ -31,8 +32,8 @@ use hushpen_core::shortcut::Slot;
 
 const SCOPE: &str = "read";
 /// The voice card, and the narrower one of a small window.
-const SIDE: f32 = 320.0;
-const SIDE_SMALL: f32 = 296.0;
+const SIDE: f32 = 304.0;
+const SIDE_SMALL: f32 = 288.0;
 /// Under these widths of the page the card gets narrower, and the hint in the title bar goes.
 const ROOM_FOR_SIDE: f32 = 760.0;
 const ROOM_FOR_HINT: f32 = 800.0;
@@ -44,8 +45,10 @@ const VOICE_ROW: f32 = 44.0;
 const LISTEN: f32 = 28.0;
 const PLAY: f32 = 38.0;
 const SKIP_ICON: f32 = 22.0;
-/// The room of a time such as `12:34`, so the time line does not move with the numbers.
-const TIME: f32 = 40.0;
+/// The room of a time such as `2:34`, and of a longer one such as `12:34`, so the time line does
+/// not move with the numbers.
+const TIME: f32 = 30.0;
+const LONG_TIME: f32 = 40.0;
 
 fn id(name: &str) -> SharedString {
     hook::id(SCOPE, name)
@@ -323,6 +326,11 @@ fn player(palette: Palette, read: &Entity<ReadAloud>, width: f32, cx: &App) -> A
     let can_speak = me.unavailable().is_none() && has_text(me, cx);
     let can_move = time.made > 0;
     let one_line = width >= ROOM_FOR_ONE_LINE;
+    let room = if time.total < 10 * 60_000 {
+        TIME
+    } else {
+        LONG_TIME
+    };
     let clock_of = |name: &str, ms: u64| {
         let text = clock(ms);
         ui::value(palette)
@@ -330,14 +338,14 @@ fn player(palette: Palette, read: &Entity<ReadAloud>, width: f32, cx: &App) -> A
             .test_support()
             .aria_label(text.clone())
             .flex_none()
-            .min_w(px(TIME))
+            .min_w(px(room))
             .child(text)
     };
     let total = time.total.max(1);
     let elapsed = if soon {
         div()
             .flex_none()
-            .w(px(TIME))
+            .w(px(room))
             .child(ui::waiting(palette, id("starting")))
             .into_any_element()
     } else {
@@ -419,7 +427,7 @@ fn player(palette: Palette, read: &Entity<ReadAloud>, width: f32, cx: &App) -> A
         .px(px(size::ROW_PADDING));
     if one_line {
         bar.items_center()
-            .gap(px(space::LG))
+            .gap(px(space::MD))
             .h(px(66.0))
             .child(buttons)
             .child(way)
@@ -458,7 +466,7 @@ fn play(
     hook::mark_disabled(&button, !enabled);
     let icon = ui::swap_icon(
         &button,
-        [IconName::Play, IconName::Pause],
+        [pill::PLAY, pill::PAUSE].map(SharedString::from),
         [tone; 2],
         18.0,
         reading,
@@ -577,7 +585,7 @@ fn voice_card(
     let body = if read.read(cx).needs_model() && read.read(cx).models.is_some() {
         get_a_voice(palette, read, cx)
     } else {
-        voices(palette, read, settings, shortcuts, width, cx)
+        ui::short_sliders(|| voices(palette, read, settings, shortcuts, width, cx))
     };
     ui::group_frame(id("voice.card"), palette)
         .h_full()
@@ -640,7 +648,16 @@ fn lines(me: &ReadAloud) -> Vec<Line> {
     match me.model() {
         VoiceModel::Kokoro => {
             let (chosen, mixed) = (me.voice().id, me.blend().len());
-            by_grade(VOICES.iter())
+            let mut voices = by_grade(VOICES.iter());
+            // The best voice of each group leads, so the short list has women and men, American
+            // and British.
+            let mut seen = Vec::new();
+            voices.sort_by_cached_key(|voice| {
+                let again = seen.contains(&voice.group());
+                seen.push(voice.group());
+                again
+            });
+            voices
                 .into_iter()
                 .map(|voice| {
                     let mut line = line(chosen, voice.id, voice.name(), voice.group());
@@ -793,7 +810,7 @@ fn voice_row(
     } else {
         ui::swap_icon(
             &listen,
-            [IconName::Play, IconName::Square],
+            [IconName::Play, IconName::Square].map(|icon| icon.path()),
             [palette.label; 2],
             size::QUIET_ICON,
             sounding,

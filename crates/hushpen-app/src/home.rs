@@ -682,7 +682,7 @@ impl Home {
             .cursor_pointer()
             .child(ui::swap_icon(
                 &hook::indexed("home", "copy", index),
-                [IconName::Copy, IconName::Check],
+                [IconName::Copy, IconName::Check].map(|icon| icon.path()),
                 [palette.label, palette.success],
                 size::QUIET_ICON,
                 copied,

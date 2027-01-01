@@ -210,7 +210,8 @@ pub(super) fn render(read: &Entity<ReadAloud>, window: &mut Window, cx: &mut App
             None => 0,
         };
         let tone = HighlightStyle {
-            color: Some(palette.label_secondary.into()),
+            // A highlight mixes with the color under it, so the gray has to cover it.
+            color: Some(Hsla::from(palette.group).blend(palette.label_secondary.into())),
             ..HighlightStyle::default()
         };
         let words = SharedString::from(text[each.place.clone()].to_owned());
