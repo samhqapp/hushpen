@@ -66,14 +66,12 @@ impl Nano {
     }
 
     pub(super) fn tick(&self) -> Box<dyn FnMut()> {
-        let input = Arc::downgrade(&self.input);
+        let capture = Capture(Arc::downgrade(&self.input));
+        capture.signal(1);
         let mut last = Instant::now();
         Box::new(move || {
-            if last.elapsed() >= Duration::from_millis(200)
-                && let Some(pipe) = input.upgrade()
-                && let Ok(mut writer) = pipe.try_lock()
-            {
-                let _ = writer.write_all(&[0; 8]);
+            if last.elapsed() >= Duration::from_millis(200) {
+                capture.signal(0);
                 last = Instant::now();
             }
         })
@@ -122,6 +120,26 @@ impl Nano {
     pub(super) fn stop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+// Empty frames carry the microphone lifetime, including early returns and
+// cancellation. A stopped helper is handled by the next decode's retry.
+struct Capture(std::sync::Weak<Mutex<ChildStdin>>);
+
+impl Capture {
+    fn signal(&self, event: u8) {
+        if let Some(pipe) = self.0.upgrade()
+            && let Ok(mut writer) = pipe.try_lock()
+        {
+            let _ = writer.write_all(&[0, 0, 0, 0, event, 0, 0, 0]);
+        }
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        self.signal(2);
     }
 }
 
@@ -213,5 +231,26 @@ mod tests {
         let result = guarded(&mut child, &cancel, || output.read_exact(&mut [0]));
         assert!(result.is_err());
         assert!(!child.wait().unwrap().success());
+    }
+
+    #[test]
+    fn microphone_scope_ends_on_drop() {
+        let mut child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = Arc::new(Mutex::new(child.stdin.take().unwrap()));
+        let capture = Capture(Arc::downgrade(&input));
+        capture.signal(1);
+        capture.signal(0);
+        drop(capture);
+        drop(input);
+        let result = child.wait_with_output().unwrap();
+        assert_eq!(result.stdout.len(), 24);
+        assert_eq!(
+            [result.stdout[4], result.stdout[12], result.stdout[20]],
+            [1, 0, 2]
+        );
     }
 }

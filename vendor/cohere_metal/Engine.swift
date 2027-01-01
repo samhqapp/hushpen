@@ -50,6 +50,7 @@ public final class Engine: ChunkModel {
     let cfg: Model.Config
     /// Set when the encoder runs on the Neural Engine (Core ML) instead of the GPU.
     private let neural: NeuralEncoder?
+    var useNeural = false
     /// The Neural Engine path's two sets of chunk buffers, and the command queue the pipelined path makes mel on, so
     /// it never waits behind the decoder's command buffers.
     private var slots: [NeuralSlot] = []
@@ -106,7 +107,7 @@ public final class Engine: ChunkModel {
         guard encoder != .neuralEngine || cfg.encoder.dim == 768 else {
             throw EngineError.badModel("the Neural Engine encoder supports Nano only; use the GPU for the 2.15B model")
         }
-        neural = encoder == .neuralEngine ? try NeuralEncoder(folder: folder) : nil
+        neural = encoder == .neuralEngine ? (try? NeuralEncoder(folder: folder)) : nil
         detok = try Detokenizer(folder: folder)
 
         maxFrames = Int(Engine.maxClipSeconds * 16000) / cfg.mel.hop + 1
@@ -522,13 +523,14 @@ public final class Engine: ChunkModel {
     /// or a few minutes the first time on a Mac while macOS compiles it; until then clips run on the GPU encoder.
     /// Returns at once on the GPU encoder.
     public func waitForNeuralEngine() throws {
-        try neural?.wait()
+        guard let neural else { throw EngineError.badModel("no optional encoder") }
+        try neural.wait()
     }
 
     /// Transcribes 16 kHz mono samples in [-1, 1).
     public func transcribe(_ audio: [Float], mode: Mode = .clean, language: String = "en") throws -> (text: String, timing: Timing) {
         let chunks = chunks(audio)
-        if let neural, neural.ready, chunks.count > 1 { return try transcribePipelined(chunks, mode: mode, language: language) }
+        if useNeural, let neural, neural.ready, chunks.count > 1 { return try transcribePipelined(chunks, mode: mode, language: language) }
         return try transcribeChunks(chunks, mode: mode, language: language)
     }
 
@@ -556,18 +558,21 @@ public final class Engine: ChunkModel {
     /// One chunk's text, its timing, whether the decoder ran to its length cap without an end token, the
     /// tokens it wrote and, with `confidence`, the probability of each.
     /// `heads`: capture the CTC input and run the boundary head. CTC scoring waits for the decoded text.
-    /// They read two encoder blocks (8 and 18 on Nano, 8 and 24 on the 2.15B model), which only the GPU encoder has, so a chunk with heads always encodes on the GPU.
+    /// The Nano encoder supplies blocks 8 and 18 for word timing on either device.
     func readChunk(_ audio: ArraySlice<Float>, mode: Mode, language: String, heads: AlignmentHeads? = nil, confidence: Bool = false) throws
         -> (text: String, timing: Timing, hitCap: Bool, ids: [Int], probs: [Float]) {
         var timing = Timing()
         let (T, T1, T2, T3) = frames(audio.count)
         guard T >= 2 else { return ("", timing, false, [], []) }
-        if heads == nil, neural?.bucket(for: T) != nil {
+        if useNeural, neural?.bucket(for: T) != nil {
             // mel on the GPU, the encoder on the Neural Engine, then back to the GPU for everything after
             let slot = slots[0]
             let t0 = Date()
             guard let e = try encodeNeural(audio, slot, queue: gpu.queue, profiler: profiler) else { return ("", timing, false, [], []) }
-            let d = try decode(T3: T3, cross: slot.enc, mode: mode, language: language, confidence: confidence) { _ in }
+            try heads?.importResiduals(slot.coreml, rows: T3)
+            let d = try decode(T3: T3, cross: slot.enc, mode: mode, language: language, confidence: confidence) { pass in
+                heads?.encode(pass, T: T, T3: T3, mel: slot.mel, melStats: slot.stats)
+            }
             let crossKV = d.cb.gpuEndTime - d.cb.gpuStartTime
             timing.mel = e.copy
             timing.encoder = e.seconds - e.copy + crossKV

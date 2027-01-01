@@ -1,4 +1,5 @@
 import Foundation
+import CoreML
 import Metal
 
 /// The model's two word timestamp heads on the GPU, as transformers' `CohereAsrV2AlignmentHead` computes them: the word
@@ -95,8 +96,8 @@ final class AlignmentHeads {
         let D = model.config.encoder.dim, H = align.hidden
         func shared(_ n: Int) -> MTLBuffer { device.makeBuffer(length: max(n, 16), options: .storageModeShared)! }
         func priv(_ n: Int) -> MTLBuffer { device.makeBuffer(length: max(n, 16), options: .storageModePrivate)! }
-        h8 = priv(maxT3 * D * 2)
-        h18 = priv(maxT3 * D * 2)
+        h8 = shared(maxT3 * D * 2)
+        h18 = shared(maxT3 * D * 2)
         // A feasible path can use at most two labels per encoder frame (WordTimes splits once), plus blank.
         let maxClasses = 2 * maxT3 + 1
         ctcRows = shared(maxClasses * (D * 2 + 4))
@@ -119,6 +120,26 @@ final class AlignmentHeads {
             let o = "align.wb.\(i)."
             return Block(normW: model.offset(o + "norm.w"), normB: model.offset(o + "norm.b"), convW: model.offset(o + "conv.w"),
                          convB: model.offset(o + "conv.b"), pwW: model.offset(o + "pw.w"), pwB: model.offset(o + "pw.b"), dilation: d)
+        }
+    }
+
+    // Core ML returns channel-major residuals scaled by eight. The two
+    // alignment kernels consume frame-major, unscaled half precision rows.
+    func importResiduals(_ source: NeuralEncoder.Slot, rows: Int) throws {
+        for (array, target) in [(source.ctc, h8), (source.boundary, h18)] {
+            guard let array, array.dataType == .float16, array.shape.count == 4,
+                  array.shape[1].intValue == 768, array.shape[3].intValue >= rows,
+                  rows * 768 * 2 <= target.length else {
+                throw EngineError.badModel("missing Nano word timing output")
+            }
+            let channel = array.strides[1].intValue, frame = array.strides[3].intValue
+            let dst = target.contents().assumingMemoryBound(to: Float16.self)
+            array.withUnsafeBytes { bytes in
+                let src = bytes.bindMemory(to: Float16.self)
+                for i in 0..<rows {
+                    for j in 0..<768 { dst[i*768+j] = src[j*channel+i*frame] * 0.125 }
+                }
+            }
         }
     }
 
