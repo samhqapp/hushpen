@@ -397,6 +397,7 @@ fn check_scenes(scenes: &[Scene], appearance: Appearance) {
                     | Scene::ModelsBottom
                     // The sort header stays under the toolbar, and its card has an edge.
                     | Scene::ModelsHead
+                    | Scene::ModelsLongRecordings
                     | Scene::DevicesBottom
                     | Scene::Settings(
                         SettingsShot::Bottom | SettingsShot::Search | SettingsShot::NoMatch
