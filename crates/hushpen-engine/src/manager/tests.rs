@@ -36,6 +36,34 @@ fn gpu_manager() -> Manager {
 }
 
 #[test]
+fn late_gpu_pick_keeps_cpu_models_until_a_gpu_load() {
+    let mut manager = gpu_manager();
+    manager.running = Some(worker(Start::Early));
+    manager.gpu = false;
+    let mut next = LoadSpec {
+        path: "en-ru-uk.tzf.gz".into(),
+        gpu: true,
+        threads: 2,
+        idle: hushpen_core::idle::Idle::KEEP,
+        keep: true,
+    };
+    manager.current = Some(next.clone());
+    assert!(!manager.should_move_to_gpu(None));
+    assert!(!manager.should_move_to_gpu(Some(&next)));
+    next.path = "ggml-base-q5_1.bin".into();
+    next.gpu = false;
+    assert!(!manager.should_move_to_gpu(Some(&next)));
+    next.gpu = true;
+    assert!(manager.should_move_to_gpu(Some(&next)));
+    manager.current = Some(next);
+    assert!(manager.should_move_to_gpu(None));
+    manager.running = Some(worker(Start::Picked));
+    assert!(!manager.should_move_to_gpu(None));
+    manager.running = Some(worker(Start::Fixed));
+    assert!(!manager.should_move_to_gpu(None));
+}
+
+#[test]
 fn gpu_deadline_retries_even_with_pongs() {
     use std::time::Duration;
     let recording = tempfile::NamedTempFile::new().unwrap();

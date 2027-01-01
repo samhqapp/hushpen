@@ -43,7 +43,7 @@ hushpen-testhook = { path = "crates/hushpen-testhook" }
 # Crash reports that wait for Send (MIT, the owner's own crate).
 indiecrumb = { git = "https://github.com/samhqapp/samhq-telemetry-rs", tag = "v0.4.2", features = ["crash", "feedback", "usage", "ureq", "gpui"] }
 # The floating guide beside System Settings (MIT, the owner's own crate).
-sam-permissions = { git = "https://github.com/samhqapp/sam-permissions-rs", tag = "v0.1.2" }
+sam-permissions = { git = "https://github.com/samhqapp/sam-permissions-rs", rev = "f4bb9a11a7264c7c0d8a10f14ab65937f42d96b7" }
 
 # UI.
 gpui-pre = "=0.3.7"
