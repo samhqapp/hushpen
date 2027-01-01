@@ -64,7 +64,7 @@ def windows_memory(process):
     while kernel.VirtualQueryEx(handle, c.c_void_p(address), region, c.sizeof(region)):
         base, _, _, size, state, kind = region
         address = base + size
-        if kind != 0x40000 or state & 0xffffffff != 0x1000:
+        if kind & 0xffffffff != 0x40000 or state & 0xffffffff != 0x1000:
             continue  # MEM_MAPPED and MEM_COMMIT
         if not kernel.K32GetMappedFileNameW(handle, c.c_void_p(base), name, len(name)):
             continue
@@ -76,7 +76,21 @@ def windows_memory(process):
                 raise c.WinError(c.get_last_error())
             resident = sum(flags & 1 for flags in entries[1::2]) * 4096
             files[name.value] = files.get(name.value, 0) + resident
-    return counters[2], files, None
+    # WDDM reports process usage per adapter. A missing provider is not a zero.
+    command = (
+        "$ErrorActionPreference = 'Stop'; "
+        "$rows = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory "
+        f"-Filter \"Name LIKE 'pid_{process.pid}[_]%'\"; "
+        "if ($rows) { ($rows | Measure-Object -Property TotalCommitted -Sum).Sum.ToString('F0') }"
+    )
+    try:
+        gpu = int(subprocess.check_output(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+            timeout=10, stderr=subprocess.DEVNULL,
+        ))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        gpu = None
+    return counters[2], files, gpu
 
 
 def clip(source, folder, seconds):
