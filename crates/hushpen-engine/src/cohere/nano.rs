@@ -1,5 +1,5 @@
 //! One persistent, isolated Metal session. No transcript or audio touches disk.
-use super::{CancelFlag, EngineError, LoadOptions, Segment, Standard, parse};
+use super::{CancelFlag, EngineError, LoadOptions, Segment, parse};
 use std::ffi::CStr;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -37,10 +37,7 @@ pub(crate) struct Nano {
     pub(super) options: LoadOptions,
     helper: PathBuf,
     cache: PathBuf,
-    // Release ggml's Metal resources before waiting for a busy helper to exit.
-    pub(super) standby: Option<Standard>,
     session: Option<Session>,
-    live_standby: Arc<()>,
 }
 
 struct Session {
@@ -49,11 +46,6 @@ struct Session {
     output: Option<BufReader<ChildStdout>>,
     greeting: Option<std::thread::JoinHandle<io::Result<BufReader<ChildStdout>>>>,
 }
-
-// SAFETY: the C++ handle owns its context and result. Only the loader
-// touches it before transfer and the receiving engine has exclusive use.
-struct Loaded(Standard);
-unsafe impl Send for Loaded {}
 
 impl Nano {
     pub(super) fn load(path: &Path, options: LoadOptions) -> io::Result<Self> {
@@ -68,39 +60,14 @@ impl Nano {
             helper,
             cache,
             session: None,
-            standby: None,
-            live_standby: Arc::new(()),
         };
-        let cold = !engine.cache.is_file();
-        if cold {
-            // Compiling the standard Metal kernels can take longer than
-            // repacking Nano. Neither loader may hold up the other.
-            let (tx, rx) = mpsc::channel();
-            engine.start(Some(tx.clone()))?;
-            let path = path.to_owned();
-            std::thread::Builder::new()
-                .name("nano-standby".into())
-                .spawn(move || {
-                    if let Ok(model) = Standard::load(&path, options) {
-                        let _ = tx.send(Some(Loaded(model)));
-                    }
-                })?;
-            if let Ok(Some(Loaded(model))) = rx.recv_timeout(Duration::from_secs(60)) {
-                engine.standby = Some(model);
-                return Ok(engine);
-            }
-        } else {
-            engine.restart()?;
-        }
+        engine.restart()?;
+        // Only load a second model after the helper has exited.
         engine.session.as_mut().unwrap().ready(&CancelFlag::new())?;
         Ok(engine)
     }
 
     fn restart(&mut self) -> io::Result<()> {
-        self.start(None)
-    }
-
-    fn start(&mut self, notify: Option<mpsc::Sender<Option<Loaded>>>) -> io::Result<()> {
         self.stop();
         let mut child = Command::new(&self.helper)
             .arg(&self.path)
@@ -116,9 +83,6 @@ impl Nano {
             if &ready != b"ready\n" {
                 return Err(io::Error::other("invalid Nano greeting"));
             }
-            if let Some(tx) = notify {
-                let _ = tx.send(None);
-            }
             Ok(output)
         });
         self.session = Some(Session {
@@ -130,40 +94,18 @@ impl Nano {
         Ok(())
     }
 
-    fn preparing(&self) -> bool {
-        self.standby.is_some()
-            && self
-                .session
-                .as_ref()
-                .and_then(|s| s.greeting.as_ref())
-                .is_some_and(|g| !g.is_finished())
-    }
-
-    pub(super) fn use_standby(&mut self) -> bool {
-        if self.preparing() || Arc::strong_count(&self.live_standby) > 1 {
-            return true;
-        }
-        self.standby = None;
-        false
-    }
-
     pub(super) fn tick(&self) -> Box<dyn FnMut()> {
-        // The server holds this closure across all eager parts of a recording.
-        if self.preparing() {
-            let pin = self.live_standby.clone();
-            return Box::new(move || {
-                let _ = &pin;
-            });
-        }
         let Some(session) = &self.session else {
             return Box::new(|| {});
         };
-        let capture = Capture(Arc::downgrade(&session.input));
-        capture.signal(1);
+        let input = Arc::downgrade(&session.input);
         let mut last = Instant::now();
         Box::new(move || {
-            if last.elapsed() >= Duration::from_millis(200) {
-                capture.signal(0);
+            if last.elapsed() >= Duration::from_millis(200)
+                && let Some(pipe) = input.upgrade()
+                && let Ok(mut writer) = pipe.try_lock()
+            {
+                let _ = writer.write_all(&[0; 8]);
                 last = Instant::now();
             }
         })
@@ -259,26 +201,6 @@ impl Session {
             return Err(EngineError::Cancelled);
         }
         parse(&line, pcm.len())
-    }
-}
-
-// Empty frames carry the microphone lifetime, including early returns and
-// cancellation. A stopped helper is handled by the next decode's retry.
-struct Capture(std::sync::Weak<Mutex<ChildStdin>>);
-
-impl Capture {
-    fn signal(&self, event: u8) {
-        if let Some(pipe) = self.0.upgrade()
-            && let Ok(mut writer) = pipe.try_lock()
-        {
-            let _ = writer.write_all(&[0, 0, 0, 0, event, 0, 0, 0]);
-        }
-    }
-}
-
-impl Drop for Capture {
-    fn drop(&mut self) {
-        self.signal(2);
     }
 }
 
@@ -406,9 +328,7 @@ fi
                 gpu: true,
                 threads: 1,
             },
-            standby: None,
             session: None,
-            live_standby: Arc::new(()),
         };
         engine.restart().unwrap();
         engine
@@ -446,55 +366,5 @@ fi
         let result = guarded(&mut child, &cancel, || output.read_exact(&mut [0]));
         assert!(result.is_err());
         assert!(!child.wait().unwrap().success());
-    }
-
-    #[test]
-    fn ready_helper_does_not_wait_for_standby() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ready.sh");
-        std::fs::write(&path, "echo ready\nread -r request\n").unwrap();
-        let mut engine = Nano {
-            path,
-            helper: "/bin/sh".into(),
-            cache: dir.path().join("cache"),
-            options: LoadOptions {
-                gpu: true,
-                threads: 1,
-            },
-            standby: None,
-            session: None,
-            live_standby: Arc::new(()),
-        };
-        let (tx, rx) = mpsc::channel();
-        engine.start(Some(tx.clone())).unwrap();
-        assert!(matches!(rx.recv_timeout(Duration::from_secs(2)), Ok(None)));
-        engine
-            .session
-            .as_mut()
-            .unwrap()
-            .ready(&CancelFlag::new())
-            .unwrap();
-        assert!(!engine.use_standby());
-    }
-
-    #[test]
-    fn microphone_scope_ends_on_drop() {
-        let mut child = Command::new("/bin/cat")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let input = Arc::new(Mutex::new(child.stdin.take().unwrap()));
-        let capture = Capture(Arc::downgrade(&input));
-        capture.signal(1);
-        capture.signal(0);
-        drop(capture);
-        drop(input);
-        let result = child.wait_with_output().unwrap();
-        assert_eq!(result.stdout.len(), 24);
-        assert_eq!(
-            [result.stdout[4], result.stdout[12], result.stdout[20]],
-            [1, 0, 2]
-        );
     }
 }

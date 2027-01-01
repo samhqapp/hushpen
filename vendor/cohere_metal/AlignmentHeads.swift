@@ -1,12 +1,10 @@
 import Foundation
-import CoreML
 import Metal
 
 /// The model's two word timestamp heads on the GPU, as transformers' `CohereAsrV2AlignmentHead` computes them: the word
 /// timestamp (CTC) head on the output of encoder block 8, per encoder frame (80 ms), and the word boundary head on block
 /// 18 (Nano) or 24 (2.15B) and the log-mel features, per spectrogram frame (10 ms). They read the encoder pass that
-/// transcribes, so they cost only their own small multiplies. Made the first time timestamps are asked for; until then
-/// nothing here exists.
+/// transcribes, so they cost only their own small multiplies.
 final class AlignmentHeads {
     struct Config: Decodable {
         let ctc_layer, boundary_layer, classes, blank, hidden, kernel, subsampling, window, min_duration: Int
@@ -39,7 +37,13 @@ final class AlignmentHeads {
     private let blocks: [Block]
     private let ctcW, ctcB, encW, encB, sub, melW, melB, clsW, clsB: Int
 
-    init(gpu: GPU, model: Model) throws {
+    func retainWorkspace(_ state: MTLPurgeableState) {
+        for buffer in [h8, h18, encProj, g, gh, ctcRows, logits] {
+            buffer.setPurgeableState(state)
+        }
+    }
+
+    init(gpu: GPU, model: Model, scratch: (MTLBuffer, MTLBuffer)? = nil) throws {
         guard model.config.encoder.dim == 768 || model.config.encoder.dim == 1280 else {
             throw EngineError.badModel("word timestamps and forced alignment expect encoder.dim 768 or 1280")
         }
@@ -99,20 +103,26 @@ final class AlignmentHeads {
         let maxT3 = (maxFrames + 7) / 8 + 1
         let D = model.config.encoder.dim, H = align.hidden
         func shared(_ n: Int) -> MTLBuffer { device.makeBuffer(length: max(n, 16), options: .storageModeShared)! }
-        func priv(_ n: Int) -> MTLBuffer { device.makeBuffer(length: max(n, 16), options: .storageModePrivate)! }
         h8 = shared(maxT3 * D * 2)
         h18 = shared(maxT3 * D * 2)
         // A feasible path can use at most two labels per encoder frame (WordTimes splits once), plus blank.
         let maxClasses = 2 * maxT3 + 1
         ctcRows = shared(maxClasses * (D * 2 + 4))
         logits = shared(maxT3 * maxClasses * 4)
-        encProj = priv(maxT3 * H * 4)
-        hb = priv(maxFrames * H * 4)
-        cols = priv(maxFrames * H * align.kernel * 2)
-        g = priv(maxFrames * H * 4)
-        gh = priv(maxFrames * H * 2)
-        partial = priv((maxFrames * H + 4095) / 4096 * 16)
-        stats = priv(16)
+        encProj = shared(maxT3 * H * 4)
+        // Boundary scoring runs after subsampling and before cross-attention.
+        let rowBytes = maxFrames * H
+        if let (a, b) = scratch, a.length >= rowBytes * align.kernel * 2, b.length >= rowBytes * 4 {
+            cols = a
+            hb = b
+        } else {
+            cols = shared(rowBytes * align.kernel * 2)
+            hb = shared(rowBytes * 4)
+        }
+        g = shared(maxFrames * H * 4)
+        gh = shared(maxFrames * H * 2)
+        partial = shared((maxFrames * H + 4095) / 4096 * 16)
+        stats = shared(16)
         bounds = shared(maxFrames * 8)
 
         ctcW = model.offset("align.ctc.w"); ctcB = model.offset("align.ctc.b")
@@ -124,26 +134,6 @@ final class AlignmentHeads {
             let o = "align.wb.\(i)."
             return Block(normW: model.offset(o + "norm.w"), normB: model.offset(o + "norm.b"), convW: model.offset(o + "conv.w"),
                          convB: model.offset(o + "conv.b"), pwW: model.offset(o + "pw.w"), pwB: model.offset(o + "pw.b"), dilation: d)
-        }
-    }
-
-    // Core ML returns channel-major residuals scaled by eight. The two
-    // alignment kernels consume frame-major, unscaled half precision rows.
-    func importResiduals(_ source: NeuralEncoder.Slot, rows: Int) throws {
-        for (array, target) in [(source.ctc, h8), (source.boundary, h18)] {
-            guard let array, array.dataType == .float16, array.shape.count == 4,
-                  array.shape[1].intValue == 768, array.shape[3].intValue >= rows,
-                  rows * 768 * 2 <= target.length else {
-                throw EngineError.badModel("missing Nano word timing output")
-            }
-            let channel = array.strides[1].intValue, frame = array.strides[3].intValue
-            let dst = target.contents().assumingMemoryBound(to: Float16.self)
-            array.withUnsafeBytes { bytes in
-                let src = bytes.bindMemory(to: Float16.self)
-                for i in 0..<rows {
-                    for j in 0..<768 { dst[i*768+j] = src[j*channel+i*frame] * 0.125 }
-                }
-            }
         }
     }
 

@@ -3,36 +3,53 @@ import CryptoKit
 import Foundation
 import Metal
 
-// Serialize the two large cache writes without blocking the first decode.
-let packedWrite = DispatchGroup()
-
 // Only the catalog revision has this tensor directory and these tokenizer IDs.
 // Check the entire file before using its fixed offsets or interpreting any shape.
-func loadWeights(_ url: URL, _ entries: [String: Model.Entry], _ buffer: MTLBuffer, _ length: Int) throws {
-    let output = buffer.contents()
-    profileLoad("weights start")
-    let data = try Data(contentsOf: url, options: .alwaysMapped)
-    guard data.count == 504498240,
-          SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() ==
+private func verifiedDirectory(_ file: FileHandle) throws -> Data {
+    guard try file.seekToEnd() == 504498240 else { throw EngineError.badModel("unknown Nano GGUF") }
+    try file.seek(toOffset: 0)
+    var digest = SHA256()
+    let directory = try file.read(upToCount: 2 << 20) ?? Data()
+    guard directory.count == 2 << 20 else { throw EngineError.badModel("missing Nano directory") }
+    digest.update(data: directory)
+    var block = [UInt8](repeating: 0, count: 1 << 20)
+    try block.withUnsafeMutableBytes { bytes in
+        while true {
+            let count = read(file.fileDescriptor, bytes.baseAddress!, bytes.count)
+            guard count >= 0 else { throw EngineError.badModel("cannot read Nano weights") }
+            if count == 0 { break }
+            digest.update(bufferPointer: UnsafeRawBufferPointer(start: bytes.baseAddress, count: count))
+        }
+    }
+    guard digest.finalize().map({ String(format: "%02x", $0) }).joined() ==
           "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037"
     else { throw EngineError.badModel("unknown Nano GGUF") }
     profileLoad("GGUF verified")
+    return directory
+}
 
+func loadWeights(_ url: URL, _ entries: [String: Model.Entry], _ buffer: MTLBuffer, _ length: Int) throws {
+    let output = buffer.contents()
+    profileLoad("weights start")
+    let source = try FileHandle(forReadingFrom: url)
+    defer { try? source.close() }
+    let directory = try verifiedDirectory(source)
     let cache = URL(fileURLWithPath: CommandLine.arguments[2])
-    let packed = Data(bytesNoCopy: output, count: length, deallocator: .none)
-    if let saved = try? Data(contentsOf: cache, options: .alwaysMapped), saved.count == length + 32 {
-        saved.copyBytes(to: output.assumingMemoryBound(to: UInt8.self), count: length)
-        if saved.suffix(32).elementsEqual(SHA256.hash(data: packed)) {
+    if let file = fopen(cache.path, "rb") {
+        defer { fclose(file) }
+        if fread(output, 1, length + 32, file) == length + 32, fgetc(file) == EOF,
+           ferror(file) == 0,
+           UnsafeRawBufferPointer(start: output + length, count: 32).elementsEqual(
+            SHA256.hash(data: Data(bytesNoCopy: output, count: length, deallocator: .none))) {
             profileLoad("cache verified")
             return
         }
+        memset(output, 0, length)
     }
-    try repack(data, entries, output)
+    try repack(source, directory, entries, output)
     profileLoad("repacked")
     // Keep the shared buffer alive while saving. Inference only reads these weights.
-    packedWrite.enter()
     DispatchQueue.global(qos: .utility).async {
-        defer { packedWrite.leave() }
         withExtendedLifetime(buffer) { saveWeights(cache, buffer.contents(), length) }
     }
 }
@@ -64,7 +81,7 @@ private func saveWeights(_ cache: URL, _ output: UnsafeMutableRawPointer, _ leng
     profileLoad("cache written")
 }
 
-private func repack(_ data: Data, _ entries: [String: Model.Entry], _ output: UnsafeMutableRawPointer) throws {
+private func repack(_ source: FileHandle, _ data: Data, _ entries: [String: Model.Entry], _ output: UnsafeMutableRawPointer) throws {
     try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
         var pos = data.range(of: Data("fe.mel_fb".utf8))!.lowerBound - 8
         func read<T>(_ type: T.Type) -> Int where T: FixedWidthInteger {
@@ -81,9 +98,14 @@ private func repack(_ data: Data, _ entries: [String: Model.Entry], _ output: Un
             tensors[name] = (size, read(UInt32.self), read(UInt64.self))
         }
         let start = (pos + 31) & ~31
-        func tensor(_ name: String) -> [Float] {
+        func tensor(_ name: String) throws -> [Float] {
             let (count, type, offset) = tensors[name]!
-            let src = bytes.baseAddress! + start + offset
+            let size = type == 0 ? count * 4 : type == 1 ? count * 2 : count / 32 * 34
+            let src = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16)
+            defer { src.deallocate() }
+            guard pread(source.fileDescriptor, src, size, off_t(start + offset)) == size else {
+                throw EngineError.badModel("incomplete Nano tensor")
+            }
             if type == 0 {
                 return Array(UnsafeBufferPointer(start: src.assumingMemoryBound(to: Float.self), count: count))
             }
@@ -146,13 +168,13 @@ private func repack(_ data: Data, _ entries: [String: Model.Entry], _ output: Un
             default: preconditionFailure("unexpected Nano tensor format")
             }
         }
-        func copy(_ dst: String, _ src: String) { put(dst, tensor(src)) }
-        func pair(_ dst: String, _ src: String) {
-            copy(dst + ".w", src + ".weight")
-            copy(dst + ".b", src + ".bias")
+        func copy(_ dst: String, _ src: String) throws { put(dst, try tensor(src)) }
+        func pair(_ dst: String, _ src: String) throws {
+            try copy(dst + ".w", src + ".weight")
+            try copy(dst + ".b", src + ".bias")
         }
-        func transpose(_ name: String, _ width: Int, _ depth: Int) -> [Float] {
-            let src = tensor(name)
+        func transpose(_ name: String, _ width: Int, _ depth: Int) throws -> [Float] {
+            let src = try tensor(name)
             var out = src
             for i in src.indices {
                 let k = i % (width * depth)
@@ -160,32 +182,32 @@ private func repack(_ data: Data, _ entries: [String: Model.Entry], _ output: Un
             }
             return out
         }
-        copy("mel.filters", "fe.mel_fb")
-        copy("mel.window", "fe.window")
+        try copy("mel.filters", "fe.mel_fb")
+        try copy("mel.window", "fe.window")
         for (i, name) in [(0,"conv0"), (2,"dw1"), (3,"pw1"), (5,"dw2"), (6,"pw2")] {
-            pair("sub."+name, "enc.pre.conv.\(i)")
+            try pair("sub."+name, "enc.pre.conv.\(i)")
         }
-        put("sub.out.w", transpose("enc.pre.out.weight", 256, 16))
-        copy("sub.out.b", "enc.pre.out.bias")
+        put("sub.out.w", try transpose("enc.pre.out.weight", 256, 16))
+        try copy("sub.out.b", "enc.pre.out.bias")
         for i in 0..<24 {
             let d = "enc.\(i).", s = "enc.blk.\(i)."
             for j in 1...2 {
                 let ff = "ff\(j)."
-                copy(d+"norm_feed_forward\(j)", s+ff+"norm.weight")
+                try copy(d+"norm_feed_forward\(j)", s+ff+"norm.weight")
                 for (suffix, key) in [("w","weight"), ("b","bias")] {
-                    put(d+ff+"gu."+suffix, tensor(s+ff+"gate."+key) + tensor(s+ff+"up."+key))
+                    put(d+ff+"gu."+suffix, try tensor(s+ff+"gate."+key) + tensor(s+ff+"up."+key))
                 }
-                pair(d+ff+"down", s+ff+"down")
+                try pair(d+ff+"down", s+ff+"down")
             }
-            copy(d+"norm_self_att", s+"attn.norm.weight")
-            put(d+"attn.qkv.w", ["q","k","v"].flatMap { tensor(s+"attn."+$0+".weight") })
-            pair(d+"attn.o", s+"attn.out")
-            for k in ["q","k"] { copy(d+"attn."+k+"n", s+"attn."+k+"_norm.weight") }
-            copy(d+"norm_conv", s+"conv.norm.weight")
-            for k in ["pw1","pw2"] { pair(d+"conv."+k, s+"conv."+k) }
-            var w = tensor(s+"conv.dw.weight"), b = tensor(s+"conv.dw.bias")
-            let gamma = tensor(s+"conv.bn.weight"), beta = tensor(s+"conv.bn.bias")
-            let mean = tensor(s+"conv.bn.mean"), variance = tensor(s+"conv.bn.var")
+            try copy(d+"norm_self_att", s+"attn.norm.weight")
+            put(d+"attn.qkv.w", try ["q","k","v"].flatMap { try tensor(s+"attn."+$0+".weight") })
+            try pair(d+"attn.o", s+"attn.out")
+            for k in ["q","k"] { try copy(d+"attn."+k+"n", s+"attn."+k+"_norm.weight") }
+            try copy(d+"norm_conv", s+"conv.norm.weight")
+            for k in ["pw1","pw2"] { try pair(d+"conv."+k, s+"conv."+k) }
+            var w = try tensor(s+"conv.dw.weight"), b = try tensor(s+"conv.dw.bias")
+            let gamma = try tensor(s+"conv.bn.weight"), beta = try tensor(s+"conv.bn.bias")
+            let mean = try tensor(s+"conv.bn.mean"), variance = try tensor(s+"conv.bn.var")
             for c in b.indices {
                 let scale = gamma[c] / sqrt(variance[c] + 1e-5)
                 b[c] = (b[c] - mean[c])*scale + beta[c]
@@ -194,42 +216,43 @@ private func repack(_ data: Data, _ entries: [String: Model.Entry], _ output: Un
             put(d+"conv.dw.w", w)
             put(d+"conv.dw.b", b)
         }
-        copy("enc.out_norm", "enc.out_norm.weight")
-        let bridge = tensor("enc.bridge.weight")
-        copy("dec.embed", "dec.emb.weight")
-        copy("dec.head.w", "dec.emb.weight")
+        try copy("enc.out_norm", "enc.out_norm.weight")
+        let bridge = try tensor("enc.bridge.weight")
+        let embedding = try tensor("dec.emb.weight")
+        put("dec.embed", embedding)
+        put("dec.head.w", embedding)
         for i in 0..<4 {
             let d = "dec.\(i).", s = "dec.blk.\(i)."
-            let kv = tensor(s+"cross_k.weight") + tensor(s+"cross_v.weight")
+            let kv = try tensor(s+"cross_k.weight") + tensor(s+"cross_v.weight")
             var projected = [Float](repeating: 0, count: 2048*768)
             vDSP_mmul(kv, 1, bridge, 1, &projected, 1, 2048, 768, 1024)
             put(d+"cross.kv.w", projected)
-            put(d+"self.qkv.w", ["q","k","v"].flatMap { tensor(s+"attn_"+$0+".weight") })
-            copy(d+"cross.q.w", s+"cross_q.weight")
+            put(d+"self.qkv.w", try ["q","k","v"].flatMap { try tensor(s+"attn_"+$0+".weight") })
+            try copy(d+"cross.q.w", s+"cross_q.weight")
             for (dst,src) in [("self.","attn_"),("cross.","cross_")] {
-                copy(d+dst+"o.w", s+src+"o.weight")
-                for k in ["q","k"] { copy(d+dst+k+"n", s+src+k+"_norm.weight") }
+                try copy(d+dst+"o.w", s+src+"o.weight")
+                for k in ["q","k"] { try copy(d+dst+k+"n", s+src+k+"_norm.weight") }
             }
-            put(d+"mlp.gu.w", tensor(s+"ffn_gate.weight") + tensor(s+"ffn_up.weight"))
-            copy(d+"mlp.down.w", s+"ffn_down.weight")
-            copy(d+"input_layernorm", s+"attn_norm.weight")
-            copy(d+"post_attention_layernorm", s+"cross_norm.weight")
-            copy(d+"final_layernorm", s+"ffn_norm.weight")
+            put(d+"mlp.gu.w", try tensor(s+"ffn_gate.weight") + tensor(s+"ffn_up.weight"))
+            try copy(d+"mlp.down.w", s+"ffn_down.weight")
+            try copy(d+"input_layernorm", s+"attn_norm.weight")
+            try copy(d+"post_attention_layernorm", s+"cross_norm.weight")
+            try copy(d+"final_layernorm", s+"ffn_norm.weight")
         }
-        copy("dec.norm", "dec.out_norm.weight")
-        pair("align.ctc", "ctc")
-        pair("align.proj.enc", "wb.enc_proj")
-        copy("align.proj.sub", "wb.sub")
-        put("align.proj.mel.w", transpose("wb.mel_proj.weight", 128, 5))
-        copy("align.proj.mel.b", "wb.mel_proj.bias")
+        try copy("dec.norm", "dec.out_norm.weight")
+        try pair("align.ctc", "ctc")
+        try pair("align.proj.enc", "wb.enc_proj")
+        try copy("align.proj.sub", "wb.sub")
+        put("align.proj.mel.w", try transpose("wb.mel_proj.weight", 128, 5))
+        try copy("align.proj.mel.b", "wb.mel_proj.bias")
         for i in 0..<4 {
             let d = "align.wb.\(i).", s = "wb.blk.\(i)."
-            pair(d+"norm", s+"norm")
-            pair(d+"pw", s+"pw")
-            put(d+"conv.w", transpose(s+"conv.weight", 256, 5))
-            copy(d+"conv.b", s+"conv.bias")
+            try pair(d+"norm", s+"norm")
+            try pair(d+"pw", s+"pw")
+            put(d+"conv.w", try transpose(s+"conv.weight", 256, 5))
+            try copy(d+"conv.b", s+"conv.bias")
         }
-        pair("align.cls", "wb.out")
+        try pair("align.cls", "wb.out")
         guard remaining.isEmpty else { throw EngineError.badModel("incomplete Nano weights") }
     }
 }

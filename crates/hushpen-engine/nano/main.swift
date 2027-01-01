@@ -48,19 +48,33 @@ guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.apple9
       ["Apple M3","Apple M4","Apple M5"].contains(where: { device.name == $0 || device.name.hasPrefix($0+" ") })
 else { exit(2) }
 
-let model = URL(fileURLWithPath: CommandLine.arguments[1])
-let session = try NanoSession(model: model, device: device)
+let engine = try autoreleasepool {
+    let engine = try Engine(folder: URL(fileURLWithPath: CommandLine.arguments[1]))
+    try engine.keepWarm()
+    return engine
+}
+malloc_zone_pressure_relief(nil, 0)
+profileLoad("gpu bytes \(device.currentAllocatedSize)")
 profileLoad("ready")
 let output = FileHandle.standardOutput
+// Keep the pipe as the only source of unread frames when checking for idle time.
+setbuf(stdin, nil)
 try output.write(contentsOf: Data("ready\n".utf8))
 while true {
     try autoreleasepool {
+        var input = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+        let idle = poll(&input, 1, 2000) == 0
+        if idle {
+            engine.retainWorkspace(false)
+            malloc_zone_pressure_relief(nil, 0)
+        }
         var header = [UInt8](repeating: 0, count: 8)
         guard fread(&header, 1, 8, stdin) == 8 else { exit(0) }
+        if idle { engine.retainWorkspace(true) }
         let count = Int(header.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) })
         guard count <= 16000*130 else { exit(3) }
         if count == 0 {
-            try session.microphone(header[4])
+            try engine.keepWarm()
             return
         }
         let language = String(decoding: header.dropFirst(4).prefix(while: { $0 != 0 }), as: UTF8.self)
@@ -69,7 +83,7 @@ while true {
             guard fread(buf.baseAddress!, 4, count, stdin) == count else { exit(4) }
         }
         guard pcm.allSatisfy(\.isFinite) else { exit(5) }
-        let result = try session.transcribe(pcm, language)
+        let result = try engine.transcribe(pcm, mode: .verbatim, language: language, timestamps: true)
         let words: [[String: Any]] = result.words.map { [($0.wholeChunk ? "chunk" : "word"): $0.text, "start": $0.start, "end": $0.end] }
         let compact = WordTimes.isTimedByToken(result.text, language: language)
         var response = try JSONSerialization.data(withJSONObject: ["text": result.text, "words": words, "compact": compact])

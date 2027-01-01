@@ -50,8 +50,6 @@ public final class Engine: ChunkModel {
     let cfg: Model.Config
     /// Set when the encoder runs on the Neural Engine (Core ML) instead of the GPU.
     private let neural: NeuralEncoder?
-    var useNeural = false
-    var neuralReady: Bool { neural?.ready == true }
     /// The Neural Engine path's two sets of chunk buffers, and the command queue the pipelined path makes mel on, so
     /// it never waits behind the decoder's command buffers.
     private var slots: [NeuralSlot] = []
@@ -85,7 +83,7 @@ public final class Engine: ChunkModel {
     }
     var dec: DecoderRefs!
     var encRefs: EncoderRefs!
-    /// The word timestamp heads and their tokenizer, made the first time timestamps are asked for (Engine+Timestamps.swift).
+    /// The word timestamp heads and their tokenizer.
     var alignment: (heads: AlignmentHeads, tokenizer: AlignmentTokenizer)?
     /// Lazy research state for word-gated micro-beam search (--beam, OFF by default).
     var beamState: BeamState?
@@ -108,7 +106,7 @@ public final class Engine: ChunkModel {
         guard encoder != .neuralEngine || cfg.encoder.dim == 768 else {
             throw EngineError.badModel("the Neural Engine encoder supports Nano only; use the GPU for the 2.15B model")
         }
-        neural = encoder == .neuralEngine ? NeuralEncoder(model: model) : nil
+        neural = encoder == .neuralEngine ? try NeuralEncoder(folder: folder) : nil
         detok = try Detokenizer(folder: folder)
 
         maxFrames = Int(Engine.maxClipSeconds * 16000) / cfg.mel.hop + 1
@@ -119,7 +117,6 @@ public final class Engine: ChunkModel {
         let D = cfg.encoder.dim, F = cfg.encoder.ffn, DD = cfg.decoder.dim, L = cfg.decoder.layers
         let device = gpu.device
         func b(_ n: Int) -> MTLBuffer { device.makeBuffer(length: max(n, 16), options: .storageModeShared)! }
-        func bp(_ n: Int) -> MTLBuffer { device.makeBuffer(length: max(n, 16), options: .storageModePrivate)! }
         audioBuf = b(Int(Engine.maxClipSeconds * 16000 + 16000) * 4)
         melBuf = b(maxFrames * 128 * 4)
         melStats = b(128 * 8)
@@ -166,15 +163,15 @@ public final class Engine: ChunkModel {
         let crossBytes = L * maxT3 * 2 * DD * 2
         let cacheBytes = L * cfg.decoder.kv_heads * maxLen * cfg.decoder.head_dim * 2
         let tileBytes = (Self.subTileRows * 2 + 1) * 64 * 256 * 2
-        sub0 = bp(max(tileBytes, sub1Bytes, crossBytes, cacheBytes))
-        sub1 = bp(max(sub1Bytes, sub2Bytes, maxT3 * D * 4, crossBytes))
+        sub0 = b(max(tileBytes, sub1Bytes, crossBytes, cacheBytes))
+        sub1 = b(max(sub1Bytes, sub2Bytes, maxT3 * D * 4, crossBytes))
         sub1p = sub0
         sub2 = sub1
-        sub2p = bp(max(sub2Bytes, maxT3 * max(F, 3 * D) * 2, cacheBytes))
+        sub2p = b(max(sub2Bytes, maxT3 * max(F, 3 * D) * 2, cacheBytes))
 
         // Each block keeps the residual in x and alternates its intermediates between xn and h.
         x = sub1
-        xn = bp(maxT3 * D * 2)
+        xn = b(maxT3 * D * 2)
         h = sub2p
         qkv = h
         ah = xn
@@ -193,12 +190,12 @@ public final class Engine: ChunkModel {
         }
         crossKNW = cknW
         let R = Engine.maxRows
-        xd = bp(R * DD * 4)
-        dqkv = bp(R * (cfg.decoder.heads + 2 * cfg.decoder.kv_heads) * cfg.decoder.head_dim * 2)
-        dah = bp(R * DD * 2)
-        dq = bp(R * DD * 2)
-        dh = bp(R * cfg.decoder.ffn * 2)
-        logits = bp(cfg.decoder.vocab * 4)
+        xd = b(R * DD * 4)
+        dqkv = b(R * (cfg.decoder.heads + 2 * cfg.decoder.kv_heads) * cfg.decoder.head_dim * 2)
+        dah = b(R * DD * 2)
+        dq = b(R * DD * 2)
+        dh = b(R * cfg.decoder.ffn * 2)
+        logits = b(cfg.decoder.vocab * 4)
         tokens = b(maxLen * 4)
         state = b(32)
         indirectArgs = b(16 * 12)
@@ -223,9 +220,7 @@ public final class Engine: ChunkModel {
         encCosSin = ropeTablePacked(maxT3 + 8, D / cfg.encoder.heads, cfg.encoder.rope_theta)
         decCosSin = ropeTablePacked(maxLen + 8, cfg.decoder.head_dim, cfg.decoder.rope_theta)
         try warmPipelines()
-        // Hushpen requests word times on every window. Compile the timing
-        // kernels into the same archive before the helper announces readiness.
-        alignment = (try AlignmentHeads(gpu: gpu, model: model), try AlignmentTokenizer(folder: folder))
+        alignment = (try AlignmentHeads(gpu: gpu, model: model, scratch: (sub0, sub1)), try AlignmentTokenizer(folder: folder))
         gpu.finishArchive()
         guard cfg.decoder.dim == 1024 else { throw EngineError.badModel("dec_next expects a decoder width of 1024") }
         guard cfg.prompts.values.allSatisfy({ $0.values.allSatisfy { $0.count <= Engine.maxRows } }) else { throw EngineError.badModel("prompt longer than \(Engine.maxRows)") }
@@ -528,14 +523,13 @@ public final class Engine: ChunkModel {
     /// or a few minutes the first time on a Mac while macOS compiles it; until then clips run on the GPU encoder.
     /// Returns at once on the GPU encoder.
     public func waitForNeuralEngine() throws {
-        guard let neural else { throw EngineError.badModel("no optional encoder") }
-        try neural.wait()
+        try neural?.wait()
     }
 
     /// Transcribes 16 kHz mono samples in [-1, 1).
     public func transcribe(_ audio: [Float], mode: Mode = .clean, language: String = "en") throws -> (text: String, timing: Timing) {
         let chunks = chunks(audio)
-        if useNeural, let neural, neural.ready, chunks.count > 1 { return try transcribePipelined(chunks, mode: mode, language: language) }
+        if let neural, neural.ready, chunks.count > 1 { return try transcribePipelined(chunks, mode: mode, language: language) }
         return try transcribeChunks(chunks, mode: mode, language: language)
     }
 
@@ -544,6 +538,15 @@ public final class Engine: ChunkModel {
     /// fast when they stop (README, "Latency after idle").
     public func keepWarm() throws {
         try transcribeSilence()
+    }
+
+    // Only between requests, when all command buffers have completed.
+    func retainWorkspace(_ active: Bool) {
+        let state: MTLPurgeableState = active ? .nonVolatile : .empty
+        for buffer in [audioBuf, melBuf, sub0, sub1, sub2p, xn] {
+            buffer.setPurgeableState(state)
+        }
+        alignment?.heads.retainWorkspace(state)
     }
 
     // MARK: - one chunk
@@ -563,21 +566,18 @@ public final class Engine: ChunkModel {
     /// One chunk's text, its timing, whether the decoder ran to its length cap without an end token, the
     /// tokens it wrote and, with `confidence`, the probability of each.
     /// `heads`: capture the CTC input and run the boundary head. CTC scoring waits for the decoded text.
-    /// The Nano encoder supplies blocks 8 and 18 for word timing on either device.
+    /// They read two encoder blocks (8 and 18 on Nano, 8 and 24 on the 2.15B model), which only the GPU encoder has, so a chunk with heads always encodes on the GPU.
     func readChunk(_ audio: ArraySlice<Float>, mode: Mode, language: String, heads: AlignmentHeads? = nil, confidence: Bool = false) throws
         -> (text: String, timing: Timing, hitCap: Bool, ids: [Int], probs: [Float]) {
         var timing = Timing()
         let (T, T1, T2, T3) = frames(audio.count)
         guard T >= 2 else { return ("", timing, false, [], []) }
-        if useNeural, neural?.bucket(for: T) != nil {
+        if heads == nil, neural?.bucket(for: T) != nil {
             // mel on the GPU, the encoder on the Neural Engine, then back to the GPU for everything after
             let slot = slots[0]
             let t0 = Date()
             guard let e = try encodeNeural(audio, slot, queue: gpu.queue, profiler: profiler) else { return ("", timing, false, [], []) }
-            try heads?.importResiduals(slot.coreml, rows: T3)
-            let d = try decode(T3: T3, cross: slot.enc, mode: mode, language: language, confidence: confidence) { pass in
-                heads?.encode(pass, T: T, T3: T3, mel: slot.mel, melStats: slot.stats)
-            }
+            let d = try decode(T3: T3, cross: slot.enc, mode: mode, language: language, confidence: confidence) { _ in }
             let crossKV = d.cb.gpuEndTime - d.cb.gpuStartTime
             timing.mel = e.copy
             timing.encoder = e.seconds - e.copy + crossKV

@@ -2,11 +2,20 @@ import CoreML
 import Foundation
 import Metal
 
-/// Load only the longest function. It covers every chunk of a long recording
-/// without keeping six more Core ML models resident for short dictations.
+/// The encoder as a Core ML model on the Neural Engine (tools/export_coreml.py), in place of the Metal encoder. It takes
+/// the Metal engine's raw log-mel frames and per-bin stats, padded to one of a few lengths, and writes the encoder's
+/// output rows. The Neural Engine uses less power than the GPU for the same work.
+///
+/// The model is encoder.mlmodelc, one multifunction model: a function "b<B>" per padded mel length B, all sharing one
+/// copy of the weights. Each function loads as its own MLModel, and switching between loaded functions costs nothing.
+/// They load on a background thread: the first load on a Mac compiles each function for the Neural Engine, which takes
+/// 1-2 minutes in all (macOS caches that, but may drop it under memory pressure), and a warm load still takes ~2 s.
+/// Until a clip's length has a function loaded, the engine runs the Metal encoder for it.
 final class NeuralEncoder {
     /// Padded mel lengths, one function each (export_coreml.py BUCKETS).
-    static let buckets = [3584]
+    static let buckets = Array(stride(from: 512, through: 3584, by: 512))
+    /// Loaded before the others: it holds clips up to 10.24 s, most of what a dictation app sees.
+    static let first = 1024
     /// Output rows of the longest bucket: an `enc` buffer must hold this many, since Core ML writes the whole bucket.
     static let maxRows = buckets.last! / 8
 
@@ -14,28 +23,19 @@ final class NeuralEncoder {
     private var models: [Int: MLModel] = [:]
     private var failure: Error?
     private let loading = DispatchGroup()
-    private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global())
 
-    init(model: Model) {
-        pressure.setEventHandler { [weak self] in
-            guard let self, !memoryAvailable() else { return }
-            lock.withLock { self.models.removeAll() }
+    init(folder: URL) throws {
+        let url = folder.appendingPathComponent("encoder.mlmodelc")
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw EngineError.badModel("no encoder.mlmodelc in \(folder.path): run tools/export_coreml.py")
         }
-        pressure.resume()
         loading.enter()
-        DispatchQueue.global(qos: .utility).async { [self] in
+        Thread.detachNewThread { [self] in
             defer { loading.leave() }
-            do {
-                packedWrite.wait()
-                try waitForMemory()
-                let url = try NanoGraph.prepare(model)
-                try waitForMemory()
-                load(url, NeuralEncoder.buckets)
-                profileLoad(ready ? "encoder ready" : "encoder failed \(String(describing: failure))")
-            } catch {
-                lock.withLock { failure = error }
-                profileLoad("graph failed \(error)")
-            }
+            // First-time Neural Engine compiles don't overlap, so the first function comes alone; warm loads of the rest
+            // do overlap (~1.7 s for all seven at once instead of ~4 s one after another).
+            load(url, [NeuralEncoder.first])
+            load(url, NeuralEncoder.buckets.filter { $0 != NeuralEncoder.first })
         }
     }
 
@@ -48,10 +48,6 @@ final class NeuralEncoder {
                 config.computeUnits = .cpuAndNeuralEngine
                 config.functionName = "b\(bucket)"
                 let m = try MLModel(contentsOf: url, configuration: config)
-                let outputs = m.modelDescription.outputDescriptionsByName
-                guard outputs["x_379_cast_fp16"] != nil, outputs["x_779_cast_fp16"] != nil else {
-                    throw EngineError.badModel("Nano encoder lacks word times")
-                }
                 let mel = try MLMultiArray(shape: [NSNumber(value: bucket), 128], dataType: .float32)
                 let stats = try MLMultiArray(shape: [128, 2], dataType: .float32)
                 let lens = try MLMultiArray(shape: [4], dataType: .float32)
@@ -60,7 +56,7 @@ final class NeuralEncoder {
                 let p = lens.dataPointer.assumingMemoryBound(to: Float.self)
                 p[0] = Float(bucket); p[1] = Float(bucket / 2); p[2] = Float(bucket / 4); p[3] = Float(bucket / 8)
                 _ = try m.prediction(from: MLDictionaryFeatureProvider(dictionary: ["mel": mel, "stats": stats, "lens": lens]))
-                lock.withLock { if memoryAvailable() { models[bucket] = m } }
+                lock.withLock { models[bucket] = m }
             } catch {
                 lock.withLock { failure = failure ?? error }
             }
@@ -85,7 +81,6 @@ final class NeuralEncoder {
     /// One clip's inputs and output: Metal buffers the GPU fills (mel, stats) and reads (enc), with Core ML arrays over
     /// the same memory made once per bucket, so a run allocates nothing and copies nothing on the CPU.
     final class Slot {
-        fileprivate(set) var ctc, boundary: MLMultiArray?
         let mel, stats, enc: MTLBuffer
         private let lens: MLMultiArray
         private var inputs: [Int: MLFeatureProvider] = [:]
@@ -125,15 +120,9 @@ final class NeuralEncoder {
         let (input, options) = try slot.prepare(bucket, lens: lens)
         let t0 = DispatchTime.now().uptimeNanoseconds
         let result = try m.prediction(from: input, options: options)
-        slot.ctc = result.featureValue(for: "x_379_cast_fp16")?.multiArrayValue
-        slot.boundary = result.featureValue(for: "x_779_cast_fp16")?.multiArrayValue
         let seconds = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e9
         // Core ML writes into the backing; should it ever hand back an array of its own, copy from that.
-        guard let enc = result.featureValue(for: "enc")?.multiArrayValue,
-              enc.shape.map({ $0.intValue }) == [bucket/8, 768] else {
-            throw EngineError.badModel("unexpected Nano output shape")
-        }
-        if enc.dataPointer != slot.enc.contents() {
+        if let enc = result.featureValue(for: "enc")?.multiArrayValue, enc.dataPointer != slot.enc.contents() {
             guard enc.dataType == .float16 else { throw EngineError.badModel("encoder.mlmodelc gave no float16 'enc' output") }
             let rows = lens[3], width = 768, rowStride = enc.strides[0].intValue, out = slot.enc.contents()
             enc.withUnsafeBytes { src in

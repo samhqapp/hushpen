@@ -50,7 +50,8 @@ extension Engine {
 
     /// Transcribes 16 kHz mono samples in [-1, 1) and, with `timestamps`, times every word with the model's own word
     /// timestamp heads, as transformers' `align_word_timestamps` does. Without timestamps this is exactly
-    /// `transcribe(_:mode:language:)`. Both encoders expose the blocks that feed the two timing heads. Each chunk's words are
+    /// `transcribe(_:mode:language:)`. With them every chunk encodes on the GPU (the heads read two of its blocks, which
+    /// the Neural Engine encoder doesn't give back), the same pass feeds the two small heads, and each chunk's words are
     /// aligned on the CPU. Silent chunks are skipped and looping ones decoded again as halves, as without timestamps.
     /// Chinese and Japanese, written without spaces, are timed token by token (a character or a few), as in transformers.
     public func transcribe(_ audio: [Float], mode: Mode = .clean, language: String = "en", timestamps: Bool) throws -> Transcript {
@@ -71,8 +72,10 @@ extension Engine {
         // Each chunk's times start where the frames of the chunks before it end, as transformers offsets them.
         var offset = 0
         for chunk in chunks(audio) {
-            try detailChunk(chunk, mode: mode, language: language, timestamps: timestamps, confidence: confidence,
-                            offset: offset, depth: 0, into: &out)
+            try autoreleasepool {
+                try detailChunk(chunk, mode: mode, language: language, timestamps: timestamps, confidence: confidence,
+                                offset: offset, depth: 0, into: &out)
+            }
             offset += chunk.count / model.config.mel.hop
         }
         return Transcript(text: WordTimes.joinChunks(out.texts, language), words: out.words, wordConfidences: out.confidences,
