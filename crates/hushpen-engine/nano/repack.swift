@@ -1,16 +1,65 @@
 import Accelerate
 import CryptoKit
 import Foundation
+import Metal
 
 // Only the catalog revision has this tensor directory and these tokenizer IDs.
 // Check the entire file before using its fixed offsets or interpreting any shape.
-func repack(_ url: URL, _ entries: [String: Model.Entry], _ output: UnsafeMutableRawPointer) throws {
+func loadWeights(_ url: URL, _ entries: [String: Model.Entry], _ buffer: MTLBuffer, _ length: Int) throws {
+    let output = buffer.contents()
+    profileLoad("weights start")
     let data = try Data(contentsOf: url, options: .alwaysMapped)
     guard data.count == 504498240,
           SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() ==
           "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037"
     else { throw EngineError.badModel("unknown Nano GGUF") }
+    profileLoad("GGUF verified")
 
+    let cache = URL(fileURLWithPath: CommandLine.arguments[2])
+    let packed = Data(bytesNoCopy: output, count: length, deallocator: .none)
+    if let saved = try? Data(contentsOf: cache, options: .alwaysMapped), saved.count == length + 32 {
+        saved.copyBytes(to: output.assumingMemoryBound(to: UInt8.self), count: length)
+        if saved.suffix(32).elementsEqual(SHA256.hash(data: packed)) {
+            profileLoad("cache verified")
+            return
+        }
+    }
+    try repack(data, entries, output)
+    profileLoad("repacked")
+    // Keep the shared buffer alive while saving. Inference only reads these weights.
+    DispatchQueue.global(qos: .utility).async {
+        withExtendedLifetime(buffer) { saveWeights(cache, buffer.contents(), length) }
+    }
+}
+
+private func saveWeights(_ cache: URL, _ output: UnsafeMutableRawPointer, _ length: Int) {
+    let directory = cache.deletingLastPathComponent()
+    let files = FileManager.default
+    let packed = Data(bytesNoCopy: output, count: length, deallocator: .none)
+    do {
+        try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        // A cancelled helper can leave an incomplete file. Other instances may still be writing.
+        for old in try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            where old.pathExtension == "partial" {
+            if let pid = pid_t(old.deletingPathExtension().lastPathComponent), pid > 0,
+               kill(pid, 0) != 0 && errno == ESRCH { try? files.removeItem(at: old) }
+        }
+        let temp = directory.appendingPathComponent("\(getpid()).partial")
+        defer { try? files.removeItem(at: temp) }
+        SHA256.hash(data: packed).withUnsafeBytes { (output + length).copyMemory(from: $0.baseAddress!, byteCount: 32) }
+        try Data(bytesNoCopy: output, count: length + 32, deallocator: .none).write(to: temp, options: .withoutOverwriting)
+        guard rename(temp.path, cache.path) == 0 else { throw EngineError.badModel("cache rename") }
+        for old in try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            where old.lastPathComponent.hasPrefix("nano_v") && old.pathExtension == "packed" && old != cache {
+            try? files.removeItem(at: old)
+        }
+    } catch {
+        fputs("engine: could not cache Nano weights: \(error)\n", stderr)
+    }
+    profileLoad("cache written")
+}
+
+private func repack(_ data: Data, _ entries: [String: Model.Entry], _ output: UnsafeMutableRawPointer) throws {
     try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
         var pos = data.range(of: Data("fe.mel_fb".utf8))!.lowerBound - 8
         func read<T>(_ type: T.Type) -> Int where T: FixedWidthInteger {

@@ -183,6 +183,11 @@ impl AsrEngine for Cohere {
         progress: &mut dyn FnMut(f32),
     ) -> Result<Transcript, EngineError> {
         let lang = self.language(options)?;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let standby = match self {
+            Self::Nano(engine) => engine.use_standby(),
+            Self::Standard(_) => false,
+        };
         // 2 minute windows keep cancel, progress and memory low (280 s windows that fill the
         // model's 8-piece GPU batch were 9% faster but peaked 340 MB higher). The model splits each
         // window at quiet points into pieces of up to 35 s; the overlap keeps an edge word whole.
@@ -191,7 +196,9 @@ impl AsrEngine for Cohere {
         let mut texts = Vec::new();
         while let Some((window, pcm)) = input.next(cancel)? {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            if let Self::Nano(engine) = self {
+            if let Self::Nano(engine) = self
+                && !standby
+            {
                 match engine.decode(pcm, &lang, cancel) {
                     Ok((text, words)) => {
                         texts.push(text);
@@ -212,7 +219,7 @@ impl AsrEngine for Cohere {
             let model = match self {
                 Self::Standard(engine) => engine.model,
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                Self::Nano(_) => unreachable!(),
+                Self::Nano(engine) => engine.standby.as_ref().expect("preparing Nano").model,
             };
             // SAFETY: the bounded window, language, cancel flag, and exclusive model are live
             // throughout.

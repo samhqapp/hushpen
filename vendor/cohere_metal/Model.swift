@@ -93,10 +93,11 @@ public final class Model {
         entries = index.tensors
         let length = 484884480
         try Model.check(config: config, entries: entries, fileLength: length)
-        guard let buffer = device.makeBuffer(length: length, options: .storageModeShared) else {
+        // Reserve the cache checksum after the last tensor for one atomic write.
+        guard let buffer = device.makeBuffer(length: length + 32, options: .storageModeShared) else {
             throw EngineError.badModel("cannot allocate Nano weights")
         }
-        try repack(folder, entries, buffer.contents())
+        try loadWeights(folder, entries, buffer, length)
         self.buffer = buffer
     }
 

@@ -21,7 +21,7 @@ fn main() {
 }
 
 // Keep Metal 4 and its deployment target confined to an optional executable.
-// Command Line Tools suffice. The shaders compile on the user's GPU.
+// Command Line Tools alone still work via the runtime shader compiler.
 fn build_nano() {
     use std::{fs, path::PathBuf, process::Command};
     let vendor = "../../vendor/cohere_metal";
@@ -56,6 +56,38 @@ fn build_nano() {
         "-o",
     ])
     .arg(out.join("hushpen_nano"));
+    let library = out.join("nano.metallib");
+    let compiled = Command::new("xcrun")
+        .args([
+            "--sdk",
+            "macosx",
+            "metal",
+            "-std=metal4.0",
+            "-ffast-math",
+            "-mmacosx-version-min=26.0",
+        ])
+        .arg(PathBuf::from(vendor).join("Kernels.metal"))
+        .arg(PathBuf::from(vendor).join("Alignment.metal"))
+        .arg("-o")
+        .arg(&library)
+        .status()
+        .is_ok_and(|s| s.success());
+    if compiled {
+        cmd.args([
+            "-D",
+            "NANO_METALLIB",
+            "-Xlinker",
+            "-sectcreate",
+            "-Xlinker",
+            "__TEXT",
+            "-Xlinker",
+            "__nano_metal",
+            "-Xlinker",
+        ])
+        .arg(library);
+    } else {
+        println!("cargo:warning=Nano will compile shaders at runtime");
+    }
     let mut resources = String::new();
     for entry in fs::read_dir(vendor)
         .unwrap()
@@ -66,6 +98,7 @@ fn build_nano() {
             Some("swift") => {
                 cmd.arg(path);
             }
+            Some("metal") if compiled => {}
             Some(ext @ ("json" | "metal")) => {
                 let prefix = if ext == "json" { "nano_" } else { "" };
                 let name = path.file_stem().unwrap().to_str().unwrap();

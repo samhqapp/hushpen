@@ -1,5 +1,5 @@
 //! One persistent, isolated Metal session. No transcript or audio touches disk.
-use super::{CancelFlag, EngineError, LoadOptions, Segment, parse};
+use super::{CancelFlag, EngineError, LoadOptions, Segment, Standard, parse};
 use std::ffi::CStr;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -35,38 +35,104 @@ pub(super) fn eligible(path: &Path, gpu: bool) -> bool {
 pub(crate) struct Nano {
     pub(super) path: PathBuf,
     pub(super) options: LoadOptions,
+    helper: PathBuf,
+    cache: PathBuf,
+    // Release ggml's Metal resources before waiting for a busy helper to exit.
+    pub(super) standby: Option<Standard>,
+    session: Option<Session>,
+    live_standby: Arc<()>,
+}
+
+struct Session {
     child: Child,
     input: Arc<Mutex<ChildStdin>>,
-    output: BufReader<ChildStdout>,
+    output: Option<BufReader<ChildStdout>>,
+    greeting: Option<std::thread::JoinHandle<io::Result<BufReader<ChildStdout>>>>,
 }
 
 impl Nano {
     pub(super) fn load(path: &Path, options: LoadOptions) -> io::Result<Self> {
         let helper = std::env::current_exe()?.with_file_name("hushpen_nano");
-        let mut child = Command::new(helper)
-            .arg(path)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
+        let cache = hushpen_store::data_dir::resolve_from_env()
+            .join("cache/nano")
+            .join(
+                "nano_v1_190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037.packed",
+            );
         let mut engine = Self {
             path: path.to_owned(),
             options,
-            input: Arc::new(Mutex::new(child.stdin.take().expect("piped stdin"))),
-            output: BufReader::new(child.stdout.take().expect("piped stdout")),
-            child,
+            helper,
+            cache,
+            session: None,
+            standby: None,
+            live_standby: Arc::new(()),
         };
-        let mut ready = [0; 6];
-        guarded(&mut engine.child, &CancelFlag::new(), || {
-            engine.output.read_exact(&mut ready)
-        })?;
-        if &ready != b"ready\n" {
-            return Err(io::Error::other("invalid Nano greeting"));
+        let cold = !engine.cache.is_file();
+        engine.restart()?;
+        if cold {
+            engine.standby = Some(Standard::load(path, options).map_err(io::Error::other)?);
+        } else {
+            engine.session.as_mut().unwrap().ready(&CancelFlag::new())?;
         }
         Ok(engine)
     }
 
+    fn restart(&mut self) -> io::Result<()> {
+        self.stop();
+        let mut child = Command::new(&self.helper)
+            .arg(&self.path)
+            .arg(&self.cache)
+            .arg(std::process::id().to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut output = BufReader::new(child.stdout.take().expect("piped stdout"));
+        let greeting = std::thread::spawn(move || {
+            let mut ready = [0; 6];
+            output.read_exact(&mut ready)?;
+            if &ready != b"ready\n" {
+                return Err(io::Error::other("invalid Nano greeting"));
+            }
+            Ok(output)
+        });
+        self.session = Some(Session {
+            input: Arc::new(Mutex::new(child.stdin.take().expect("piped stdin"))),
+            output: None,
+            greeting: Some(greeting),
+            child,
+        });
+        Ok(())
+    }
+
+    fn preparing(&self) -> bool {
+        self.standby.is_some()
+            && self
+                .session
+                .as_ref()
+                .and_then(|s| s.greeting.as_ref())
+                .is_some_and(|g| !g.is_finished())
+    }
+
+    pub(super) fn use_standby(&mut self) -> bool {
+        if self.preparing() || Arc::strong_count(&self.live_standby) > 1 {
+            return true;
+        }
+        self.standby = None;
+        false
+    }
+
     pub(super) fn tick(&self) -> Box<dyn FnMut()> {
-        let input = Arc::downgrade(&self.input);
+        // The server holds this closure across all eager parts of a recording.
+        if self.preparing() {
+            let pin = self.live_standby.clone();
+            return Box::new(move || {
+                let _ = &pin;
+            });
+        }
+        let Some(session) = &self.session else {
+            return Box::new(|| {});
+        };
+        let input = Arc::downgrade(&session.input);
         let mut last = Instant::now();
         Box::new(move || {
             if last.elapsed() >= Duration::from_millis(200)
@@ -85,6 +151,58 @@ impl Nano {
         lang: &CStr,
         cancel: &CancelFlag,
     ) -> Result<(String, Vec<Segment>), EngineError> {
+        for attempt in 0..2 {
+            let result = self
+                .session
+                .as_mut()
+                .ok_or_else(|| EngineError::Failed("missing Nano helper".into()))
+                .and_then(|session| session.decode(pcm, lang, cancel));
+            if cancel.is_cancelled() {
+                if let Err(err) = self.restart() {
+                    eprintln!("engine: Nano restart after cancellation failed ({err})");
+                }
+                return Err(EngineError::Cancelled);
+            }
+            match result {
+                Err(err) if attempt == 0 => {
+                    eprintln!("engine: Nano failed ({err}), restarting helper");
+                    self.restart()
+                        .map_err(|e| EngineError::Failed(e.to_string()))?;
+                }
+                _ => return result,
+            }
+        }
+        unreachable!()
+    }
+
+    pub(super) fn stop(&mut self) {
+        self.session = None;
+    }
+}
+
+impl Session {
+    fn ready(&mut self, cancel: &CancelFlag) -> io::Result<()> {
+        if let Some(greeting) = self.greeting.take() {
+            guarded(&mut self.child, cancel, || {
+                self.output = Some(
+                    greeting
+                        .join()
+                        .map_err(|_| io::Error::other("Nano greeting"))??,
+                );
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    fn decode(
+        &mut self,
+        pcm: &[f32],
+        lang: &CStr,
+        cancel: &CancelFlag,
+    ) -> Result<(String, Vec<Segment>), EngineError> {
+        self.ready(cancel)
+            .map_err(|e| EngineError::Failed(e.to_string()))?;
         let mut request = [0; 8];
         request[..4].copy_from_slice(&(pcm.len() as u32).to_le_bytes());
         let code = if lang.is_empty() {
@@ -105,7 +223,11 @@ impl Nano {
                 std::slice::from_raw_parts(pcm.as_ptr().cast(), std::mem::size_of_val(pcm))
             };
             writer.write_all(bytes)?;
-            (&mut self.output).take(4 << 20).read_line(&mut line)?;
+            self.output
+                .as_mut()
+                .expect("ready")
+                .take(4 << 20)
+                .read_line(&mut line)?;
             Ok(())
         })
         .map_err(|e| EngineError::Failed(e.to_string()))?;
@@ -118,16 +240,12 @@ impl Nano {
         }
         Ok(result)
     }
-
-    pub(super) fn stop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
 }
 
-impl Drop for Nano {
+impl Drop for Session {
     fn drop(&mut self) {
-        self.stop();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -198,6 +316,58 @@ mod tests {
                 "{lang}"
             );
         }
+    }
+
+    #[test]
+    fn cancel_restarts_nano_before_the_next_decode() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("helper.sh");
+        std::fs::write(
+            &path,
+            r#"if mkdir "$1" 2>/dev/null; then
+    echo ready
+    read -r blocked
+else
+    echo ready
+    dd bs=12 count=1 of=/dev/null 2>/dev/null
+    echo '{"text":"next","words":[{"word":"next","start":0,"end":1}]}'
+fi
+"#,
+        )
+        .unwrap();
+        let mut engine = Nano {
+            path,
+            helper: "/bin/sh".into(),
+            cache: dir.path().join("started"),
+            options: LoadOptions {
+                gpu: true,
+                threads: 1,
+            },
+            standby: None,
+            session: None,
+            live_standby: Arc::new(()),
+        };
+        engine.restart().unwrap();
+        engine
+            .session
+            .as_mut()
+            .unwrap()
+            .ready(&CancelFlag::new())
+            .unwrap();
+        let first = engine.session.as_ref().unwrap().child.id();
+        let cancel = CancelFlag::new();
+        cancel.cancel();
+        assert!(matches!(
+            engine.decode(&[0.0], c"en", &cancel),
+            Err(EngineError::Cancelled)
+        ));
+        let second = engine.session.as_ref().unwrap().child.id();
+        assert_ne!(first, second);
+        assert_eq!(
+            engine.decode(&[0.0], c"en", &CancelFlag::new()).unwrap().0,
+            "next"
+        );
+        assert_eq!(second, engine.session.as_ref().unwrap().child.id());
     }
 
     #[test]

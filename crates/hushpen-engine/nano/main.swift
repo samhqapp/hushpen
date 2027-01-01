@@ -1,6 +1,34 @@
 import Foundation
 import Metal
 
+#if NANO_METALLIB
+import MachO
+
+func nanoLibrary() throws -> DispatchData {
+    var size: UInt = 0
+    let header = UnsafeRawPointer(_dyld_get_image_header(0)!).assumingMemoryBound(to: mach_header_64.self)
+    guard let bytes = getsectiondata(header, "__TEXT", "__nano_metal", &size) else {
+        throw EngineError.badModel("missing Metal library")
+    }
+    return DispatchData(bytes: UnsafeRawBufferPointer(start: bytes, count: Int(size)))
+}
+#endif
+
+// EOF is only observed between requests. Also exit during startup or inference
+// if the host crashes, including before the exit observer is installed.
+guard CommandLine.arguments.count == 4, let parent = pid_t(CommandLine.arguments[3]) else { exit(2) }
+let watcher = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .global())
+watcher.setEventHandler { _exit(0) }
+watcher.resume()
+guard getppid() == parent else { exit(2) }
+
+let started = ProcessInfo.processInfo.systemUptime
+func profileLoad(_ phase: String) {
+    if ProcessInfo.processInfo.environment["HUSHPEN_NANO_PROFILE"] != nil {
+        fputs("Nano \(phase) \(Int((ProcessInfo.processInfo.systemUptime - started)*1000)) ms\n", stderr)
+    }
+}
+
 // One model per process. EOF, a thrown error or a Metal failure lets the
 // parent retry the window it still owns, including after a Swift trap.
 guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.apple9),
@@ -8,6 +36,7 @@ guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.apple9
 else { exit(2) }
 
 let engine = try Engine(folder: URL(fileURLWithPath: CommandLine.arguments[1]))
+profileLoad("ready")
 let output = FileHandle.standardOutput
 try output.write(contentsOf: Data("ready\n".utf8))
 while true {
