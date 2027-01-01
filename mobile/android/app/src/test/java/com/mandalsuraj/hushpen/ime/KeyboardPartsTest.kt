@@ -135,7 +135,8 @@ class KeyboardPartsTest {
         val blocked = listOf(ToolbarItem.Presets, ToolbarItem.Edit)
         var shown = false
         var warmed = false
-        val running = launch {
+        val cleanup = CleanupJob(this, state)
+        cleanup.start {
             try {
                 CompletableDeferred<Unit>().await()
             } finally {
@@ -144,7 +145,7 @@ class KeyboardPartsTest {
             }
         }
         runCurrent()
-        val waiter = cancelCleanup(running, state, { true }, { shown = true }) { warmed = true }
+        cleanup.cancel({ shown = true }) { warmed = true }
         assertTrue("The cancelled state must show without waiting for the model.", shown)
         assertFalse(state.value.cleaning)
         runCurrent()
@@ -155,11 +156,32 @@ class KeyboardPartsTest {
         for (tool in blocked) assertTrue(tool.name, tool.waits(state.value, Panel.None))
         assertFalse(ToolbarItem.Clipboard.waits(state.value, Panel.None))
         unloaded.complete(Unit)
-        waiter.join()
+        runCurrent()
         assertTrue(warmed)
+        assertFalse(cleanup.busy)
         assertTrue(canStart(state.value.voicePhase))
         assertEquals(style.tint, voiceLook(state.value, style).ink)
         for (tool in blocked) assertFalse(tool.name, tool.waits(state.value, Panel.None))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun theNextFieldAlsoWaitsForACancelledCleanup() = runTest {
+        val unloaded = CompletableDeferred<Unit>()
+        val state = MutableStateFlow(KeyboardState(cleaning = true))
+        val cleanup = CleanupJob(this, state)
+        cleanup.start { withContext(NonCancellable) { unloaded.await() } }
+        runCurrent()
+        cleanup.cancel {}
+        // The field closes, which cancels once more, and another one opens.
+        cleanup.cancel {}
+        state.value = cleanup.carried(KeyboardState(voice = Voice.Ready))
+        runCurrent()
+        assertTrue("A microphone that starts by itself must not start yet.", cleanup.busy)
+        assertFalse(canStart(state.value.voicePhase))
+        unloaded.complete(Unit)
+        runCurrent()
+        assertFalse(cleanup.busy)
+        assertTrue(canStart(state.value.voicePhase))
     }
 
     @Test fun onlyTheLatestNoticeCanRestoreTheFailedDictation() {

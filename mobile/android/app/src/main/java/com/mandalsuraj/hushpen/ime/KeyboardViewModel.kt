@@ -115,26 +115,42 @@ internal class NoticeTimer(
 }
 
 /**
- * Cancels a cleanup and shows that at once. Its job ends only when the model has stopped, and a model
- * that is still loading has to finish that first. Until then [state] says that the controls wait.
- * [onStopped] runs after that.
+ * The one cleanup of selected text. A cancelled one ends only when the model has stopped, and a model
+ * that is still loading has to finish that first. Until then it stays [busy], in this field and in the
+ * next one, so no new work starts, and [state] says that the controls wait.
  */
-internal fun CoroutineScope.cancelCleanup(
-    running: Job,
-    state: MutableStateFlow<KeyboardState>,
-    stillCurrent: () -> Boolean,
-    showCancelled: () -> Unit,
-    onStopped: () -> Unit,
-): Job {
-    running.cancel()
-    state.value = state.value.copy(cleaning = false, cancelling = true)
-    showCancelled()
-    return launch {
-        running.join()
-        if (!stillCurrent()) return@launch
-        state.value = state.value.copy(cancelling = false)
-        onStopped()
+internal class CleanupJob(private val scope: CoroutineScope, private val state: MutableStateFlow<KeyboardState>) {
+    private var job: Job? = null
+
+    val busy get() = job != null
+
+    fun start(work: suspend () -> Unit) {
+        job = scope.launch { work() }
     }
+
+    /** The work is through. */
+    fun done() {
+        job = null
+        state.value = state.value.copy(cleaning = false, cancelling = false)
+    }
+
+    /** Cancels the work and shows that at once. [onStopped] runs when the model has stopped. */
+    fun cancel(showCancelled: () -> Unit = {}, onStopped: () -> Unit) {
+        val running = job?.takeIf { it.isActive } ?: return
+        running.cancel()
+        state.value = state.value.copy(cleaning = false, cancelling = true)
+        showCancelled()
+        scope.launch {
+            running.join()
+            if (job !== running) return@launch
+            job = null
+            state.value = state.value.copy(cancelling = false)
+            onStopped()
+        }
+    }
+
+    /** The state of a field that has just opened. */
+    fun carried(fresh: KeyboardState) = fresh.copy(cancelling = busy)
 }
 
 class KeyboardViewModel(
@@ -211,7 +227,7 @@ class KeyboardViewModel(
     private var focus: AudioFocusRequest? = null
     private var last: String? = null
     private var speech: Job? = null
-    private var tidy: Job? = null
+    private val tidy = CleanupJob(viewModelScope, mutableState)
 
     private class Take(val edit: String?, val start: Int) {
         val started = SystemClock.elapsedRealtime()
@@ -285,7 +301,7 @@ class KeyboardViewModel(
         autoShifted = false
         symbolTyped = false
         searching = false
-        mutableState.value = KeyboardState(canDictate = canDictate, canSpeak = state.value.canSpeak, speaking = state.value.speaking, noticed = state.value.noticed)
+        mutableState.value = tidy.carried(KeyboardState(canDictate = canDictate, canSpeak = state.value.canSpeak, speaking = state.value.speaking, noticed = state.value.noticed))
     }
 
     /**
@@ -343,7 +359,7 @@ class KeyboardViewModel(
         release = null
         wanted = true
         // A cleanup of selected text needs the memory. The speech model comes back after it.
-        if (state.value.phase in BusyPhases || state.value.cleaning || tidy != null) return
+        if (state.value.phase in BusyPhases || state.value.cleaning || tidy.busy) return
         warmer.warm(repository.speechSource(), refusal())
     }
 
@@ -455,7 +471,7 @@ class KeyboardViewModel(
 
     /** Cleans up the selected text and puts each part in its place as soon as it is finished. The microphone stays off. */
     fun cleanSelection() {
-        if (!inputOpen || tidy != null || state.value.phase in BusyPhases) return
+        if (!inputOpen || tidy.busy || state.value.phase in BusyPhases) return
         val text = editor?.selectedText().orEmpty()
         if (text.isBlank()) return notice("Select text to clean up.")
         if (text.length > LONGEST_SELECTION) return notice("Select less text. The limit is 20,000 characters.")
@@ -463,7 +479,7 @@ class KeyboardViewModel(
         mutableState.value = state.value.copy(cleaning = true, part = 0, parts = 0, notice = "")
         cleaned = 0
         warmer.clear()
-        tidy = viewModelScope.launch {
+        tidy.start {
             val result = try {
                 cleanParts(text)
             } catch (error: CancellationException) {
@@ -472,8 +488,7 @@ class KeyboardViewModel(
                 val changed = editor?.endParts() == true
                 if (changed) cleanedNotice(state.value.parts - cleaned, state.value.parts) else error.message ?: "The cleanup failed, so the text was kept."
             }
-            tidy = null
-            mutableState.value = state.value.copy(cleaning = false, cancelling = false)
+            tidy.done()
             tidied(result)
         }
     }
@@ -528,26 +543,15 @@ class KeyboardViewModel(
 
     /** The finished parts stay, and Undo still brings back the whole text. */
     fun cancelCleaning() {
-        val running = tidy?.takeIf { it.isActive } ?: return
         val showCancelled = {
             val changed = editor?.endParts() == true
             tidied(if (changed) cleanedNotice(state.value.parts - cleaned, state.value.parts) else "")
         }
-        // Until the job has ended, `tidy` stays set: no new work starts and speech does not load.
-        viewModelScope.cancelCleanup(running, mutableState, { tidy === running }, showCancelled) {
-            tidy = null
-            if (wanted) warm()
-        }
+        tidy.cancel(showCancelled) { if (wanted) warm() }
     }
 
-    /** False when nothing was being cleaned up. */
-    private fun stopCleaning(): Boolean {
-        val running = tidy ?: return false
-        tidy = null
-        running.cancel()
-        mutableState.value = state.value.copy(cleaning = false, cancelling = false)
-        return true
-    }
+    /** A field that closes ends its cleanup. Until the model has stopped, the next field waits too. */
+    private fun stopCleaning() = tidy.cancel { if (wanted) warm() }
 
     fun readAloud() {
         if (state.value.speaking) {
@@ -682,7 +686,7 @@ class KeyboardViewModel(
 
     /** Listens at once, also while the model still loads. Only a model that cannot load stops it, with the reason. */
     private fun dictate(event: DictationEvent) {
-        if (!inputOpen || tidy != null) return
+        if (!inputOpen || tidy.busy) return
         refusal()?.let { return notice(it) }
         if (state.value.voice == Voice.Unavailable && state.value.phase !in BusyPhases) {
             notice(state.value.voiceNote)
