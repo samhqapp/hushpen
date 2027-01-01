@@ -64,6 +64,8 @@ final class PasteController: UIViewController {
         look = index
         let name = Self.looks[index], dark = name.contains("dark")
         field.resignFirstResponder()
+        // With text in the field the bar shows words in place of the icons.
+        field.text = ""
         overrideUserInterfaceStyle = dark ? .dark : .light
         view.backgroundColor = name.contains("black") ? .black : .white
         colors.isHidden = !name.contains("color")

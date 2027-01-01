@@ -5,12 +5,15 @@ import XCTest
 @MainActor
 final class TabBarTests: XCTestCase {
     private let phone = XCUIApplication(bundleIdentifier: "com.mandalsuraj.hushpen")
+    /// Where the name of the first tab is written.
+    private var label = CGRect.zero
 
     func testBarComesBackWithThePage() throws {
         XCUIApplication.closeBatteryMessage()
         phone.launch()
         XCTAssertTrue(phone.tab("Settings").waitForExistence(timeout: 15))
         phone.tab("Settings").tap()
+        label = phone.tab("Home").frame
         look("Settings", bar: true)
         backFrom("settings.models", "Models")
         // Two pages without the bar, one over the other.
@@ -64,7 +67,7 @@ final class TabBarTests: XCTestCase {
         start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: x < 0.5 ? 0.4 : 0)
     }
 
-    /// The name of the first tab is written where the bar is. Tests still see a hidden bar, so this looks at the picture.
+    /// The name of the first tab is written where the bar is, so this looks at that spot of the picture.
     private func look(_ name: String, bar: Bool) {
         sleep(1)
         let picture = phone.screenshot()
@@ -73,7 +76,6 @@ final class TabBarTests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
         guard let image = picture.image.cgImage else { return XCTFail("no picture") }
-        let label = phone.tab("Home").frame
         let scale = CGFloat(image.width) / picture.image.size.width
         let area = CGRect(x: label.midX - 14, y: label.maxY - 16, width: 28, height: 12).applying(CGAffineTransform(scaleX: scale, y: scale)).integral
         var gray = [UInt8](repeating: 0, count: Int(area.width * area.height))
@@ -82,7 +84,7 @@ final class TabBarTests: XCTestCase {
         else { return XCTFail("no picture of the bar") }
         context.draw(part, in: CGRect(origin: .zero, size: area.size))
         let contrast = Int(gray.max() ?? 0) - Int(gray.min() ?? 0)
-        print("BAR \(name): contrast \(contrast), label \(label)")
+        print("BAR \(name): contrast \(contrast)")
         XCTAssertEqual(contrast > 100, bar, "\(name): the tab bar is \(bar ? "there" : "away")")
     }
 }
