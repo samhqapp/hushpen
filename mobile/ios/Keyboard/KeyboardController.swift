@@ -1,7 +1,25 @@
 import SwiftUI
 import UIKit
+#if DEBUG
+import os
+#endif
 
 final class KeyboardController: UIInputViewController {
+    #if DEBUG
+    private func sampleMemory(_ stage: String) {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return }
+        let log = Logger(subsystem: "com.mandalsuraj.hushpen", category: "KeyboardMemory")
+        log.debug("\(stage, privacy: .public) footprint=\(info.phys_footprint) peak=\(info.ledger_phys_footprint_peak) available=\(os_proc_available_memory())")
+    }
+    #endif
+
     private let model = KeyboardModel()
     private var store: FlowSessionStore?
     private var observation: FlowSessionObservation?
@@ -202,6 +220,9 @@ final class KeyboardController: UIInputViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        #if DEBUG
+        sampleMemory("open")
+        #endif
         // The strip's mic hint is our dictation control, so iOS must not draw its own below the keyboard. The flag
         // only reaches the system once the keyboard is attached to the field, so viewDidLoad is too early.
         hasDictationKey = true
@@ -228,6 +249,9 @@ final class KeyboardController: UIInputViewController {
         levelObservation = nil
         history.clear()
         publishHistory()
+        #if DEBUG
+        sampleMemory("closed")
+        #endif
     }
 
     override func textDidChange(_ textInput: (any UITextInput)?) {
@@ -489,6 +513,9 @@ final class KeyboardController: UIInputViewController {
         followText()
         record(added: text, removed: replaced, joining: false, known: known)
         model.pill = known ? .inserted : .idle
+        #if DEBUG
+        sampleMemory("dictated")
+        #endif
         expiry?.cancel()
         expiry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(4))
