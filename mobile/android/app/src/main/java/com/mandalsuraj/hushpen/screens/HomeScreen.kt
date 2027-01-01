@@ -69,6 +69,7 @@ import com.mandalsuraj.hushpen.data.StorageUsage
 import com.mandalsuraj.hushpen.data.durationParts
 import com.mandalsuraj.hushpen.data.wordCount
 import com.mandalsuraj.hushpen.download.DownloadStatus
+import com.mandalsuraj.hushpen.download.Attempt
 import com.mandalsuraj.hushpen.ui.Card
 import com.mandalsuraj.hushpen.ui.CardShape
 import com.mandalsuraj.hushpen.ui.Chevron
@@ -172,19 +173,20 @@ fun HomeScreen(
 
 /** What is still missing before dictation works: the keyboard, the microphone, a speech model. */
 @Composable
-private fun SetupCard(setup: OnboardingState, model: Model?, download: State<DownloadState>, status: DownloadStatus, actions: SetupActions, onModels: () -> Unit) = Card(Modifier.testTag("home.setup")) {
+private fun SetupCard(setup: OnboardingState, model: Model?, download: State<Map<String, DownloadState>>, status: DownloadStatus, actions: SetupActions, onModels: () -> Unit) = Card(Modifier.testTag("home.setup")) {
     Text("Finish Setup", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp).semantics { heading() })
     if (!setup.keyboardEnabled) SetupRow("Keyboard", R.drawable.f7_keyboard, "Turn On", actions.turnOnKeyboard)
     else if (!setup.keyboardSelected) SetupRow("Keyboard", R.drawable.f7_keyboard, "Switch to Hushpen", actions.pickKeyboard)
     if (!setup.microphoneGranted) SetupRow("Microphone", R.drawable.f7_mic, "Allow", actions.allowMicrophone)
-    if (model?.status != ModelStatus.READY) SetupRow("Speech model", R.drawable.f7_waveform, modelState(model, download.value, status), onModels)
+    if (model?.status != ModelStatus.READY) SetupRow("Speech model", R.drawable.f7_waveform, modelState(model, download.value[model?.id] ?: DownloadState(), status), onModels)
 }
 
 internal fun modelState(model: Model?, download: DownloadState, status: DownloadStatus): String = when {
     model == null -> "Loading"
     download.modelId == model.id && download.verifying -> "Checking"
     download.modelId == model.id && download.total > 0u -> "Downloading ${(download.done.toDouble() / download.total.toDouble() * 100).toInt()}%"
-    status.modelId == model.id -> if (status.waitingForNetwork) "Waiting for Network" else "Starting"
+    download.queued -> "Queued"
+    model.id in status.active -> if (status.active[model.id] == Attempt.Offline) "Waiting for Network" else "Starting"
     status.failureFor(model.id) != null -> "Try Again"
     model.status == ModelStatus.NEEDS_VERIFICATION -> "Not Verified"
     model.status == ModelStatus.DAMAGED -> "Damaged"

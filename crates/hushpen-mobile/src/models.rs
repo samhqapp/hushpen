@@ -79,6 +79,9 @@ pub struct StoredModel {
 
 #[uniffi::export(with_foreign)]
 pub trait DownloadProgress: Send + Sync {
+    /// A tap can cancel the work before the worker has claimed its model.
+    fn cancelled(&self) -> bool;
+    fn queued(&self);
     fn bytes(&self, done: u64, total: u64);
     fn verifying(&self);
 }
@@ -89,16 +92,7 @@ pub struct ModelRepository {
     physical_memory_bytes: u64,
     /// The codes of the languages the person prefers, best first.
     languages: Mutex<Vec<String>>,
-    busy: Mutex<bool>,
-    cancel: AtomicBool,
-}
-
-struct Downloading<'a>(&'a Mutex<bool>);
-
-impl Drop for Downloading<'_> {
-    fn drop(&mut self) {
-        *lock(self.0) = false;
-    }
+    downloads: crate::downloads::Downloads,
 }
 
 #[uniffi::export]
@@ -127,8 +121,7 @@ impl ModelRepository {
             data,
             physical_memory_bytes,
             languages: Mutex::new(Vec::new()),
-            busy: Mutex::new(false),
-            cancel: AtomicBool::new(false),
+            downloads: Default::default(),
         }))
     }
 
@@ -235,11 +228,17 @@ impl ModelRepository {
         progress: Option<Arc<dyn DownloadProgress>>,
     ) -> Result<bool, MobileError> {
         let entry = self.model(&id)?;
-        let _busy = self.begin()?;
+        let job = self.downloads.claim(&id)?;
+        if progress
+            .as_ref()
+            .is_some_and(|callback| callback.cancelled())
+        {
+            return Ok(false);
+        }
         let pin = &entry.files[0];
         let dest = self.path(entry);
-        let ready = self.verify_entry(entry)?;
-        if self.cancel.load(Ordering::Acquire) {
+        let ready = self.verify_entry(entry, &job.cancel)?;
+        if job.cancel.load(Ordering::Acquire) {
             return Ok(false);
         }
         if ready {
@@ -249,44 +248,49 @@ impl ModelRepository {
             .data
             .join("cache/downloads")
             .join(format!("{}.download", pin.file));
-        let existing =
-            std::fs::metadata(&partial).map_or(0, |metadata| metadata.len().min(pin.bytes));
-        let free = model_files::free_bytes(&self.data).map_err(MobileError::failed)?;
-        if !model_files::has_room(free, pin.bytes - existing) {
-            return Err(MobileError::coded(hushpen_core::error::MODEL_NO_SPACE, ""));
-        }
-        let policy = Policy::model_download();
-        let downloader = download::Downloader::new(policy, Box::new(UreqFetcher::new(&policy)));
-        let outcome = downloader
-            .run(
-                &download::Spec {
-                    url: pin.url.clone(),
-                    bytes: pin.bytes,
-                    sha256: pin.sha256.clone(),
-                    partial,
-                    dest,
-                },
-                &self.cancel,
-                &mut |event| {
-                    if let Some(progress) = &progress {
-                        match event {
-                            download::Progress::Bytes { done, total } => {
-                                progress.bytes(done, total)
+        let needed = crate::downloads::remaining(&partial, pin.bytes);
+        crate::download_queue::transfer(
+            &self.data,
+            &id,
+            needed,
+            pin.bytes,
+            &job.cancel,
+            progress.as_deref(),
+            |report| {
+                let policy = Policy::model_download();
+                let downloader =
+                    download::Downloader::new(policy, Box::new(UreqFetcher::new(&policy)));
+                let outcome = downloader
+                    .run_retaining_partial_on_cancel(
+                        &download::Spec {
+                            url: pin.url.clone(),
+                            bytes: pin.bytes,
+                            sha256: pin.sha256.clone(),
+                            partial: partial.clone(),
+                            dest: dest.clone(),
+                        },
+                        &job.cancel,
+                        &mut |event| match event {
+                            download::Progress::Bytes { done, .. } => report(done),
+                            download::Progress::Verifying => {
+                                if let Some(progress) = &progress {
+                                    progress.verifying()
+                                }
                             }
-                            download::Progress::Verifying => progress.verifying(),
-                        }
-                    }
-                },
-            )
-            .map_err(|failure| MobileError::coded(failure.code, &failure.detail))?;
-        Ok(outcome == download::Outcome::Done)
+                        },
+                    )
+                    .map_err(|failure| MobileError::coded(failure.code, &failure.detail))?;
+                Ok(outcome == download::Outcome::Done)
+            },
+        )
     }
 
     pub fn cancel_download(&self) {
-        let busy = lock(&self.busy);
-        if *busy {
-            self.cancel.store(true, Ordering::Release);
-        }
+        self.downloads.cancel();
+    }
+
+    pub fn stop_download(&self, id: String) {
+        self.downloads.stop(&id);
     }
 
     pub fn selection_after_download(
@@ -303,8 +307,8 @@ impl ModelRepository {
 
     pub fn verify(&self, id: String) -> Result<bool, MobileError> {
         let entry = self.model(&id)?;
-        let _busy = self.begin()?;
-        self.verify_entry(entry)
+        let job = self.downloads.claim(&id)?;
+        self.verify_entry(entry, &job.cancel)
     }
 
     /// The speech model to use for the saved choice `current`. A choice this phone no longer
@@ -360,14 +364,14 @@ impl ModelRepository {
         let entry = retired()
             .find(|entry| entry.id == id)
             .map_or_else(|| self.model(&id), Ok)?;
-        let _busy = self.begin()?;
+        let _busy = self.downloads.claim(&id)?;
         model_files::remove(&self.path(entry)).map_err(MobileError::failed)
     }
 
     pub fn model_path(&self, id: String) -> Result<String, MobileError> {
         let entry = self.model(&id)?;
-        let _busy = self.begin()?;
-        if !self.verify_entry(entry)? {
+        let job = self.downloads.claim(&id)?;
+        if !self.verify_entry(entry, &job.cancel)? {
             return Err(MobileError::failed("the model has not passed verification"));
         }
         Ok(self.path(entry).to_string_lossy().into_owned())
@@ -443,20 +447,9 @@ impl ModelRepository {
         self.data.join(folder).join(&entry.files[0].file)
     }
 
-    fn begin(&self) -> Result<Downloading<'_>, MobileError> {
-        let mut busy = lock(&self.busy);
-        if *busy {
-            return Err(MobileError::failed("a model operation is already running"));
-        }
-        // Publish the operation and reset its cancellation flag together.
-        self.cancel.store(false, Ordering::Release);
-        *busy = true;
-        Ok(Downloading(&self.busy))
-    }
-
-    fn verify_entry(&self, entry: &ModelEntry) -> Result<bool, MobileError> {
+    fn verify_entry(&self, entry: &ModelEntry, cancel: &AtomicBool) -> Result<bool, MobileError> {
         let pin = &entry.files[0];
-        verify_file(&self.path(entry), pin.bytes, &pin.sha256, &self.cancel)
+        verify_file(&self.path(entry), pin.bytes, &pin.sha256, cancel)
     }
 }
 
@@ -672,15 +665,35 @@ mod tests {
     fn cancellation_belongs_to_one_model_operation() {
         let dir = tempfile::tempdir().unwrap();
         let repository = ModelRepository::new(dir.path().to_string_lossy().into()).unwrap();
-        repository.cancel_download();
-        assert!(!repository.cancel.load(Ordering::Acquire));
-        let first = repository.begin().unwrap();
-        repository.cancel_download();
-        assert!(repository.begin().is_err());
-        assert!(repository.cancel.load(Ordering::Acquire));
+        let first = repository.downloads.claim("a").unwrap();
+        let other = repository.downloads.claim("b").unwrap();
+        repository.stop_download("a".into());
+        assert!(repository.downloads.claim("a").is_err());
+        assert!(first.cancel.load(Ordering::Acquire));
+        assert!(!other.cancel.load(Ordering::Acquire));
         drop(first);
-        let _second = repository.begin().unwrap();
-        assert!(!repository.cancel.load(Ordering::Acquire));
+        let second = repository.downloads.claim("a").unwrap();
+        assert!(!second.cancel.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn select_use_verify_and_remove_another_model_during_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = ModelRepository::new(dir.path().to_string_lossy().into()).unwrap();
+        let _transfer = repo.downloads.claim("tinyasr-en").unwrap();
+        let id = "base-q5_1".to_owned();
+        let entry = repo.model(&id).unwrap();
+        let path = repo.path(entry);
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(entry.files[0].bytes)
+            .unwrap();
+        model_files::write_stamp(&path, &entry.files[0].sha256).unwrap();
+        assert_eq!(repo.usable_speech(id.clone()), id);
+        assert_eq!(repo.model_path(id.clone()).unwrap(), path.to_string_lossy());
+        assert!(repo.verify(id.clone()).unwrap());
+        repo.delete(id).unwrap();
+        assert!(!path.exists());
     }
 
     #[test]

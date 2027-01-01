@@ -27,7 +27,7 @@ struct OnboardingScreen: View {
         let all = models.models.filter { $0.kind == .speech }
         return all.first { $0.id == models.selectedModel && $0.status == .ready } ?? all.first(where: \.recommended)
     }
-    private var downloading: Bool { models.downloading != nil }
+    private var downloading: Bool { speech.flatMap { models.downloads[$0.id] } != nil }
     private var canPractice: Bool { onboarding.setupDone && models.speechReady }
 
     var body: some View {
@@ -201,9 +201,9 @@ struct OnboardingScreen: View {
                     if speech.status == .ready { ReadyMark() } else { Text(sizeLabel(speech.bytes)).foregroundStyle(.secondary) }
                 }
                 Text((models.details[speech.id]?.description ?? speechPurpose(speech)).replacing("computer", with: deviceKind)).font(.subheadline).foregroundStyle(.secondary)
-                if models.downloading == speech.id {
-                    ProgressView(value: models.download.fraction)
-                    DownloadLines(download: models.download)
+                if let state = models.downloads[speech.id] {
+                    ProgressView(value: state.fraction)
+                    DownloadLines(download: state)
                 }
             }
             .padding(16)

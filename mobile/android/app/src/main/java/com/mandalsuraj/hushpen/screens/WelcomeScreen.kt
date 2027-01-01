@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mandalsuraj.hushpen.DownloadState
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
@@ -73,7 +74,7 @@ fun WelcomeScreen(onboarding: OnboardingViewModel, models: ModelsViewModel, acti
     val speech = catalog.filter { it.kind == ModelKind.SPEECH }
     val model = speech.firstOrNull { it.id == selected } ?: speech.firstOrNull { it.recommended }
     val ready = model?.status == ModelStatus.READY
-    val loading = model != null && status.failureFor(model.id) == null && (download.modelId == model.id || status.modelId == model.id || model.id in status.queued)
+    val loading = model != null && status.failureFor(model.id) == null && (model.id in download || model.id in status.active)
     val step = nextStep(setup, ready, loading, skipped.toSet())
 
     Column(Modifier.fillMaxSize().background(ios.page).safeDrawingPadding().testTag("welcome"), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -91,7 +92,7 @@ fun WelcomeScreen(onboarding: OnboardingViewModel, models: ModelsViewModel, acti
                         model?.let { "Download ${sizeLabel(it.bytes)}" } ?: "Loading", { model?.let { actions.beforeDownload(); models.download(it.id) } }, skip, enabled = model != null,
                         problem = model?.let { status.failureFor(it.id) }?.let { readable(it.message) },
                     )
-                    SetupStep.TryIt -> Try(words, { words = it }, setup, ready, if (loading) modelState(model, download, status) else null, actions.pickKeyboard, onDone)
+                    SetupStep.TryIt -> Try(words, { words = it }, setup, ready, if (loading) modelState(model, download[model.id] ?: DownloadState(), status) else null, actions.pickKeyboard, onDone)
                 }
             }
         }
