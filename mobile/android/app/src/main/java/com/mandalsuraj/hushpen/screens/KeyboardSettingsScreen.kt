@@ -67,7 +67,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun KeyboardSettingsScreen(model: SettingsViewModel, onLanguage: () -> Unit, onBack: (() -> Unit)?) {
     val notice by model.notice.collectAsStateWithLifecycle()
-    SettingsPage("Keyboard", onBack, keyboardSections(model), others = dictationSections(model, onLanguage), notice)
+    SettingsPage("Keyboard", onBack, keyboardSections(model), notice) {
+        dictationSections(model, onLanguage)
+    }
 }
 
 @Composable
