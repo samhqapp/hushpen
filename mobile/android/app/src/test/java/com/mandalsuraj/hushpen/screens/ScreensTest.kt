@@ -346,6 +346,32 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         assertEquals("tinyasr-hi", models.selectedModel.value)
     }
 
+    @Test fun selectAnotherPackWhileThreeDownloadAndOneWaits() {
+        models.selectedModel.value = "base-q5_1"
+        val running = listOf("tinyasr-en", "tinyasr-fr", "tinyasr-es")
+        models.models.value = listOf(
+            model(ModelStatus.READY),
+            pack("tinyasr-hi", "TinyASR Hindi", ModelStatus.READY),
+            pack("tinyasr-en", "TinyASR English"),
+            pack("tinyasr-fr", "TinyASR French"),
+            pack("tinyasr-es", "TinyASR Spanish"),
+            pack("tinyasr-it", "TinyASR Italian"),
+        )
+        models.download.value = running.mapIndexed { index, id ->
+            id to DownloadState(id, (index + 1).toULong() * 1_000_000uL, 33_500_000u)
+        }.toMap() + ("tinyasr-it" to DownloadState("tinyasr-it", queued = true))
+        downloads.status.value = DownloadStatus(models.download.value.keys.associateWith { Attempt.Running })
+        val settingsPage = SettingsViewModel(settings)
+        show { ModelsScreen(modelsPage, settingsPage, actions.beforeDownload) { } }
+        compose.onNodeWithTag("models.packs").performScrollTo().performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithContentDescription("Use TinyASR Hindi").performClick()
+        compose.waitForIdle()
+        assertEquals("tinyasr-hi", models.selectedModel.value)
+        for (mb in 1..3) compose.onNodeWithText("Downloading $mb MB of 34 MB").assertExists()
+        compose.onNodeWithText("Queued").assertExists()
+    }
+
     @Test fun aPackThatDownloadsShowsOnThePageAndAModelThatIsTooLargeSaysWhatItNeeds() {
         models.models.value = listOf(pack("tinyasr-en", "TinyASR English", ModelStatus.READY), pack("tinyasr-fr", "TinyASR French"))
         models.selectedModel.value = "tinyasr-en"
