@@ -776,6 +776,12 @@ impl Models {
         }
         files::remove(&self.storage.data, &self.rows[index].entry)
             .map_err(|error| format!("could not delete {id}: {error}"))?;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if id == hushpen_core::catalog::SPEECH_NANO
+            && let Some(engine) = &self.engine
+        {
+            engine.forget_deleted(id);
+        }
         self.rows[index].state = ModelState::NotDownloaded;
         self.notice = None;
         hook::record_event("models", &format!("delete {id}"));
@@ -815,6 +821,26 @@ impl Models {
         Ok(())
     }
 
+    // Download progress and remote rows keep their catalog sizes. Only the
+    // installed local model owns the extra files in this data folder.
+    fn local_bytes(&self, row: &Row) -> u64 {
+        let bytes = row.entry.bytes();
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if row.entry.id == hushpen_core::catalog::SPEECH_NANO && row.state == ModelState::Ready {
+            return bytes
+                .saturating_add(hushpen_store::nano_cache::bytes(self.storage.data.root()));
+        }
+        bytes
+    }
+
+    fn display_bytes(&self, row: &Row) -> u64 {
+        if self.remote().is_some() {
+            row.entry.bytes()
+        } else {
+            self.local_bytes(row)
+        }
+    }
+
     pub fn state_json(&self) -> Value {
         let active = self.effective();
         let list = |kind: ModelKind| {
@@ -825,7 +851,7 @@ impl Models {
                     json!({
                         "id": row.entry.id,
                         "name": row.entry.name,
-                        "bytes": row.entry.bytes(),
+                        "bytes": self.local_bytes(row),
                         "languages": match row.entry.languages {
                             Languages::Multilingual => "multilingual",
                             Languages::English => "english",

@@ -79,6 +79,11 @@ pub struct Common<'a> {
 }
 
 fn common(input: &Common) -> String {
+    let nano = if input.work.join("hushpen_nano").is_file() {
+        ", { path = \"hushpen_nano\" }"
+    } else {
+        ""
+    };
     let icons: Vec<String> = input
         .icons
         .iter()
@@ -100,7 +105,7 @@ fn common(input: &Common) -> String {
          description = {description}\nlong-description = {description}\npublisher = {publisher}\n\
          authors = [{publisher}]\nhomepage = {homepage}\ncategory = \"Utility\"\n\
          out-dir = {work}\nbinaries-dir = {work}\nicons = {icons}\n\
-         binaries = [{{ path = \"hushpen\", main = true }}, {{ path = \"hushpen-asr\" }}, {{ path = \"hushpen-llm\" }}, {{ path = \"hushpen-tts\" }}]\n\
+         binaries = [{{ path = \"hushpen\", main = true }}, {{ path = \"hushpen-asr\" }}, {{ path = \"hushpen-llm\" }}, {{ path = \"hushpen-tts\" }}{nano}]\n\
          resources = [{resources}]\n",
         product = quote(PRODUCT),
         version = quote(input.version),
@@ -274,9 +279,26 @@ mod tests {
         assert!(text.contains("path = \"hushpen-asr\""));
         assert!(text.contains("path = \"hushpen-llm\""));
         assert!(text.contains("path = \"hushpen-tts\""));
+        assert!(!text.contains("hushpen_nano"));
         assert!(text.contains("minimum-system-version = \"13.0\""));
         assert!(text.contains("info-plist-path = \"/p/Info.plist\""));
         assert!(text.contains("before-each-package-command = \"sh /w/sign.sh\""));
+    }
+
+    #[test]
+    fn the_mac_config_includes_a_staged_nano_helper() {
+        let work = std::env::temp_dir().join(format!("hushpen_nano_{}", std::process::id()));
+        std::fs::create_dir(&work).unwrap();
+        let helper = work.join("hushpen_nano");
+        std::fs::write(&helper, []).unwrap();
+        let text = mac(
+            &input(&work, &[], &[]),
+            Path::new("Info.plist"),
+            Path::new("sign.sh"),
+        );
+        std::fs::remove_file(helper).unwrap();
+        std::fs::remove_dir(work).unwrap();
+        assert!(text.contains("path = \"hushpen_nano\""));
     }
 
     #[test]

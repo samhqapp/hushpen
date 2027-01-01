@@ -298,6 +298,7 @@ impl LocalCleanup {
                         .map_or_else(String::new, |family| job_instructions(family, tuned)),
                     user: rule.to_owned(),
                     max_tokens: 512,
+                    limit_reply: true,
                 })
             })
         };

@@ -111,6 +111,7 @@ fn start_job(
         system: CLEANUP_SYSTEM.to_owned(),
         user: text,
         max_tokens: MAX_TOKENS,
+        limit_reply: false,
     });
     let job = handle.id();
     last.set(json!({"job": job, "state": "running"}));

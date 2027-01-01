@@ -367,6 +367,7 @@ internal fun voiceLook(state: KeyboardState, style: KeyboardStyle) = when {
     state.phase == "listening" -> VoiceLook(VoiceGlyph.Check, style.onAction)
     state.cleaning || !canStart(state.phase) -> VoiceLook(VoiceGlyph.Busy, style.waiting)
     !state.canDictate -> VoiceLook(VoiceGlyph.Mic, style.waiting.copy(alpha = .5f))
+    state.cancelling -> VoiceLook(VoiceGlyph.Mic, style.waiting, true)
     state.voice == Voice.Ready -> VoiceLook(VoiceGlyph.Mic, style.tint)
     else -> VoiceLook(VoiceGlyph.Mic, style.waiting, state.voice == Voice.Loading || state.voice == Voice.Downloading)
 }
@@ -455,8 +456,8 @@ internal fun RowScope.VoiceKey(board: Board, model: KeyModel, state: KeyboardSta
     ) { pressed -> VoiceMark(look, pressed(), style, board.metrics.iconSize) }
 }
 
-/** No dictation starts while selected text is cleaned up. */
-internal val KeyboardState.voicePhase get() = if (cleaning) "cleaning" else phase
+/** No dictation starts while selected text is cleaned up, or while a cancelled cleanup stops. */
+internal val KeyboardState.voicePhase get() = if (cleaning || cancelling) "cleaning" else phase
 
 internal fun canStart(phase: String) = phase !in FlowPhases || phase == "cancelled"
 
@@ -488,6 +489,9 @@ private suspend fun AwaitPointerEventScope.trackVoice(board: Board, model: KeyMo
     }
 }
 
+/** What a screen reader says of a control that waits for a cancelled cleanup. */
+internal const val WAITS_FOR_CLEANUP = "Waiting for the cleanup to stop"
+
 private fun workingName(state: KeyboardState) = when {
     state.cleaning -> if (state.parts > 1) "Cleaning up, ${state.part} of ${state.parts}" else "Cleaning up"
     state.phase == "transcribing" && state.voice == Voice.Loading -> "Loading the speech model"
@@ -504,6 +508,7 @@ internal fun voiceState(state: KeyboardState): String = when (state.phase) {
     else -> when {
         state.cleaning -> workingName(state)
         !state.canDictate -> "Off in password fields"
+        state.cancelling -> WAITS_FOR_CLEANUP
         state.voice == Voice.Ready -> "Ready"
         state.voice == Voice.Remote -> "Remote dictation"
         state.voice == Voice.Downloading -> "Downloading the speech model"

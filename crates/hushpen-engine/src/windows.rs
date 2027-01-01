@@ -65,6 +65,16 @@ impl<'a> Windows<'a> {
     /// The next window and its samples, or `None` after the last one. `cancel` is checked
     /// between reads. A source with no samples at all is [`EngineError::NoAudio`].
     pub fn next(&mut self, cancel: &CancelFlag) -> Result<Option<(Window, &[f32])>, EngineError> {
+        self.next_with(cancel, &mut |_| {})
+    }
+
+    /// Offer each growing prefix for speculative work. Only a finished
+    /// window supplies the definitive audio and boundaries.
+    pub fn next_with(
+        &mut self,
+        cancel: &CancelFlag,
+        prepare: &mut dyn FnMut(&[f32]),
+    ) -> Result<Option<(Window, &[f32])>, EngineError> {
         let Some(start) = self.next_start.take() else {
             return Ok(None);
         };
@@ -78,6 +88,9 @@ impl<'a> Windows<'a> {
             let before = self.buffer.len();
             self.ended = !self.source.read(&mut self.buffer)?;
             self.audio_len += self.buffer.len() - before;
+            if !self.ended && self.buffer.len() < self.window {
+                prepare(&self.buffer);
+            }
             if self.ended {
                 if self.audio_len == 0 {
                     return Err(EngineError::NoAudio);

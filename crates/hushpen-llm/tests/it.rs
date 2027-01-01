@@ -186,6 +186,7 @@ impl Worker {
             system: system.to_owned(),
             user: text.to_owned(),
             max_tokens,
+            limit_reply: false,
         });
     }
 

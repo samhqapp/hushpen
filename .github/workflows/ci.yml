@@ -343,6 +343,10 @@ jobs:
             libxi-dev libxrandr-dev libasound2-dev libvulkan-dev libdbus-1-dev \
             rpm cpio squashfs-tools file desktop-file-utils binutils
           bash packaging/linux/vulkan-sdk.sh
+      - name: Install the Vulkan shader compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/windows/vulkan-sdk.ps1
       - name: Cache the packager binaries
         id: tools
         uses: actions/cache@v4

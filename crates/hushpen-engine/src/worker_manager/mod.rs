@@ -53,7 +53,7 @@ pub(crate) fn spawn<P: Protocol>(setup: Setup<P>) -> JoinHandle<()> {
 }
 
 /// How the next start is timed after the child went down.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Restart {
     /// After the backoff delay: the child crashed or hung.
     Backoff,
@@ -65,6 +65,9 @@ struct Running {
     child: Option<Child>,
     stdin: Box<dyn Write + Send>,
     spawned: Instant,
+    start: crate::gpu_pick::Start,
+    /// It finished a job, so its device works.
+    worked: bool,
     ready: bool,
     /// This child has been told which model to use.
     configured: bool,
@@ -111,6 +114,8 @@ struct Manager<P: Protocol> {
     current: Option<P::Spec>,
     /// The model was in memory when the last child went down, so the new child loads it at once.
     warm: bool,
+    /// Requested unloads awaiting a reply from this child. Idle unloads do not count.
+    unloading: usize,
     sent_loads: VecDeque<LoadEntry<P::Spec>>,
     unsent_loads: VecDeque<LoadEntry<P::Spec>>,
     pending: VecDeque<Pending<P>>,
@@ -120,6 +125,8 @@ struct Manager<P: Protocol> {
     gpu: bool,
     unloaded: Option<UnloadReason>,
     restarts: u32,
+    /// The GPU worker crashed before its first job: later ones run on the CPU.
+    cpu_only: bool,
     stopped: bool,
 }
 
@@ -140,6 +147,7 @@ impl<P: Protocol> Manager<P> {
             broken: None,
             current: None,
             warm: false,
+            unloading: 0,
             sent_loads: VecDeque::new(),
             unsent_loads: VecDeque::new(),
             pending: VecDeque::new(),
@@ -149,6 +157,7 @@ impl<P: Protocol> Manager<P> {
             gpu: false,
             unloaded: None,
             restarts: 0,
+            cpu_only: false,
             stopped: false,
         }
     }

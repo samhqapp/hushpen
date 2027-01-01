@@ -11,6 +11,10 @@ use std::path::PathBuf;
 
 fn main() {
     let target = env::var("TARGET").unwrap();
+    if target == "aarch64-apple-darwin" {
+        println!("cargo:rustc-link-lib=framework=CoreML");
+        println!("cargo:rustc-link-lib=framework=Foundation");
+    }
     // Link C++ standard library
     if let Some(cpp_stdlib) = get_cpp_link_stdlib(&target) {
         println!("cargo:rustc-link-lib=dylib={}", cpp_stdlib);
@@ -310,6 +314,9 @@ fn main() {
         for flag in ["/O2", "/Ob2", "/DNDEBUG"] {
             config.cflag(flag).cxxflag(flag);
         }
+        // whisper.cpp asks for a CMake so old that it ignores CMAKE_MSVC_RUNTIME_LIBRARY and adds
+        // /MD. Visual Studio builds get /MT from the cmake crate all the same, Ninja builds do not.
+        config.define("CMAKE_POLICY_DEFAULT_CMP0091", "NEW");
     }
 
     if cfg!(debug_assertions) || cfg!(feature = "force-debug") {

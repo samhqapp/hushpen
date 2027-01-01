@@ -112,11 +112,15 @@ extern "C" const char* hushpen_cohere_transcribe(hushpen_cohere_model* model, co
         std::string& out = model->result;
         out = "{\"text\":";
         json_string(out, r->text);
+        if (r->compact)
+            out += ",\"compact\":true";
         out += ",\"words\":[";
         for (int i = 0; i < r->n_words; i++) {
             char times[64];
             std::snprintf(times, sizeof(times), ",\"start\":%.3f,\"end\":%.3f}", r->words[i].t0, r->words[i].t1);
-            out += i ? ",{\"word\":" : "{\"word\":";
+            if (i)
+                out += ",";
+            out += r->words[i].whole_chunk ? "{\"chunk\":" : "{\"word\":";
             json_string(out, r->words[i].text);
             out += times;
         }

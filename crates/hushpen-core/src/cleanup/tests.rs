@@ -174,13 +174,54 @@ fn a_name_after_the_same_word_and_a_kind_of_period_stay() {
     assert_eq!(on("will Will be there"), "Will Will be there.");
     assert_eq!(on("I hope Hope gets the job"), "I hope Hope gets the job.");
     assert_eq!(on("did Mark mark the papers"), "Did Mark mark the papers.");
-    assert_eq!(on("Will will be there"), "Will be there.");
+    assert_eq!(on("Will will be there"), "Will will be there.");
     assert_eq!(on("I use the The sixteen"), "I use the sixteen.");
     assert_eq!(
         on("grace period ends on Monday"),
         "Grace period ends on Monday."
     );
     assert_eq!(on("we have time period"), "We have time.");
+}
+
+#[test]
+fn a_name_spoken_after_something_stays_and_a_stutter_goes() {
+    for (heard, want) in [
+        (
+            "uh Will will send the NASA paperwork",
+            "Will will send the NASA paperwork.",
+        ),
+        ("Um, May may join us.", "May may join us."),
+        (
+            "Done. Uh Mark mark the papers",
+            "Done. Mark mark the papers.",
+        ),
+        ("Hey, Mark mark the papers", "Hey, Mark mark the papers."),
+        ("Mark mark the papers", "Mark mark the papers."),
+        ("Done. May may join us.", "Done. May may join us."),
+        // Before "I" or "you" it is a question that began twice, not a name.
+        ("Will will you stay?", "Will you stay?"),
+        ("May may I leave?", "May I leave?"),
+        ("I will will do it", "I will do it."),
+        ("uh will will do it", "Will do it."),
+        ("the the report", "The report."),
+        ("The the report", "The report."),
+        ("uh The the report", "The report."),
+        ("I said Stop stop", "I said Stop."),
+    ] {
+        assert_eq!(on(heard), want);
+    }
+}
+
+#[test]
+fn a_name_kept_in_one_place_does_not_keep_a_stutter_in_another() {
+    assert_eq!(
+        on("Will will you stay? I think Will will come."),
+        "Will you stay? I think Will will come."
+    );
+    assert_eq!(
+        on("I think Will will come new line Will will you stay?"),
+        "I think Will will come\nWill you stay?"
+    );
 }
 
 #[test]

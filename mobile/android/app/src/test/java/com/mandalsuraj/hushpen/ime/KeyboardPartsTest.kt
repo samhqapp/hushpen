@@ -128,24 +128,60 @@ class KeyboardPartsTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    @Test fun cancelledCleanupWaitsUntilItsJobEndsBeforeWarmingSpeech() = runTest {
+    @Test fun cancelledCleanupShowsAtOnceAndItsControlsWaitUntilTheModelHasStopped() = runTest {
         val unloaded = CompletableDeferred<Unit>()
+        val state = MutableStateFlow(KeyboardState(hasSelection = true, cleaning = true, voice = Voice.Ready))
+        val style = KeyboardStyle.Light
+        val blocked = listOf(ToolbarItem.Presets, ToolbarItem.Edit)
+        var shown = false
         var warmed = false
-        val running = launch {
+        val cleanup = CleanupJob(this, state)
+        cleanup.start {
             try {
                 CompletableDeferred<Unit>().await()
             } finally {
+                // A model that is still loading cannot be stopped midway.
                 withContext(NonCancellable) { unloaded.await() }
             }
         }
         runCurrent()
-        running.cancel()
-        val waiter = finishCancelledCleaning(running, { true }) { warmed = true }
+        cleanup.cancel({ shown = true }) { warmed = true }
+        assertTrue("The cancelled state must show without waiting for the model.", shown)
+        assertFalse(state.value.cleaning)
         runCurrent()
         assertFalse("Speech must not warm while the cancelled cleanup still unloads.", warmed)
+        assertFalse("A tap would be lost, so the voice keys take none.", canStart(state.value.voicePhase))
+        assertEquals(style.waiting, voiceLook(state.value, style).ink)
+        assertTrue(voiceLook(state.value, style).loading)
+        for (tool in blocked) assertTrue(tool.name, tool.waits(state.value, Panel.None))
+        assertFalse(ToolbarItem.Clipboard.waits(state.value, Panel.None))
         unloaded.complete(Unit)
-        waiter.join()
+        runCurrent()
         assertTrue(warmed)
+        assertFalse(cleanup.busy)
+        assertTrue(canStart(state.value.voicePhase))
+        assertEquals(style.tint, voiceLook(state.value, style).ink)
+        for (tool in blocked) assertFalse(tool.name, tool.waits(state.value, Panel.None))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun theNextFieldAlsoWaitsForACancelledCleanup() = runTest {
+        val unloaded = CompletableDeferred<Unit>()
+        val state = MutableStateFlow(KeyboardState(cleaning = true))
+        val cleanup = CleanupJob(this, state)
+        cleanup.start { withContext(NonCancellable) { unloaded.await() } }
+        runCurrent()
+        cleanup.cancel {}
+        // The field closes, which cancels once more, and another one opens.
+        cleanup.cancel {}
+        state.value = cleanup.carried(KeyboardState(voice = Voice.Ready))
+        runCurrent()
+        assertTrue("A microphone that starts by itself must not start yet.", cleanup.busy)
+        assertFalse(canStart(state.value.voicePhase))
+        unloaded.complete(Unit)
+        runCurrent()
+        assertFalse(cleanup.busy)
+        assertTrue(canStart(state.value.voicePhase))
     }
 
     @Test fun onlyTheLatestNoticeCanRestoreTheFailedDictation() {

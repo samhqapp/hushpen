@@ -29,6 +29,7 @@ fn transcribe(
         partial,
         detect,
         &mut |part, options| decode(&samples(part)?, options),
+        &mut |_| {},
         MIN_PART,
         &|| started.elapsed(),
     )
@@ -385,6 +386,7 @@ fn whisper_parts_about_fill_its_30_s_block() {
             lengths.push(part.len());
             Ok(said("words", part.len()))
         },
+        &mut |_| {},
         WHISPER_PART,
         &|| Duration::ZERO,
     )
@@ -419,6 +421,7 @@ fn a_model_slower_than_real_time_reads_the_rest_in_one_piece() {
             lengths.push(part.len());
             Ok(said("words", part.len()))
         },
+        &mut |_| {},
         MIN_PART,
         &|| now.get(),
     )
@@ -453,6 +456,7 @@ fn a_long_unbroken_part_streams_the_prefix_and_tail_once() {
             }
             Ok(said("all", at))
         },
+        &mut |_| {},
         MIN_PART,
         &|| Duration::ZERO,
     )

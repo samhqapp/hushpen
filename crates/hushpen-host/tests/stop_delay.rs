@@ -195,6 +195,7 @@ fn bench(speech: Link, cleanup_link: Link, models: &std::path::Path, address: &s
                     system: system.clone(),
                     user: done.text.clone(),
                     max_tokens: 512,
+                    limit_reply: true,
                 })
                 .wait_timeout(WAIT)
                 .unwrap()

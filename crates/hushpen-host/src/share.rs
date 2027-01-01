@@ -481,6 +481,8 @@ pub(crate) fn chat(
         system,
         user,
         max_tokens,
+        // A chat may ask for an edit, whose reply is rightly longer than a cleanup.
+        limit_reply: false,
     });
     workers.set_shared(Part::Cleanup, Shared::Job(handle.id()));
     match handle
