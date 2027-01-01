@@ -91,6 +91,8 @@ fn color_owners(nodes: &[Node]) -> Vec<(String, Rect)> {
             || node.id.starts_with("drop.")
             // The sentence that is read aloud has a soft accent behind it.
             || node.id.starts_with("read.paragraph.")
+            // How far an earlier text was heard is filled in the accent, like the time line.
+            || node.id.starts_with("read.recent.heard.")
             // The Home words-per-day map shades each day in the accent.
             || node.id == "home.map"
             // A running Transcribe file draws its progress ring in the accent.

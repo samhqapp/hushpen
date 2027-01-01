@@ -25,7 +25,7 @@ pub(crate) use controls::switch_frame;
 pub use controls::{
     Kind, Slider, back_button, back_to, button, faint_button, field, icon_button,
     icon_button_enabled, quiet_icon_button, search_field, segmented, swap_icon, swap_icon_button,
-    switch, track, wide_button, wide_segmented, wide_slider,
+    switch, track, track_in, wide_button, wide_segmented, wide_slider,
 };
 pub use fade::{FADE_DEPTH, card_fade, edge_fade, scroll_handle};
 pub use group::{

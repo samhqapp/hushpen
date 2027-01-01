@@ -432,6 +432,7 @@ fn least_scenes() -> Vec<Scene> {
         Scene::Models,
         Scene::History,
         Scene::Talk(TalkShot::Empty),
+        Scene::Talk(TalkShot::Recent),
         Scene::Talk(TalkShot::Reading),
         Scene::Talk(TalkShot::NoModel),
     ]
@@ -511,20 +512,35 @@ fn every_view_and_dialog_matches_its_approved_light_baseline() {
     check_scenes(&Scene::views(), Appearance::Light);
 }
 
+/// Talk back and Transcribe, in the normal and in the least window. Each appearance and each page is
+/// a test of its own, so they run side by side.
+fn check_talk_back(appearance: Appearance) {
+    check_scenes(&Scene::talk(), appearance);
+    check_least(
+        appearance,
+        vec![
+            Scene::Talk(TalkShot::Empty),
+            Scene::Talk(TalkShot::Recent),
+            Scene::Talk(TalkShot::Reading),
+            Scene::Talk(TalkShot::NoModel),
+        ],
+    );
+}
+
 #[test]
-fn talk_back_and_transcribe_match_their_approved_baselines() {
-    let mut scenes = Scene::talk();
-    scenes.extend(FilesShot::ALL.into_iter().map(Scene::Files));
+fn talk_back_matches_its_approved_baselines_in_light() {
+    check_talk_back(Appearance::Light);
+}
+
+#[test]
+fn talk_back_matches_its_approved_baselines_in_dark() {
+    check_talk_back(Appearance::Dark);
+}
+
+#[test]
+fn transcribe_matches_its_approved_baselines() {
     for appearance in [Appearance::Light, Appearance::Dark] {
-        check_scenes(&scenes, appearance);
-        check_least(
-            appearance,
-            vec![
-                Scene::Talk(TalkShot::Empty),
-                Scene::Talk(TalkShot::Reading),
-                Scene::Talk(TalkShot::NoModel),
-            ],
-        );
+        check_scenes(&FilesShot::ALL.map(Scene::Files), appearance);
     }
 }
 

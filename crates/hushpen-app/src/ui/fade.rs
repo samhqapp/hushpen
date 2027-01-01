@@ -26,8 +26,8 @@ pub fn edge_fade(handle: &ScrollHandle, surface: impl Into<Hsla>) -> impl IntoEl
     fade(handle, surface, 0.0)
 }
 
-/// An [`edge_fade`] for a scroll area that ends at the bottom of a card, so the fade stays inside
-/// the round corners of the card.
+/// An [`edge_fade`] for a scroll area that fills a card or ends at its bottom, so the fade stays
+/// inside the round corners of the card.
 pub fn card_fade(handle: &ScrollHandle, surface: impl Into<Hsla>) -> impl IntoElement {
     fade(handle, surface, radius::GROUP)
 }
@@ -47,14 +47,21 @@ fn fade(handle: &ScrollHandle, surface: impl Into<Hsla>, round: f32) -> impl Int
             let covered = super::pinned::covers(area.top());
             if offset < -slack && !covered {
                 let band = Bounds::new(area.origin, size(area.size.width, depth));
-                window.paint_quad(fill(
-                    band,
-                    linear_gradient(
-                        180.0,
-                        linear_color_stop(solid, 0.0),
-                        linear_color_stop(clear, 1.0),
-                    ),
-                ));
+                window.paint_quad(
+                    fill(
+                        band,
+                        linear_gradient(
+                            180.0,
+                            linear_color_stop(solid, 0.0),
+                            linear_color_stop(clear, 1.0),
+                        ),
+                    )
+                    .corner_radii(Corners {
+                        top_left: px(round),
+                        top_right: px(round),
+                        ..Corners::default()
+                    }),
+                );
             }
             if offset > -max + slack {
                 let band = Bounds::new(

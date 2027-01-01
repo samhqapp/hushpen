@@ -161,6 +161,20 @@ pub fn attach(cx: &mut App, read: Entity<ReadAloud>) {
             }
         },
     );
+    let _ = register_action(
+        cx,
+        "read-recent",
+        "Go on with an earlier text. Args: {\"id\": \"01J...\"}, from `hookctl state` section \
+         `read.recents`.",
+        {
+            let read = read.clone();
+            move |cx, args| {
+                let id = text_arg(&args, "id")?.to_owned();
+                read.update(cx, |read, cx| read.go_on_with(&id, cx))?;
+                Ok(json!({"id": id}))
+            }
+        },
+    );
     let _ = register_action(cx, "read-stop", "Press Stop.", {
         let read = read.clone();
         move |cx, _| {

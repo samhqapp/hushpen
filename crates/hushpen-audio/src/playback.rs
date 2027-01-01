@@ -390,6 +390,11 @@ fn decode(path: &Path) -> Result<(Vec<f32>, u32), PlaybackError> {
     Ok((mono, spec.sample_rate))
 }
 
+/// The sound of a recording or of its compact archive as mono samples, with their rate.
+pub fn read_samples(path: &Path) -> Result<(u32, Vec<f32>), PlaybackError> {
+    decode(path).map(|(samples, rate)| (rate, samples))
+}
+
 /// Writes mono samples as a 16-bit PCM WAV, such as an export of synthesized speech. The file
 /// appears at `path` only once it is complete.
 pub fn write_wav(path: &Path, rate: u32, samples: &[f32]) -> Result<(), PlaybackError> {

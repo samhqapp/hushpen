@@ -938,3 +938,118 @@ fn one_file_that_cannot_be_read_leaves_the_others(cx: &mut TestAppContext) {
     assert_eq!(state["text_chars"], 11);
     assert!(state["error"].is_string());
 }
+
+const TWO_PARTS: &str = "One short line to begin with, so the voice starts at once here. \
+    Then a second sentence follows it. And a third one ends the text.";
+
+/// Lets the timer of a read run, which keeps its place.
+fn tick(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(PLAYING_TICK * 2);
+    cx.run_until_parked();
+}
+
+/// Reads [`TWO_PARTS`], stops in its second sentence, and puts other text on the page. Returns the place.
+fn stop_on_the_way(cx: &mut VisualTestContext, fixture: &Fixture) -> u64 {
+    type_text(cx, fixture, TWO_PARTS);
+    fixture.read.update(cx, |read, cx| read.play(cx)).unwrap();
+    run_all(cx, fixture);
+    let at = state(cx, fixture)["audio_ms"].as_u64().unwrap() * 3 / 4;
+    fixture.read.update(cx, |read, cx| {
+        read.seek(at, cx);
+        read.edit(cx);
+    });
+    tick(cx);
+    type_text(cx, fixture, "Something else.");
+    at
+}
+
+fn recents(cx: &mut VisualTestContext, fixture: &Fixture) -> Vec<Recent> {
+    fixture
+        .read
+        .read_with(cx, |read, _| read.recents().to_vec())
+}
+
+#[gpui_kit::test]
+fn an_earlier_text_goes_on_where_it_stopped_with_the_sound_it_has(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    let at = stop_on_the_way(cx, &fixture);
+    let listed = recents(cx, &fixture);
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].title.starts_with("One short line"));
+    assert!(listed[0].detail.ends_with(" left, Heart"), "{listed:?}");
+    assert!((0.7..0.8).contains(&listed[0].heard), "{listed:?}");
+    assert!(listed[0].has_audio);
+
+    let spoken = fixture.kokoro.spoken_voices().len();
+    fixture
+        .read
+        .update(cx, |read, cx| read.go_on_with(&listed[0].id, cx))
+        .unwrap();
+    run_all(cx, &fixture);
+    assert_eq!(fixture_text(cx, &fixture), TWO_PARTS);
+    let now = state(cx, &fixture);
+    assert_eq!(now["reading"], true, "{now}");
+    assert_eq!(now["position_ms"], at);
+    assert_eq!(fixture.kokoro.spoken_voices().len(), spoken, "nothing anew");
+    assert_eq!(rows(&fixture).len(), 1);
+}
+
+#[gpui_kit::test]
+fn an_earlier_text_without_its_sound_is_spoken_anew_to_its_place(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    stop_on_the_way(cx, &fixture);
+    let row = rows(&fixture).remove(0);
+    let root = fixture.storage.data.root();
+    std::fs::remove_file(root.join(row.audio_path.unwrap())).unwrap();
+    fixture
+        .read
+        .update(cx, |read, cx| read.go_on_with(&row.id, cx))
+        .unwrap();
+    run_all(cx, &fixture);
+    let now = state(cx, &fixture);
+    assert_eq!(now["playing"], true, "{now}");
+    assert!(now["position_ms"].as_u64().unwrap() > 0, "{now}");
+    assert_eq!(rows(&fixture).len(), 1, "History keeps one row of it");
+}
+
+#[gpui_kit::test]
+fn a_text_heard_to_its_end_starts_over_and_keeps_its_file_name(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    let path = fixture.folder.path().join("rivers.txt");
+    std::fs::write(&path, TWO_PARTS).unwrap();
+    fixture.read.update(cx, |read, cx| {
+        read.open_text_file(path, cx);
+        read.play(cx).unwrap();
+    });
+    run_all(cx, &fixture);
+    let end = state(cx, &fixture)["audio_ms"].as_u64().unwrap();
+    fixture.read.update(cx, |read, cx| {
+        read.seek(end, cx);
+        read.edit(cx);
+    });
+    tick(cx);
+    let listed = recents(cx, &fixture);
+    assert_eq!(listed[0].title, "rivers.txt");
+    assert_eq!(listed[0].detail, "Played to the end, Heart");
+    fixture
+        .read
+        .update(cx, |read, cx| read.go_on_with(&listed[0].id, cx))
+        .unwrap();
+    run_all(cx, &fixture);
+    let now = state(cx, &fixture);
+    assert_eq!(
+        (&now["reading"], &now["position_ms"]),
+        (&json!(true), &json!(0))
+    );
+}
+
+#[gpui_kit::test]
+fn a_text_deleted_in_history_leaves_the_list(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    stop_on_the_way(cx, &fixture);
+    let id = recents(cx, &fixture).remove(0).id;
+    history::delete(&fixture.storage.database, &id).unwrap();
+    let refused = fixture.read.update(cx, |read, cx| read.go_on_with(&id, cx));
+    assert!(refused.unwrap_err().contains("no longer in History"));
+    assert!(recents(cx, &fixture).is_empty());
+}

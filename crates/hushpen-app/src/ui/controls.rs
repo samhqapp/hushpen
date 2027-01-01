@@ -984,6 +984,11 @@ pub fn search_field(
 
 /// A thin bar filled from the left to `fraction` (0 to 1): a download or a play position.
 pub fn track(palette: Palette, fraction: f32) -> Div {
+    track_in(palette, fraction, palette.label_secondary)
+}
+
+/// A [`track`] filled in `tone`.
+pub fn track_in(palette: Palette, fraction: f32, tone: Rgba) -> Div {
     div()
         .w_full()
         .h(px(size::TRACK_HEIGHT))
@@ -994,7 +999,7 @@ pub fn track(palette: Palette, fraction: f32) -> Div {
                 .h_full()
                 .w(relative(fraction.clamp(0.0, 1.0)))
                 .rounded(px(radius::FULL))
-                .bg(palette.label_secondary),
+                .bg(tone),
         )
 }
 

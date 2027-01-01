@@ -343,6 +343,8 @@ impl FilesShot {
 pub enum TalkShot {
     /// No text yet: the ways to get one.
     Empty,
+    /// No text yet, with the texts that were read before.
+    Recent,
     /// The text in the middle of its read, with the mark on the sentence that sounds.
     Reading,
     /// After Play, before the first sound.
@@ -362,8 +364,9 @@ pub enum TalkShot {
 }
 
 impl TalkShot {
-    pub const ALL: [TalkShot; 9] = [
+    pub const ALL: [TalkShot; 10] = [
         TalkShot::Empty,
+        TalkShot::Recent,
         TalkShot::Reading,
         TalkShot::Starting,
         TalkShot::Models,
@@ -381,6 +384,7 @@ impl TalkShot {
     fn name(self) -> &'static str {
         match self {
             TalkShot::Empty => "talk-back-empty",
+            TalkShot::Recent => "talk-back-recent",
             TalkShot::Reading => "talk-back",
             TalkShot::Starting => "talk-back-starting",
             TalkShot::Models => "talk-back-models",
@@ -1080,6 +1084,64 @@ fn seed_voices(storage: &Storage) {
     }
 }
 
+/// A file that was read for a minute, a text heard to its end, and one stopped in its middle.
+fn seed_reads(storage: &Storage) {
+    for (index, (name, text, voice, at_ms, total_ms)) in [
+        (
+            None,
+            "Chapter 4, notes on sleep and memory",
+            "Emma",
+            478_000,
+            1_138_000,
+        ),
+        (
+            None,
+            "Draft reply to the landlord about the lease",
+            "Heart",
+            95_000,
+            95_000,
+        ),
+        (
+            Some("rivers.md"),
+            "Rivers almost never run straight.",
+            "Heart",
+            30_000,
+            270_000,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let row = history::Row {
+            id: format!("read-{index}"),
+            created_at: FIRST_AT + index as i64 * 60_000,
+            kind: "read".into(),
+            status: "completed".into(),
+            duration_ms: total_ms as i64,
+            model_id: Some("kokoro".into()),
+            final_text: Some(text.into()),
+            source_name: Some(voice.into()),
+            audio_path: Some(format!("audio/read-{index}.wav")),
+            facts: Some(history::Facts {
+                read: Some(history::ReadPlace {
+                    at_ms,
+                    total_ms,
+                    name: name.map(str::to_owned),
+                    ..history::ReadPlace::default()
+                }),
+                ..history::Facts::default()
+            }),
+            ..history::Row::default()
+        };
+        // A start drops the sound of a row whose file is gone.
+        let folder = storage.data.audio_dir();
+        std::fs::create_dir_all(&folder).expect("make the audio folder");
+        let file = folder.join(format!("read-{index}.wav"));
+        hushpen_audio::write_wav(&file, 24_000, &[0.0; 2_400]).expect("write the sound");
+        history::save(&storage.database, &row, &[]).expect("save a read");
+    }
+}
+
 /// A call, then a to-do list with one thing done, a reminder, and a note, newest first.
 fn seed_notes(storage: &Storage) {
     let db = &storage.database;
@@ -1535,6 +1597,9 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
         Scene::Files(_) => seed_model(&storage),
         Scene::Talk(shot) => {
             seed_model(&storage);
+            if shot == TalkShot::Recent {
+                seed_reads(&storage);
+            }
             if shot.mixes() {
                 seed_kokoro_mix(&storage);
             }
@@ -2165,7 +2230,7 @@ fn drag_over(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, fil
 /// Talk back in the state of `shot`.
 fn talk(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, shot: TalkShot) {
     click(cx, handle, "sidebar.talkback");
-    if shot != TalkShot::Empty && shot != TalkShot::NoModel {
+    if !matches!(shot, TalkShot::Empty | TalkShot::Recent | TalkShot::NoModel) {
         click(cx, handle, "read.text");
         // The text area lets go of the focus, so the baseline shows it at rest.
         cx.update_window(handle, |_, window, cx| {
@@ -2176,7 +2241,7 @@ fn talk(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, shot: Ta
         cx.run_until_parked();
     }
     match shot {
-        TalkShot::Empty | TalkShot::NoModel => {}
+        TalkShot::Empty | TalkShot::Recent | TalkShot::NoModel => {}
         TalkShot::Reading => {
             click(cx, handle, "read.play");
             // The sound is made on a thread of its own.
