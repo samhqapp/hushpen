@@ -70,6 +70,8 @@ public:
     // in:       previous (h, c) state (use zero_state() for the first call).
     // g:        output — the new h' vector [hidden].
     // out_state: the new (h', c') state to carry to the next step.
+    // Hushpen: with ModelLoader::cpu_decoder(), g is already projected to the joint
+    // (joint.pred), which Joint::step_logits then expects.
     void step(int32_t token_id, bool is_sos,
               const PredState& in,
               std::vector<float>& g,

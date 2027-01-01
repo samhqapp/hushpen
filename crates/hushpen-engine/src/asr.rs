@@ -119,6 +119,11 @@ pub struct TranscribeOptions {
 /// 16 kHz mono samples that arrive in pieces, such as a file that is decoded while it is
 /// transcribed.
 pub trait PcmSource {
+    /// Length of a closed recording, when known before the first read.
+    fn duration_ms(&self) -> Option<u64> {
+        None
+    }
+
     /// Appends the next samples to `out`; a call can add none. Returns `Ok(false)` once there
     /// are no more.
     fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, EngineError>;
@@ -148,6 +153,13 @@ impl<'a> SliceSource<'a> {
 }
 
 impl PcmSource for SliceSource<'_> {
+    fn duration_ms(&self) -> Option<u64> {
+        if self.rest.is_some() {
+            return None;
+        }
+        Some(self.pcm?.len() as u64 * 1000 / crate::windows::SAMPLE_RATE as u64)
+    }
+
     fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, EngineError> {
         if let Some(pcm) = self.pcm.take() {
             out.extend_from_slice(pcm);
@@ -258,6 +270,7 @@ pub trait AsrEngine {
             partial,
             detector.as_mut(),
             &mut |part, options| self.transcribe_stream(part, options, cancel, &mut |_| {}),
+            &mut |_| {},
             min_part,
             &|| started.elapsed(),
         )

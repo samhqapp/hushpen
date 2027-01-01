@@ -2900,6 +2900,9 @@ static struct ggml_cgraph * whisper_build_graph_decoder(
 //   - n_tokens:   number of tokens in the prompt
 //   - n_past:     number of past tokens to prefix the prompt with
 //
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)
+#include "turbo_pair.h"
+#endif
 static bool whisper_decode_internal(
         whisper_context & wctx,
           whisper_state & wstate,
@@ -2940,6 +2943,19 @@ static bool whisper_decode_internal(
         auto & sched = wstate.sched_decode.sched;
 
         ggml_cgraph * gf = whisper_build_graph_decoder(wctx, wstate, batch, save_alignment_heads_QKs, false);
+
+#ifdef HUSHPEN_TURBO_PAIR
+        if (turbo_pair_enabled && n_tokens == 1 && hparams.n_text_layer == 4 &&
+            !save_alignment_heads_QKs && abort_callback_data) {
+            token_step step{wctx,wstate,batch,gf,abort_callback_data,0};
+            const int paired = pair_step(step,n_vocab,n_threads,abort_callback,abort_callback_data);
+            if (paired) {
+                wstate.t_decode_us += ggml_time_us() - t_start_us;
+                wstate.n_decode++;
+                return paired > 0 && !(abort_callback && abort_callback(abort_callback_data));
+            }
+        }
+#endif
 
         if (!ggml_backend_sched_alloc_graph(sched, gf)) {
             // should never happen as we pre-allocate the memory

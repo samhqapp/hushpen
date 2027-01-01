@@ -171,8 +171,8 @@ fn mark_capitals_inside_a_sentence(tokens: &mut [Tok]) {
 }
 
 /// "will Will" and "did Mark mark": a name beside the same word, not a word said twice. The
-/// capital that opens a sentence says nothing.
-fn is_name_beside_its_word(word: &Tok, before: &[Tok]) -> bool {
+/// capital that opens a sentence says little, so "Will will you stay" is still a word said twice.
+fn is_name_beside_its_word(word: &Tok, before: &[Tok], next: Option<&Tok>) -> bool {
     let [.., last] = before else {
         return false;
     };
@@ -181,7 +181,13 @@ fn is_name_beside_its_word(word: &Tok, before: &[Tok]) -> bool {
     word.key()
         .is_some_and(|key| WORDS_AND_NAMES.contains(&key.as_str()))
         && is_capital(word) != is_capital(last)
-        && (is_capital(word) || inside)
+        && (is_capital(word) || inside || !asks(next))
+}
+
+/// Whether `next` is who a question is about: "will you", "may I".
+fn asks(next: Option<&Tok>) -> bool {
+    next.and_then(Tok::key)
+        .is_some_and(|key| ["i", "you", "he", "she", "we", "they"].contains(&key.as_str()))
 }
 
 fn command_applies(command: &Spoken, previous: Option<&Tok>) -> bool {
@@ -380,10 +386,11 @@ fn scratch_applies(previous: Option<&Tok>, next: Option<&Tok>) -> bool {
 
 fn collapse_repeats(tokens: Vec<Tok>) -> Vec<Tok> {
     let mut out: Vec<Tok> = Vec::with_capacity(tokens.len());
-    for token in tokens {
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
         if let (Some(key), Some(last)) = (token.key(), out.last().and_then(Tok::key))
             && key == last
-            && !is_name_beside_its_word(&token, &out)
+            && !is_name_beside_its_word(&token, &out, tokens.peek())
             && key.chars().all(|c| c.is_alphabetic() || c == '\'')
             && !key.is_empty()
             && !ALLOWED_DOUBLES.contains(&key.as_str())

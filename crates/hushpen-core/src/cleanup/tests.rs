@@ -174,7 +174,7 @@ fn a_name_after_the_same_word_and_a_kind_of_period_stay() {
     assert_eq!(on("will Will be there"), "Will Will be there.");
     assert_eq!(on("I hope Hope gets the job"), "I hope Hope gets the job.");
     assert_eq!(on("did Mark mark the papers"), "Did Mark mark the papers.");
-    assert_eq!(on("Will will be there"), "Will be there.");
+    assert_eq!(on("Will will be there"), "Will will be there.");
     assert_eq!(on("I use the The sixteen"), "I use the sixteen.");
     assert_eq!(
         on("grace period ends on Monday"),
@@ -196,6 +196,11 @@ fn a_name_spoken_after_something_stays_and_a_stutter_goes() {
             "Done. Mark mark the papers.",
         ),
         ("Hey, Mark mark the papers", "Hey, Mark mark the papers."),
+        ("Mark mark the papers", "Mark mark the papers."),
+        ("Done. May may join us.", "Done. May may join us."),
+        // Before "I" or "you" it is a question that began twice, not a name.
+        ("Will will you stay?", "Will you stay?"),
+        ("May may I leave?", "May I leave?"),
         ("I will will do it", "I will do it."),
         ("uh will will do it", "Will do it."),
         ("the the report", "The report."),

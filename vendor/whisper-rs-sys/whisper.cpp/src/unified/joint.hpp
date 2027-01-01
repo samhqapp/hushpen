@@ -75,6 +75,15 @@ public:
                            const float* g, int pred_hidden, int n,
                            std::vector<float>& logits) const;
 
+    // Hushpen: whether step_logits runs on the CPU while the encoder is on the GPU.
+    bool on_cpu() const {
+#ifdef HUSHPEN_CPU_DECODER
+        return ml_.cpu_decoder() != nullptr;
+#else
+        return false;
+#endif
+    }
+
     int joint_hidden() const { return joint_hidden_; }
 
     // V_plus = vocab_size + 1 + num_durations

@@ -27,6 +27,20 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifdef HUSHPEN_ANE
+#include <future>
+#include <mutex>
+std::shared_ptr<void> ane_load(const char *);
+bool ane_supported(const char *);
+int ane_encode(void *, const float *, int, std::vector<float> &);
+
+struct ane_session {
+    std::future<std::shared_ptr<void>> loading;
+    std::shared_ptr<void> encoder;
+    std::vector<float> projection, bias;
+    std::mutex lock;
+};
+#endif
 
 #ifdef _MSC_VER
 #include <codecvt>
@@ -413,6 +427,9 @@ struct parakeet_lstm_state {
 };
 
 struct parakeet_state {
+#ifdef HUSHPEN_ANE
+    bool metal_lane = false;
+#endif
     int64_t t_sample_us = 0;
     int64_t t_encode_us = 0;
     int64_t t_decode_us = 0;
@@ -538,6 +555,9 @@ struct parakeet_context {
     parakeet_mel_cache mel_cache;
 
     std::string path_model;
+#ifdef HUSHPEN_ANE
+    std::unique_ptr<ane_session> ane;
+#endif
 };
 
 struct parakeet_global {
@@ -2002,6 +2022,58 @@ static struct ggml_cgraph * parakeet_build_graph_encode(parakeet_context & pctx,
     return gf;
 }
 
+#ifdef HUSHPEN_ANE
+extern "C" parakeet_state * hushpen_ane_start(parakeet_context * ctx, const char * path) {
+    if (!path || !*path || !ctx->model.cpu_decoder || ctx->wtype != GGML_TYPE_Q4_K ||
+        ctx->path_model.substr(ctx->path_model.find_last_of('/') + 1) != "ggml-parakeet-tdt-0.6b-v3-q4_k.bin" ||
+        ctx->model.hparams.n_audio_state != 1024 || ctx->model.hparams.n_pred_dim != 640 ||
+        ctx->model.hparams.n_mels != 128 || !ane_supported(path)) return nullptr;
+    // A cold compilation can outlast the job. Never start a second one concurrently.
+    static std::atomic<bool> loading{false};
+    if (loading.exchange(true)) return nullptr;
+    try {
+        std::string bundle(path);
+        std::packaged_task<std::shared_ptr<void>()> task([bundle] {
+            struct reset { ~reset() { loading = false; } } guard;
+            return ane_load(bundle.c_str());
+        });
+        ctx->ane.reset(new ane_session);
+        auto & a = *ctx->ane;
+        a.loading = task.get_future();
+        // The companion stops before the joint projection. Use the original
+        // weights for that last step and keep the ordinary Metal graph intact.
+        auto * w = ctx->model.joint.enc_w;
+        auto * b = ctx->model.joint.enc_b;
+        std::vector<char> raw(ggml_nbytes(w));
+        ggml_backend_tensor_get(w, raw.data(), 0, raw.size());
+        a.projection.resize(ggml_nelements(w));
+        ggml_get_type_traits(w->type)->to_float(raw.data(), a.projection.data(), a.projection.size());
+        a.bias.resize(640);
+        ggml_backend_tensor_get(b, a.bias.data(), 0, a.bias.size() * sizeof(float));
+        std::unique_ptr<parakeet_state, decltype(&parakeet_free_state)> lane(
+            parakeet_init_state(ctx), parakeet_free_state);
+        if (!lane) {
+            ctx->ane.reset();
+            loading = false;
+            return nullptr;
+        }
+        lane->metal_lane = true;
+        std::thread(std::move(task)).detach();
+        return lane.release();
+    } catch (...) {
+        ctx->ane.reset();
+        loading = false;
+        return nullptr;
+    }
+}
+
+extern "C" void hushpen_ane_end(parakeet_context * ctx) {
+    ctx->ane.reset();
+}
+#endif
+
+static bool parakeet_encode_metal_or_cpu(parakeet_context &, parakeet_state &, int, int, ggml_abort_callback, void *);
+
 static bool parakeet_encode_internal(
         parakeet_context & pctx,
           parakeet_state & pstate,
@@ -2009,8 +2081,60 @@ static bool parakeet_encode_internal(
               const int   n_threads,
     ggml_abort_callback   abort_callback,
                    void * abort_callback_data) {
+#ifdef HUSHPEN_ANE
     const int64_t t_start_us = ggml_time_us();
+    if (pctx.ane && pstate.metal_lane) {
+        if (parakeet_encode_metal_or_cpu(pctx, pstate, mel_offset, n_threads, abort_callback, abort_callback_data))
+            return true;
+        if (abort_callback && abort_callback(abort_callback_data)) return false;
+        pstate.metal_lane = false;
+    }
+    if (pctx.ane && !pstate.metal_lane && mel_offset == 0) {
+        auto & a = *pctx.ane;
+        std::vector<float> encoded;
+        int n = -1;
+        {
+            std::lock_guard<std::mutex> guard(a.lock);
+            if (a.loading.valid() && a.loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                try { a.encoder = a.loading.get(); } catch (...) { a.encoder.reset(); }
+                if (a.encoder) fprintf(stderr, "[parakeet] Core ML encoder ready\n");
+            }
+            if (a.encoder) {
+                n = ane_encode(a.encoder.get(), pstate.mel.data.data() + size_t(mel_offset) * 128,
+                               pstate.mel.n_len_org, encoded);
+                if (n < 0) {
+                    a.encoder.reset();
+                    fprintf(stderr, "[parakeet] Core ML prediction failed, retrying on Metal\n");
+                }
+            }
+        }
+        if (n <= 0) {
+            return parakeet_encode_metal_or_cpu(pctx, pstate, mel_offset, n_threads, abort_callback, abort_callback_data);
+        }
+        pstate.n_frames = n;
+        pstate.enc_host.resize(n * 640);
+        for (int t = 0; t < n; ++t) std::copy(a.bias.begin(), a.bias.end(), pstate.enc_host.begin() + t * 640);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, n, 640, 1024, 1, encoded.data(), 1024,
+                    a.projection.data(), 1024, 1, pstate.enc_host.data(), 640);
+#pragma clang diagnostic pop
+        pstate.t_encode_us += ggml_time_us() - t_start_us;
+        pstate.n_encode++;
+        return !(abort_callback && abort_callback(abort_callback_data));
+    }
+#endif
+    return parakeet_encode_metal_or_cpu(pctx, pstate, mel_offset, n_threads, abort_callback, abort_callback_data);
+}
 
+static bool parakeet_encode_metal_or_cpu(
+        parakeet_context & pctx,
+          parakeet_state & pstate,
+              const int   mel_offset,
+              const int   n_threads,
+    ggml_abort_callback   abort_callback,
+                   void * abort_callback_data) {
+    const int64_t t_start_us = ggml_time_us();
     auto & sched = pstate.sched_encode.sched;
 
     ggml_cgraph * gf = parakeet_build_graph_encode(pctx, pstate);
