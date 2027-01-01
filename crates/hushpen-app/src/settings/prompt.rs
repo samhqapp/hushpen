@@ -353,47 +353,49 @@ pub fn render(
             ui::group(
                 id("controls"),
                 palette,
-                vec![
-                    control_row(
-                        palette,
-                        settings,
-                        me,
-                        STYLING,
-                        "Tone",
-                        "How formal the text reads.",
-                        controls.styling.label(),
-                        Styling::ALL.iter().map(|v| (v.key(), v.label())).collect(),
-                        controls.styling.key(),
-                        &me.prompt.focus.styling,
-                    ),
-                    control_row(
-                        palette,
-                        settings,
-                        me,
-                        STRUCTURE,
-                        "Format",
-                        "Lists put three or more items on their own lines.",
-                        controls.structure.label(),
-                        Structure::ALL
-                            .iter()
-                            .map(|v| (v.key(), v.label()))
-                            .collect(),
-                        controls.structure.key(),
-                        &me.prompt.focus.structure,
-                    ),
-                    control_row(
-                        palette,
-                        settings,
-                        me,
-                        CONTEXT,
-                        "Context",
-                        "Email sets greeting and sign-off apart.",
-                        controls.context.label(),
-                        Layout::ALL.iter().map(|v| (v.key(), v.label())).collect(),
-                        controls.context.key(),
-                        &me.prompt.focus.context,
-                    ),
-                ],
+                ui::same_width(None, || {
+                    vec![
+                        control_row(
+                            palette,
+                            settings,
+                            me,
+                            STYLING,
+                            "Tone",
+                            "How formal the text reads.",
+                            controls.styling.label(),
+                            Styling::ALL.iter().map(|v| (v.key(), v.label())).collect(),
+                            controls.styling.key(),
+                            &me.prompt.focus.styling,
+                        ),
+                        control_row(
+                            palette,
+                            settings,
+                            me,
+                            STRUCTURE,
+                            "Format",
+                            "Lists need three or more items.",
+                            controls.structure.label(),
+                            Structure::ALL
+                                .iter()
+                                .map(|v| (v.key(), v.label()))
+                                .collect(),
+                            controls.structure.key(),
+                            &me.prompt.focus.structure,
+                        ),
+                        control_row(
+                            palette,
+                            settings,
+                            me,
+                            CONTEXT,
+                            "Context",
+                            "Email sets greeting and sign-off apart.",
+                            controls.context.label(),
+                            Layout::ALL.iter().map(|v| (v.key(), v.label())).collect(),
+                            controls.context.key(),
+                            &me.prompt.focus.context,
+                        ),
+                    ]
+                }),
             )
             .into_any_element(),
         );
@@ -412,29 +414,31 @@ pub fn render(
             settings.update(cx, |me, cx| me.reset_prompt(window, cx));
         }
     };
-    let footer = div()
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap(px(space::SM))
-        .child(ui::button(
-            palette,
-            id("reset"),
-            "Reset to Default",
-            Kind::Plain,
-            Some(&me.prompt.focus.reset),
-            changed,
-            reset,
-        ))
-        .child(ui::button(
-            palette,
-            id("done"),
-            "Done",
-            Kind::Default,
-            Some(&me.prompt.focus.done),
-            true,
-            close,
-        ));
+    let footer = ui::same_width(None, || {
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(space::SM))
+            .child(ui::button(
+                palette,
+                id("reset"),
+                "Reset to Default",
+                Kind::Plain,
+                Some(&me.prompt.focus.reset),
+                changed,
+                reset,
+            ))
+            .child(ui::button(
+                palette,
+                id("done"),
+                "Done",
+                Kind::Default,
+                Some(&me.prompt.focus.done),
+                true,
+                close,
+            ))
+    });
     let sheet = ui::Sheet {
         id: id("sheet"),
         scrim: id("sheet.scrim"),

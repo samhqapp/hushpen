@@ -289,7 +289,7 @@ pub(super) fn render(
     let help = if status.is_none() && share.error.is_none() {
         "Reading the server\u{2026}"
     } else {
-        "Your own dictation is handled before requests from people you share with."
+        "Your own dictation goes first."
     };
     body.push(sheet::section(
         palette,

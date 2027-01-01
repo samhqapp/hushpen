@@ -274,7 +274,7 @@ fn remote(palette: Palette, devices: &Entity<Devices>, cx: &App) -> Vec<AnyEleme
     let help = if shown.is_empty() && !hidden.is_empty() {
         format!("No machines match \"{}\".", query.trim())
     } else {
-        "From your SSH config and Tailscale. A machine in both is listed once.".into()
+        "From your SSH config and Tailscale.".into()
     };
     let list = sheet::section(palette, "add.hosts", rows, Some(help));
     if state.hosts.is_empty() {
