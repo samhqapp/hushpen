@@ -963,7 +963,11 @@ impl Controller {
                 continue;
             }
             let mut before = self.machine.state();
-            let effects = self.machine.handle(event, now);
+            let mut effects = self.machine.handle(event, now);
+            // An answer for an agent has no Recover, so nothing waits for it.
+            if self.agent_listening() {
+                effects.extend(self.machine.release_held());
+            }
             if self.machine.state() == State::Cancelled && before != State::Cancelled {
                 self.run_of(self.machine.session()).cancel_draft();
             }
