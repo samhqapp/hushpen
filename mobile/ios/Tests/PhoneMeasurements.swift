@@ -6,6 +6,72 @@ import XCTest
 @testable import Hushpen
 
 final class PhoneMeasurements: XCTestCase {
+    func testSpeechMemory() async throws {
+        guard ProcessInfo.processInfo.environment["HUSHPEN_SPEECH_MEMORY"] == "1" else {
+            throw XCTSkip("Opt in on a physical device with downloaded speech models.")
+        }
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "speech-short", withExtension: "wav"))
+        try await Task.detached { try Self.memoryRun(fixture) }.value
+    }
+
+    private nonisolated static func memoryRun(_ fixture: URL) throws {
+        let data = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                               appropriateFor: nil, create: false).appendingPathComponent("hushpen")
+        let catalog = try ModelRepository.withMemory(data: data.path, physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory)
+        let models = catalog.models().filter { $0.kind == .speech && $0.status == .ready }
+        XCTAssertFalse(models.isEmpty, "Install a speech model before measuring.")
+        let engine = try Engine(dataDir: data.path)
+        defer { engine.shutdown() }
+        let wav = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: wav) }
+        func writeClip(_ seconds: Int) throws {
+            let source = try AVAudioFile(forReading: fixture)
+            let dest = try AVAudioFile(forWriting: wav, settings: source.fileFormat.settings)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: source.processingFormat, frameCapacity: 16000))
+            var remaining = seconds * 16000
+            while remaining > 0 {
+                try source.read(into: buffer, frameCount: AVAudioFrameCount(min(remaining, 16000)))
+                guard buffer.frameLength > 0 else { throw MobileError.Failed(detail: "Empty speech fixture.") }
+                try dest.write(from: buffer)
+                remaining -= Int(buffer.frameLength)
+                if source.framePosition == source.length { source.framePosition = 0 }
+            }
+        }
+        func measure(_ id: String, _ step: String) throws {
+            Thread.sleep(forTimeInterval: 0.25)
+            var info = task_vm_info_data_t()
+            var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+            let result = withUnsafeMutablePointer(to: &info) { pointer in
+                pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                    task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+                }
+            }
+            guard result == KERN_SUCCESS else { throw MobileError.Failed(detail: "Cannot read footprint.") }
+            print("SPEECH_MEMORY model=\(id) stage=\(step) footprint=\(info.phys_footprint) rss=\(info.resident_size)")
+        }
+        let lengths = [5, 60, 1800] + Array(repeating: 15, count: 10) + Array(repeating: 5, count: 50)
+        for model in models {
+            try engine.load(modelId: model.id)
+            try measure(model.id, "loaded")
+            for (index, seconds) in lengths.enumerated() {
+                if index == 0 || seconds != lengths[index - 1] { try writeClip(seconds) }
+                _ = try engine.transcribe(wavPath: wav.path, language: nil)
+                try measure(model.id, "\(seconds)s_\(index)")
+                if index == 12 {
+                    Thread.sleep(forTimeInterval: 60)
+                    try measure(model.id, "rest")
+                }
+            }
+        }
+        if models.count > 1 {
+            for index in 0..<10 {
+                let model = models[index % models.count]
+                try engine.load(modelId: model.id)
+                try measure(model.id, "switch_\(index)")
+            }
+        }
+    }
+
     func testS1MiniCleanupLatencyAndPeakMemory() throws {
         let root = try modelRoot(file: "models/llm/s1-mini.gguf")
         let catalog = try ModelRepository.withMemory(data: root.path, physicalMemoryBytes: 6_000_000_000)

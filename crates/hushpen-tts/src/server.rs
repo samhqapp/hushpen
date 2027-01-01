@@ -278,6 +278,7 @@ impl Worker {
                     Ok(item) => item,
                     Err(RecvTimeoutError::Timeout) => {
                         loaded = None;
+                        hushpen_core::memory::release_unused();
                         self.unloaded(UnloadReason::Idle);
                         continue;
                     }
@@ -359,6 +360,7 @@ impl Worker {
                     self.unloaded(UnloadReason::Requested);
                 }
             }
+            hushpen_core::memory::release_unused();
         }
     }
 

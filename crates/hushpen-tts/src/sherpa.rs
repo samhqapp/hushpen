@@ -313,22 +313,31 @@ impl Tts {
         speed: f32,
         sink: &mut dyn FnMut(&[f32]) -> bool,
     ) -> Result<(), String> {
-        let mut codepoints: Vec<i32> = Vec::new();
-        let mut lens: Vec<i32> = Vec::new();
-        for sentence in sentences {
-            let before = codepoints.len();
-            // A char is at most U+10FFFF, so it fits an i32.
-            codepoints.extend(sentence.chars().map(|c| u32::from(c) as i32));
-            let len = codepoints.len() - before;
-            // The library refuses a sentence of no phonemes.
-            if len > 0 {
-                lens.push(i32::try_from(len).map_err(|_| "a sentence is too long".to_owned())?);
+        // The C API also returns a copy of all samples it sent to the callback.
+        // Release that copy between sentences, keeping the same sink throughout.
+        for sentence in sentences.iter().filter(|s| !s.is_empty()) {
+            let mut keep_going = true;
+            self.generate_sentence(sentence, speaker, speed, &mut |samples| {
+                keep_going = keep_going && sink(samples);
+                keep_going
+            })?;
+            if !keep_going {
+                break;
             }
         }
-        if lens.is_empty() {
-            return Ok(());
-        }
-        let count = i32::try_from(lens.len()).map_err(|_| "the text is too long".to_owned())?;
+        Ok(())
+    }
+
+    fn generate_sentence(
+        &mut self,
+        sentence: &str,
+        speaker: i32,
+        speed: f32,
+        sink: &mut dyn FnMut(&[f32]) -> bool,
+    ) -> Result<(), String> {
+        let codepoints: Vec<i32> = sentence.chars().map(|c| u32::from(c) as i32).collect();
+        let len =
+            i32::try_from(codepoints.len()).map_err(|_| "a sentence is too long".to_owned())?;
         // SAFETY: as in `kokoro`, all zero bytes are a valid config.
         let mut config: GenerationConfig = unsafe { std::mem::zeroed() };
         config.silence_scale = 1.0;
@@ -336,8 +345,8 @@ impl Tts {
         config.sid = speaker;
         config.extra = c"{}".as_ptr();
         config.phoneme_codepoints = codepoints.as_ptr();
-        config.phoneme_codepoints_lens = lens.as_ptr();
-        config.phoneme_codepoints_num_sentences = count;
+        config.phoneme_codepoints_lens = &len;
+        config.phoneme_codepoints_num_sentences = 1;
         let mut sink: &mut dyn FnMut(&[f32]) -> bool = sink;
         let arg: *mut &mut dyn FnMut(&[f32]) -> bool = &mut sink;
         // SAFETY: `raw` is a live handle, the config and the phonemes it points to outlive the
@@ -415,14 +424,18 @@ mod tests {
         _: *const c_void,
         _: Text,
         config: *const GenerationConfig,
-        _: Option<ProgressFn>,
-        _: *mut c_void,
+        progress: Option<ProgressFn>,
+        arg: *mut c_void,
     ) -> *const GeneratedAudio {
         // SAFETY: Tts::generate passes its live configuration.
         SPEAK_SILENCE.store(
             unsafe { (*config).silence_scale }.to_bits(),
             Ordering::Relaxed,
         );
+        if let Some(progress) = progress {
+            // SAFETY: the caller supplies a live sink and its callback for this call.
+            unsafe { progress(std::ptr::null(), 0, 1.0, arg) };
+        }
         Box::into_raw(Box::new(GeneratedAudio {
             samples: std::ptr::null(),
             n: 0,
@@ -435,8 +448,7 @@ mod tests {
         drop(unsafe { Box::from_raw(audio.cast_mut()) });
     }
 
-    #[test]
-    fn loading_and_speaking_preserve_the_models_punctuation_pauses() {
+    fn test_voice() -> Tts {
         let api = Arc::new(Api {
             create,
             destroy,
@@ -451,7 +463,25 @@ mod tests {
             voices: Path::new("/voices.bin"),
             tokens: Path::new("/tokens.txt"),
         };
-        let mut tts = Tts::kokoro(api, &files, 2).unwrap();
+        Tts::kokoro(api, &files, 2).unwrap()
+    }
+
+    #[test]
+    fn releases_each_sentence_and_stops_on_cancellation() {
+        let mut tts = test_voice();
+        let sentences = ["one", "", "two", "three"].map(String::from);
+        let mut calls = 0;
+        tts.generate(&sentences, 3, 1.0, &mut |_| {
+            calls += 1;
+            calls < 2
+        })
+        .unwrap();
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn loading_and_speaking_preserve_the_models_punctuation_pauses() {
+        let mut tts = test_voice();
         tts.generate(&["həlˈO, wˈɜɹld.".to_owned()], 3, 1.0, &mut |_| true)
             .unwrap();
         assert_eq!(f32::from_bits(LOAD_SILENCE.load(Ordering::Relaxed)), 1.0);
