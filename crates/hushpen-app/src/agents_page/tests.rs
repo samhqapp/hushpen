@@ -183,7 +183,7 @@ fn a_test_shows_the_answer_and_a_part_that_is_off_is_not_tested(cx: &mut TestApp
     assert_eq!(window.server.asked(), ["test transcribe"]);
     assert_eq!(
         label(cx, &window, "agents.answer").as_deref(),
-        Some(r#"{"text":"Oat milk."}"#)
+        Some(r#"{ "text": "Oat milk." }"#)
     );
     assert_eq!(
         label(cx, &window, "agents.answer.time").as_deref(),
@@ -256,7 +256,7 @@ fn the_list_says_who_what_and_how_it_ended_and_the_sheet_has_all(cx: &mut TestAp
     );
     assert_eq!(
         label(cx, &window, "agents.recent.1.detail").as_deref(),
-        Some("Looked in your history. Refused, it is off.")
+        Some("Asked for your history. Refused, it is off.")
     );
     assert_eq!(
         label(cx, &window, "agents.recent.3.title").as_deref(),

@@ -110,10 +110,10 @@ impl Part {
         let sample = self.sample();
         let (path, body) = match self {
             Part::Transcribe => ("audio/transcriptions", format!("file: {sample}")),
-            Part::Speak => ("audio/speech", json!({ "input": sample }).to_string()),
-            Part::Clean => ("clean", json!({ "input": sample }).to_string()),
-            Part::Ask => ("ask", json!({ "input": sample }).to_string()),
-            Part::History => ("history", json!({ "query": sample }).to_string()),
+            Part::Speak => ("audio/speech", field("input", sample)),
+            Part::Clean => ("clean", field("input", sample)),
+            Part::Ask => ("ask", field("input", sample)),
+            Part::History => ("history", field("query", sample)),
         };
         format!("POST {address}/{path}\n{body}")
     }
@@ -138,8 +138,13 @@ impl Part {
         match self {
             Part::Speak => "A sound file. You just heard it.".to_owned(),
             Part::History => format!("{answer}. An agent gets the ones that match."),
-            _ => json!({ "text": answer }).to_string(),
+            _ => field("text", answer),
         }
+    }
+
+    /// Whether the page shows the answer itself, and not a sentence about it.
+    fn answers_in_code(self) -> bool {
+        !matches!(self, Part::Speak | Part::History)
     }
 
     /// What a request in the list did.
@@ -155,21 +160,38 @@ impl Part {
             _ => "Asked for something unknown",
         }
     }
+
+    /// What a request in the list wanted when nothing was done for it.
+    fn asked(key: &str) -> &'static str {
+        match key {
+            "transcribe" => "Asked for speech to text",
+            "speak" => "Asked to read aloud",
+            "clean" => "Asked to clean up text",
+            "ask" => "Asked to talk to you",
+            "history" => "Asked for your history",
+            _ => Part::done(key),
+        }
+    }
 }
 
-/// What one request did and how it ended: `Turned speech into text, 0.4 s`.
+/// JSON with one field, with the spaces that make it easy to read.
+fn field(name: &str, text: &str) -> String {
+    format!("{{ \"{name}\": {} }}", json!(text))
+}
+
+/// What one request did and how it ended: `Turned speech into text, 0.4 s`, or
+/// `Asked for your history. Refused, it is off.`
 pub fn outcome(row: &Recent) -> String {
-    let what = Part::done(row.part);
     if row.done {
-        return format!("{what}, {}", seconds(row.ms));
+        return format!("{}, {}", Part::done(row.part), seconds(row.ms));
     }
     let why = match row.code {
         403 => "Refused, it is off.",
-        400 | 404 | 413 => "Refused, Hushpen could not read it.",
-        429 => "Refused, Hushpen was busy.",
+        400 | 404 | 413 => "Refused, unreadable.",
+        429 => "Refused, busy.",
         _ => "It did not work.",
     };
-    format!("{what}. {why}")
+    format!("{}. {why}", Part::asked(row.part))
 }
 
 pub fn seconds(ms: u64) -> String {

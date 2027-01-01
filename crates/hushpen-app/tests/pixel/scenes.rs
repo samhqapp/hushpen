@@ -352,9 +352,12 @@ pub enum AgentsShot {
     NoVoice,
     /// The sheet of all requests.
     All,
+    /// The two lists in the least window, where the page is scrolled to its end.
+    Low,
 }
 
 impl AgentsShot {
+    /// Those of the normal window.
     pub const ALL: [AgentsShot; 4] = [
         AgentsShot::Found,
         AgentsShot::Quiet,
@@ -368,6 +371,7 @@ impl AgentsShot {
             AgentsShot::Quiet => "agents-quiet",
             AgentsShot::NoVoice => "agents-no-voice",
             AgentsShot::All => "agents-all",
+            AgentsShot::Low => "agents-low",
         }
     }
 }
@@ -2475,6 +2479,7 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
                 AgentsShot::Quiet => click(cx, handle, "agents.part.history"),
                 AgentsShot::NoVoice => click(cx, handle, "agents.part.speak"),
                 AgentsShot::All => click(cx, handle, "agents.recent.all"),
+                AgentsShot::Low => scroll_by(cx, handle, -5_000.0),
             }
             cx.run_until_parked();
         }

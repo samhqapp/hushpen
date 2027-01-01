@@ -4,6 +4,7 @@
 use super::{AgentsPage, MORE, Part, act, outcome, seconds, who};
 use crate::agents::{Recent, SkillState};
 use crate::history::day;
+use crate::home::tabular;
 use crate::read_aloud::ReadAloud;
 use crate::shell::Shell;
 use crate::theme::{
@@ -23,16 +24,18 @@ use gpui_kit::{
 const SCOPE: &str = "agents";
 /// The card of the parts, and one of its rows.
 const PARTS: f32 = 290.0;
-const PART_ROW: f32 = 46.0;
+const PART_ROW: f32 = 48.0;
 /// The card beside it is as high, also while it has less to show.
 const BESIDE: f32 = 293.0;
+/// Over the titles of both, so they stand as deep as the titles of the lists under them.
+const HEAD: f32 = 21.0;
 const STRIP: f32 = 52.0;
 /// A row of the two lists at the bottom.
 const LIST_ROW: f32 = 48.0;
 /// Under this width of the page the buttons of a part stand under its name.
 const ROOM_FOR_BUTTONS: f32 = 800.0;
 /// The line over the sheet, which also says how far a name can be trusted.
-const ALL_ABOUT: &str = "The last 7 days. Each name is what the tool says it is.";
+const ALL_ABOUT: &str = "The last 7 days. Tools give their own names, so a name can be wrong.";
 const DOTS: &str =
     "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";
 
@@ -57,8 +60,8 @@ pub fn render(
         window,
         cx,
     );
-    let needs_voice =
-        page.read(cx).part().speaks() && read.is_some_and(|read| read.read(cx).needs_model());
+    let no_voice = read.is_some_and(|read| read.read(cx).needs_model());
+    let needs_voice = no_voice && page.read(cx).part().speaks();
     div()
         .id(id("view"))
         .test_support()
@@ -75,9 +78,10 @@ pub fn render(
                 .w_full()
                 .child(
                     div()
+                        .flex()
                         .flex_none()
                         .w(px(PARTS))
-                        .child(parts(palette, page, cx)),
+                        .child(parts(palette, page, no_voice, cx)),
                 )
                 .child(div().flex().flex_1().min_w_0().child(part(
                     palette,
@@ -247,12 +251,14 @@ fn heading(palette: Palette, name: &str, text: &'static str) -> impl IntoElement
         .child(text)
 }
 
-/// The five parts with their switches. The picked one is explained in the card beside them.
-fn parts(palette: Palette, page: &Entity<AgentsPage>, cx: &App) -> AnyElement {
+/// The five parts with their switches. The picked one is explained in the card beside them. A
+/// part that speaks is off and stays so until there is a voice.
+fn parts(palette: Palette, page: &Entity<AgentsPage>, no_voice: bool, cx: &App) -> AnyElement {
     let me = page.read(cx);
     let rows = Part::ALL.into_iter().enumerate().map(|(index, part)| {
         let row = id(&format!("part.{}", part.key()));
-        let (picked, on) = (me.part() == part, me.may(part));
+        let works = !(no_voice && part.speaks());
+        let (picked, on) = (me.part() == part, works && me.may(part));
         let fill = div().absolute().inset_0().rounded(px(radius::SELECTION));
         let pick = act(page, move |page, cx| page.pick(part, cx));
         let allow = act(page, move |page, cx| {
@@ -307,7 +313,7 @@ fn parts(palette: Palette, page: &Entity<AgentsPage>, cx: &App) -> AnyElement {
                 id(&format!("allow.{}", part.key())),
                 part.name(),
                 on,
-                true,
+                works,
                 &me.focus.switches[index],
                 move |window, cx| {
                     cx.stop_propagation();
@@ -321,7 +327,7 @@ fn parts(palette: Palette, page: &Entity<AgentsPage>, cx: &App) -> AnyElement {
             div()
                 .flex_none()
                 .px(px(size::ROW_PADDING))
-                .pt(px(size::CARD_GAP))
+                .pt(px(HEAD))
                 .pb(px(space::SM))
                 .child(heading(palette, "parts.heading", "What they may do")),
         )
@@ -387,12 +393,12 @@ fn part(
     };
     let head = div()
         .flex()
-        .items_start()
+        .items_center()
         .gap(px(space::MD))
         .w_full()
         .child(
             ui::text_column()
-                .gap(px(space::XXS))
+                .gap(px(space::XS))
                 .child(heading(palette, "part.heading", part.name()))
                 .child(
                     ui::title(palette)
@@ -404,7 +410,7 @@ fn part(
     let body = if needs_voice {
         get_a_voice(palette, me, shell)
     } else {
-        talk(palette, me, part, testing, on)
+        talk(palette, me, part, testing, on, cx)
     };
     ui::group_frame(id("part"), palette)
         .min_h(px(BESIDE))
@@ -416,7 +422,8 @@ fn part(
                 .gap(px(space::MD))
                 .w_full()
                 .px(px(size::ROW_PADDING))
-                .py(px(size::CARD_GAP))
+                .pt(px(HEAD))
+                .pb(px(size::CARD_GAP))
                 .opacity(shown)
                 .child(head)
                 .children(under)
@@ -426,7 +433,15 @@ fn part(
 }
 
 /// The request and the answer.
-fn talk(palette: Palette, me: &AgentsPage, part: Part, testing: bool, on: bool) -> AnyElement {
+fn talk(
+    palette: Palette,
+    me: &AgentsPage,
+    part: Part,
+    testing: bool,
+    on: bool,
+    cx: &App,
+) -> AnyElement {
+    let code_font = theme::code_font(cx);
     let caption = |text: &'static str, end: Option<String>| {
         div()
             .flex()
@@ -440,11 +455,12 @@ fn talk(palette: Palette, me: &AgentsPage, part: Part, testing: bool, on: bool) 
                     .id(id("answer.time"))
                     .test_support()
                     .aria_label(end.clone())
+                    .font_features(tabular())
                     .child(end)
             }))
     };
-    let block = |name: &str, text: String, tone| {
-        div()
+    let block = |name: &str, text: String, tone, code: bool| {
+        let block = div()
             .id(id(name))
             .test_support()
             .role(Role::Status)
@@ -455,11 +471,17 @@ fn talk(palette: Palette, me: &AgentsPage, part: Part, testing: bool, on: bool) 
             .rounded(px(radius::BUTTON))
             .bg(palette.control)
             .text_token(BODY)
-            .text_color(tone)
-            .child(text)
+            .text_color(tone);
+        let block = if code {
+            block.text_token(SECONDARY).font_family(code_font.clone())
+        } else {
+            block
+        };
+        block.child(text)
     };
     let result = me.result.as_ref().filter(|(at, _)| *at == part);
     let paused = part == Part::Ask && me.seen.as_ref().is_some_and(|seen| seen.ask_paused);
+    let code = matches!(result, Some((_, Ok(_)))) && part.answers_in_code();
     let (answer, tone, time) = match result {
         Some((_, Ok(result))) => (
             part.answer(&result.answer),
@@ -496,10 +518,10 @@ fn talk(palette: Palette, me: &AgentsPage, part: Part, testing: bool, on: bool) 
         .gap(px(space::XS + space::XXS))
         .w_full()
         .child(caption("What an agent sends", None))
-        .child(block("request", part.request(address), palette.label))
+        .child(block("request", part.request(address), palette.label, true))
         .child(div().h(px(space::XXS)))
         .child(caption("What it gets back", time))
-        .child(block("answer", answer, tone))
+        .child(block("answer", answer, tone, code))
         .into_any_element()
 }
 
@@ -515,7 +537,8 @@ fn get_a_voice(palette: Palette, me: &AgentsPage, shell: &Entity<Shell>) -> AnyE
         .gap(px(space::SM))
         .child(heading(palette, "voice.heading", "First, get a voice"))
         .child(
-            ui::title(palette)
+            div()
+                .text_token(BODY)
                 .text_color(palette.label_secondary)
                 .text_center()
                 .pb(px(space::XS))
@@ -597,10 +620,10 @@ fn skills(palette: Palette, page: &Entity<AgentsPage>, cx: &App) -> AnyElement {
         let shared = name == "Shared";
         let detail = match state {
             _ if me.working == Some(name) => "Working\u{2026}",
-            SkillState::Missing if shared => "One shared folder that many agents read",
-            SkillState::Missing => "Not installed yet",
+            SkillState::Missing if shared => "A folder that many agents read",
+            SkillState::Missing => "No Hushpen skill yet",
             SkillState::Current => "Up to date",
-            SkillState::Outdated => "New version ready",
+            SkillState::Outdated => "New Hushpen skill ready",
             SkillState::Modified => "You changed this skill. Check it by hand.",
         };
         let focus = &me.focus.skills[index.min(me.focus.skills.len() - 1)];
@@ -611,7 +634,7 @@ fn skills(palette: Palette, page: &Entity<AgentsPage>, cx: &App) -> AnyElement {
                 id(&format!("skill.{index}.install")),
                 label,
                 icon,
-                84.0,
+                88.0,
                 Kind::Plain,
                 Some(&focus[0]),
                 free,
@@ -670,7 +693,7 @@ fn skills(palette: Palette, page: &Entity<AgentsPage>, cx: &App) -> AnyElement {
         rows.push(ui::notice_row(
             palette,
             id("skills.none"),
-            "No Claude Code, Codex or Cursor here yet. They show up by themselves.".to_owned(),
+            "Claude Code, Codex and Cursor show here once they are on this computer.".to_owned(),
             Notice::Info,
             None,
         ));
@@ -686,6 +709,7 @@ fn recent_row(palette: Palette, row: SharedString, request: &Recent, time: Strin
         .aria_label(time.clone())
         .text_token(SECONDARY)
         .text_color(palette.label_secondary)
+        .font_features(tabular())
         .child(time);
     list_row(palette, row, who(request), outcome(request), end)
 }
@@ -723,7 +747,7 @@ fn recent(palette: Palette, page: &Entity<AgentsPage>, cx: &App) -> AnyElement {
         rows.push(ui::notice_row(
             palette,
             id("recent.none"),
-            "Nothing yet. Each request shows here: who, what and when.".to_owned(),
+            "Nothing yet. Requests show here.".to_owned(),
             Notice::Info,
             None,
         ));

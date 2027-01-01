@@ -561,6 +561,8 @@ fn agents_match_their_approved_baselines() {
             vec![
                 Scene::Agents(AgentsShot::Found),
                 Scene::Agents(AgentsShot::NoVoice),
+                Scene::Agents(AgentsShot::Low),
+                Scene::Agents(AgentsShot::All),
             ],
         );
     }
