@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +27,7 @@ import com.mandalsuraj.hushpen.ui.IosSheet
 import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.Notices
+import kotlinx.coroutines.Job
 
 private const val SAMPLE = "This is a test of the voice."
 
@@ -46,7 +48,8 @@ fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, bef
         onPauseOrDispose { }
     }
     var voices by remember { mutableStateOf<List<VoiceChoice>>(emptyList()) }
-    var speaking by remember { mutableStateOf(false) }
+    val reading = remember { ReadingAloud() }
+    val speaking = reading.speaking
     var sample by rememberSaveable { mutableStateOf(SAMPLE) }
     var opened by remember { mutableStateOf<ClonedVoice?>(null) }
     val downloaded = models.filter { it.ready }
@@ -67,15 +70,7 @@ fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, bef
         if (next != prefs) save(next)
     }
     fun speak(with: ReadAloudPrefs = prefs) {
-        if (speaking) return repository.stopSpeaking()
-        speaking = true
-        work.run {
-            try {
-                repository.speak(sample.ifBlank { SAMPLE }, with)
-            } finally {
-                speaking = false
-            }
-        }
+        reading.toggle(repository::stopSpeaking) { work.run { repository.speak(sample.ifBlank { SAMPLE }, with) } }
     }
 
     val voiceModels = @Composable {
@@ -129,6 +124,25 @@ fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, bef
             onRename = { repository.renameClonedVoice(own.id, it) },
             onDelete = { repository.deleteClonedVoice(own.id) },
         ) { opened = null }
+    }
+}
+
+/** The one text that the page reads aloud. */
+@Stable
+internal class ReadingAloud {
+    private var job by mutableStateOf<Job?>(null)
+    val speaking get() = job != null
+
+    /** Starts to read, or stops. A stop cancels the job too: it may not have reached the voice yet, where [stop] cannot end it. */
+    fun toggle(stop: () -> Unit, start: () -> Job) {
+        job?.let {
+            it.cancel()
+            return stop()
+        }
+        val started = start()
+        job = started
+        // Runs also for a job that is cancelled before its first line.
+        started.invokeOnCompletion { job = null }
     }
 }
 

@@ -46,6 +46,9 @@
 - **Cleanup keeps a name beside the same word**, as in "will Will be there", and
   keeps "grace period". It turns down an answer with a name nobody said, and
   corrects "Monday no wait Tuesday" without a pause.
+- **A downloaded cleanup model is put to use on iPhone and iPad.** An update
+  could pass over S1-mini that was on the phone already, and a new download
+  stayed unused until you tapped it.
 - **History shows its search field on iPhone and iPad.** It was hidden until you
   pulled the list down.
 - **Stop works while Read Aloud still gets ready on Android.** A tap on Stop
