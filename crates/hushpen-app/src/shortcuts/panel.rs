@@ -227,7 +227,7 @@ fn parts_of(shown: &str) -> Vec<Vec<Part>> {
 
 /// The face of a key: a fill with a darker lip under it.
 fn key_shape<T: Styled>(face: T, palette: Palette, on: bool) -> T {
-    let strength = if on { 1.0 } else { 0.4 };
+    let strength = if on { 1.0 } else { 0.25 };
     face.rounded(px(radius::BUTTON))
         .bg(theme::faded(palette.key_face, strength))
         .shadow(vec![BoxShadow {
@@ -244,13 +244,9 @@ fn key_caps(shown: &str, palette: Palette, on: bool) -> Div {
     let tone = if on {
         palette.label
     } else {
-        palette.label_tertiary
-    };
-    let quiet = if on {
         palette.label_secondary
-    } else {
-        palette.label_tertiary
     };
+    let quiet = palette.label_secondary;
     let word = |text: String| {
         div()
             .text_token(SECONDARY)
@@ -348,9 +344,9 @@ fn shortcut_row(
         })
         .text_token(BUTTON)
         // A key the system keeps from Hushpen is still the key, so only a switch dims it.
-        .text_color(if !row.on || (!row.enabled && keys == Keys::Words) {
+        .text_color(if !usable && keys == Keys::Words {
             palette.label_tertiary
-        } else if row.recording {
+        } else if row.recording || !row.on {
             palette.label_secondary
         } else {
             palette.label

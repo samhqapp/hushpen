@@ -1048,7 +1048,7 @@ pub(super) fn dots(
     halves: u8,
 ) -> impl IntoElement + use<> {
     let (names, fill) = match meter {
-        Meter::Accuracy => (("Accuracy", ACCURACY), palette.accent),
+        Meter::Accuracy => (("Accuracy", ACCURACY), palette.accent_mark),
         Meter::Speed => (("Speed", SPEED), palette.label_secondary),
     };
     super::panel::meter(palette, id, names, halves, fill, (false, size::QUIET_ICON))

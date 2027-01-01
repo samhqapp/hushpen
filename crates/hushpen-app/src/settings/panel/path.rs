@@ -293,10 +293,10 @@ pub(super) fn path(page: &Page, cx: &mut App) -> AnyElement {
 fn fault_line(palette: Palette, step: Step, state: State, value: &str) -> Div {
     let words = match (step, state) {
         (Step::Key, State::Broken(PERMISSIONS)) => {
-            "Hushpen needs permission to notice your shortcut key.".to_owned()
+            "Allow Hushpen to see your shortcut key.".to_owned()
         }
         (Step::Microphone, State::Broken(PERMISSIONS)) => {
-            "Hushpen needs permission to hear your microphone.".to_owned()
+            "Allow Hushpen to hear your microphone.".to_owned()
         }
         _ => format!("{}: {}", step.name(), value.to_lowercase()),
     };
@@ -306,13 +306,6 @@ fn fault_line(palette: Palette, step: Step, state: State, value: &str) -> Div {
         .gap(px(ui::ROW_GAP))
         .px(px(size::ROW_PADDING))
         .py(px(space::SM))
-        .child(
-            svg()
-                .path(IconName::CircleAlert.path())
-                .flex_none()
-                .size(px(size::NAV_ICON))
-                .text_color(palette.error_sign),
-        )
         .child(
             div()
                 .flex_1()
@@ -385,6 +378,13 @@ impl RenderOnce for Stop {
         } else {
             name.to_owned()
         };
+        // With no button on the step, its words name the action too.
+        let words = match self.state {
+            State::Broken(PERMISSIONS) if trial::on() && !fault => {
+                format!("{}. Allow it", self.value)
+            }
+            _ => self.value.clone(),
+        };
         let value = div()
             .w_full()
             .text_center()
@@ -396,7 +396,7 @@ impl RenderOnce for Stop {
                 State::Broken(_) if fault => palette.label,
                 State::Broken(_) => palette.error,
             })
-            .child(self.value.clone());
+            .child(words);
         let value = (!short).then_some(value);
         div()
             .id(id)
@@ -528,12 +528,28 @@ fn mark(palette: Palette) -> Div {
 /// The half of a line between two tiles that lies in the cell of one of them: from the edge of
 /// the cell to the tile, `before` it or after it. The half that arrives has the arrow head.
 fn half_line(palette: Palette, dashed: bool, before: bool) -> Div {
+    /// A dot of a dashed line, and the space after it.
+    const DOT: f32 = 3.0;
     let tone = palette.connector;
-    let line = if trial::on() && palette.appearance.is_dark() {
+    let plain = trial::on() && palette.appearance.is_dark();
+    // The thin head needs a stronger color than the line to look the same.
+    let (head, gap) = if plain {
+        (palette.label_secondary, LINE_GAP - space::XS)
+    } else {
+        (tone, LINE_GAP)
+    };
+    let line = if plain {
         // A line with no height of its own is not drawn on a screen with one pixel per point.
-        let line = div().flex_1().h(px(2.0));
+        let line = div().flex().flex_1().min_w_0().h(px(2.0)).overflow_hidden();
         if dashed {
-            line.border_t(px(LINE)).border_dashed().border_color(tone)
+            // Whole dots, so none is blurred. They count from the middle between the tiles.
+            let line = line.gap(px(DOT));
+            let line = if before {
+                line
+            } else {
+                line.justify_end().pr(px(DOT))
+            };
+            line.children((0..40).map(|_| div().flex_none().w(px(DOT)).h_full().bg(tone)))
         } else {
             line.bg(tone)
         }
@@ -553,13 +569,13 @@ fn half_line(palette: Palette, dashed: bool, before: bool) -> Div {
         .flex()
         .items_center();
     if before {
-        half.left_0().pr(px(LINE_GAP)).child(line).child(
+        half.left_0().pr(px(gap)).child(line).child(
             svg()
                 .path(IconName::ChevronRight.path())
                 .flex_none()
                 .size(px(size::GLYPH))
                 .ml(px(-space::SM))
-                .text_color(tone),
+                .text_color(head),
         )
     } else {
         half.right_0().pl(px(LINE_GAP)).child(line)

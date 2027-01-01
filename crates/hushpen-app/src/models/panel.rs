@@ -819,7 +819,7 @@ fn meters(palette: Palette, index: usize, accuracy: u8, speed: u8) -> AnyElement
             id_of("accuracy", index),
             ("Accuracy", ACCURACY),
             accuracy,
-            palette.accent,
+            palette.accent_mark,
             (true, line_height(BODY)),
         ))
         .child(meter(

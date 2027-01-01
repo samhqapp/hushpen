@@ -502,7 +502,7 @@ impl Home {
                 }
                 None => 1.0,
             };
-            faded(palette.accent, alpha)
+            faded(palette.accent_mark, alpha)
         };
         // 1970-01-01 was a Thursday, so day + 3 counts from a Monday.
         let start = self.today - (self.today + 3).rem_euclid(7) - (WEEKS - 1) * 7;

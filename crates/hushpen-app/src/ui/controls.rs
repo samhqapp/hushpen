@@ -466,7 +466,7 @@ pub fn switch<F: Fn(&mut Window, &mut App) + 'static>(
         // At rest the switch is drawn as it always was. On the way, the accent fades in over the
         // off fill and the knob stands part of the way across.
         let track = if at >= 1.0 {
-            track.bg(palette.accent).justify_end().child(knob)
+            track.bg(palette.accent_mark).justify_end().child(knob)
         } else if at <= 0.0 {
             track.bg(palette.switch_off).justify_start().child(knob)
         } else {
@@ -479,7 +479,7 @@ pub fn switch<F: Fn(&mut Window, &mut App) + 'static>(
                         .absolute()
                         .inset_0()
                         .rounded(px(radius::FULL))
-                        .bg(palette.accent)
+                        .bg(palette.accent_mark)
                         .opacity(at),
                 )
                 .child(knob.ml(px(at * (size::SWITCH_WIDTH - size::SWITCH_HEIGHT))))
@@ -578,7 +578,7 @@ pub(super) fn slider<F: Fn(f32, &mut App) + 'static>(
                         .h_full()
                         .w(relative(value))
                         .rounded(px(radius::FULL))
-                        .bg(palette.accent),
+                        .bg(palette.accent_mark),
                 ),
         )
         .child(

@@ -638,6 +638,8 @@ pub struct Palette {
     pub connector: Rgba,
     /// Blue words, such as a link. A fill needs a deeper blue than words do.
     pub accent_text: Rgba,
+    /// The blue of a part with no words on it: a switch, a slider, a dot, a day of the map.
+    pub accent_mark: Rgba,
     /// The small mark on something that does not work.
     pub error_sign: Rgba,
     /// The square of a step that does not work, at rest and under the pointer.
@@ -692,6 +694,7 @@ impl Palette {
                     knob: rgba(chrome::ON_ACCENT),
                     connector: rgba($set::LABEL_TERTIARY),
                     accent_text: rgba($set::ACCENT),
+                    accent_mark: rgba($set::ACCENT),
                     error_sign: rgba($set::ERROR),
                     blocked_tile: faded(rgba($set::ERROR), 0.12),
                     blocked_tile_pointed: faded(rgba($set::ERROR), 0.2),
@@ -723,7 +726,7 @@ impl Palette {
     }
 }
 
-/// Dark looks the owner compares (#466). The start variable `HUSHPEN_DARK_LOOK` names a file of
+/// Dark looks to compare (#466). The start variable `HUSHPEN_DARK_LOOK` names a file of
 /// `token = RRGGBBAA` lines and words such as `step = button`. Only the test build reads it; in
 /// every other build nothing here changes a color or a word.
 pub mod trial {
@@ -854,7 +857,7 @@ pub mod trial {
         take!(
             content sidebar group selection control label label_secondary label_tertiary separator
             accent success warning error scrim segment menu shadow on_accent card_edge line
-            menu_edge tile track map_empty dot_empty switch_off knob connector accent_text error_sign
+            menu_edge tile track map_empty dot_empty switch_off knob connector accent_text accent_mark error_sign
             blocked_tile blocked_tile_pointed hover_fill focus_fill nav_selection key_face
             key_edge key_lip;
             card_top sidebar_fill
@@ -1143,6 +1146,7 @@ mod tests {
                 (palette.connector, palette.label_tertiary),
                 (palette.knob, palette.on_accent),
                 (palette.accent_text, palette.accent),
+                (palette.accent_mark, palette.accent),
                 (palette.error_sign, palette.error),
                 (palette.blocked_tile, faded(palette.error, 0.12)),
                 (palette.blocked_tile_pointed, faded(palette.error, 0.2)),
