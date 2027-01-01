@@ -23,6 +23,7 @@ import com.mandalsuraj.hushpen.core.VoiceModel
 import com.mandalsuraj.hushpen.download.DownloadControl
 import com.mandalsuraj.hushpen.download.DownloadFailure
 import com.mandalsuraj.hushpen.download.DownloadStatus
+import com.mandalsuraj.hushpen.download.Attempt
 import com.mandalsuraj.hushpen.ui.GlyphButton
 import com.mandalsuraj.hushpen.ui.GroupScope
 import com.mandalsuraj.hushpen.ui.IosSheet
@@ -42,7 +43,7 @@ private const val TOKENS_PAGE = "https://huggingface.co/settings/tokens"
 internal class VoiceDownloads(
     private val control: DownloadControl,
     status: State<DownloadStatus>,
-    download: State<DownloadState>,
+    download: State<Map<String, DownloadState>>,
     hasToken: State<Boolean>,
     private val saveToken: suspend (String) -> Unit,
     private val beforeDownload: () -> Unit,
@@ -77,12 +78,12 @@ internal class VoiceDownloads(
 
     /** What was read in the sheet does not open it again. A failure that came meanwhile does. */
     fun close() {
-        if (refused != null && status.failure === refused) control.dismiss()
+        refused?.let { if (status.failureFor(it.modelId) === it) control.dismiss(it.modelId) }
         asking = null
         refused = null
     }
 
-    fun cancel() = control.cancel()
+    fun cancel(id: String) = control.cancel(id)
 }
 
 @Composable
@@ -95,18 +96,18 @@ internal fun rememberVoiceDownloads(repository: PhoneRepository, downloads: Down
 
 /** One model or extra: how far its download is, and what can be done with it. [onUse] is for a model that can be chosen. */
 internal fun GroupScope.voiceModel(model: VoiceModel, loads: VoiceDownloads, inUse: Boolean = false, onUse: (() -> Unit)? = null) = row(model.name) {
-    val download = loads.download
+    val download = loads.download[model.id] ?: DownloadState()
     val status = loads.status
-    val loading = download.modelId == model.id || status.modelId == model.id
-    val queued = model.id in status.queued
+    val queued = download.queued
+    val loading = !queued && (download.modelId == model.id || model.id in status.active)
     val failure = status.failureFor(model.id)?.takeIf { !model.ready && !loading }
     val part = if (download.modelId == model.id && download.total > 0u && !download.verifying) download.done.toFloat() / download.total.toFloat() else null
     ListRow(
         model.name,
         Modifier.then(if (model.ready && !inUse && onUse != null) Modifier.clickable(role = Role.Button, onClick = onUse) else Modifier).testTag("voice.${model.id}"),
         detail = when {
-            loading && status.waitingForNetwork -> "Waiting for a network connection"
-            loading && status.retryInMs > 0 -> "Connection lost. Trying again"
+            status.active[model.id] == Attempt.Offline -> "Waiting for a network connection"
+            status.active[model.id] == Attempt.Retrying -> "Connection lost. Trying again"
             loading && download.verifying -> CHECKING_FILE
             part != null -> "Downloading ${sizeLabel(download.done)} of ${sizeLabel(download.total)}"
             loading -> "Starting the download"
@@ -116,7 +117,7 @@ internal fun GroupScope.voiceModel(model: VoiceModel, loads: VoiceDownloads, inU
         },
     ) {
         when {
-            loading || queued -> TouchBox("Cancel download", 32, onClick = loads::cancel) { ProgressRing(part) }
+            loading || queued -> TouchBox("Cancel download", 32, onClick = { loads.cancel(model.id) }) { ProgressRing(part) }
             model.ready && onUse != null -> GlyphButton(R.drawable.f7_checkmark_circle_fill, if (inUse) "In use" else "Use ${model.name}", color = if (inUse) LocalIos.current.tint else LocalIos.current.tertiary, onClick = onUse)
             model.ready -> ReadyMark("Downloaded")
             else -> GlyphButton(R.drawable.f7_arrow_down_circle, "Download ${model.name}") { loads.start(model) }
@@ -127,7 +128,7 @@ internal fun GroupScope.voiceModel(model: VoiceModel, loads: VoiceDownloads, inU
 /** The steps to a gated download. It opens when a token is missing, and again with the reason when Hugging Face refused one of [models]. */
 @Composable
 internal fun TokenSheet(loads: VoiceDownloads, models: List<VoiceModel>) {
-    val failure = loads.status.failure?.takeIf { it.needsAccess }
+    val failure = loads.status.failures.values.firstOrNull { it.needsAccess }
     val model = loads.asking
     LaunchedEffect(failure, model == null, models) {
         if (failure != null && model == null) models.firstOrNull { it.id == failure.modelId }?.let { loads.ask(it, failure) }

@@ -140,6 +140,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     /** One user of the speech engine at a time. A device test holds it to keep the model from loading. */
     internal val speech get() = turns.engine
     private val cleanupSelection = Mutex()
+    private val selection = Mutex()
     // All three paths share native cancellation counters, including the last stop retry.
     private val cleanups = Mutex()
     private val settings = Mutex()
@@ -206,7 +207,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         private set
     private val downloadFiles = DownloadFiles()
     private val mutableDownload = downloadFiles.progress
-    override val download: StateFlow<DownloadState> = mutableDownload
+    override val download: StateFlow<Map<String, DownloadState>> = mutableDownload
     private val mutableSystemAvailable = MutableStateFlow(false)
     override val systemAvailable: StateFlow<Boolean> = mutableSystemAvailable
 
@@ -286,40 +287,47 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             labeler.download(reporting(id))
             readSpeakerModel()
         } finally {
-            mutableDownload.value = DownloadState()
+            downloadFiles.finish(id)
         }
         if (isVoice(id)) return@withContext try {
             speaker.download(id, onlineStore.modelToken().ifEmpty { null }, reporting(id))
             // The keyboard reads with this voice model even if the Read Aloud page never opens again.
             setReadAloud(mutableReadAloud.value.among(speaker.models().filter { it.ready }.map { it.id }))
         } finally {
-            mutableDownload.value = DownloadState()
+            downloadFiles.finish(id)
             readVoices()
         }
         try {
+            val speechBefore = mutableSelected.value
+            val cleanupBefore = mutableSelectedCleanup.value
             val downloaded = catalog.download(id, reporting(id))
-            if (downloaded) {
+            if (downloaded) selection.withLock {
                 mutableModels.value = catalog.models()
                 if (catalog.models().any { it.id == id && it.kind == ModelKind.CLEANUP }) {
-                    if (catalog.models().none { it.id == mutableSelectedCleanup.value && it.status == ModelStatus.READY }) selectModel(id)
-                } else {
+                    if (cleanupBefore == mutableSelectedCleanup.value && catalog.models().none { it.id == cleanupBefore && it.status == ModelStatus.READY }) selectLocked(id)
+                } else if (speechBefore == mutableSelected.value) {
                     val selected = catalog.selectionAfterDownload(mutableSelected.value, id)
                     // The recommended model is in use before its download, but not saved yet.
-                    if (selected != mutableSelected.value || preferences.getString("speechModel", "").isNullOrEmpty()) selectModel(selected)
+                    if (selected != mutableSelected.value || preferences.getString("speechModel", "").isNullOrEmpty()) selectLocked(selected)
                 }
             }
             refresh()
         } finally {
-            mutableDownload.value = DownloadState()
+            downloadFiles.finish(id)
         }
     }
 
-    private fun reporting(id: String) = object : DownloadProgress {
-        override fun bytes(done: ULong, total: ULong) {
-            mutableDownload.value = DownloadState(id, done, total)
-        }
-        override fun verifying() {
-            mutableDownload.value = mutableDownload.value.copy(verifying = true)
+    private suspend fun reporting(id: String): DownloadProgress {
+        val work = currentCoroutineContext()
+        return object : DownloadProgress {
+            override fun cancelled() = !work.isActive
+            override fun queued() = downloadFiles.report(id, DownloadState(id, queued = true))
+            override fun bytes(done: ULong, total: ULong) {
+                downloadFiles.report(id, DownloadState(id, done, total))
+            }
+            override fun verifying() {
+                downloadFiles.report(id, mutableDownload.value.getValue(id).copy(verifying = true))
+            }
         }
     }
 
@@ -332,10 +340,10 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         readSpeakerModel()
     }
 
-    override fun cancelDownload() {
-        if (labelHolder.isInitialized()) labeler.cancelDownload()
-        if (speakerHolder.isInitialized()) speaker.cancelDownload()
-        if (ready) catalog.cancelDownload()
+    fun cancelDownload(id: String) {
+        if (id == SPEAKER_LABELS && labelHolder.isInitialized()) labeler.cancelDownload()
+        if (speakerHolder.isInitialized()) speaker.stopDownload(id)
+        if (ready) catalog.stopDownload(id)
     }
 
     /** Ends the dictation in work, and never a recording that the app reads. */
@@ -387,6 +395,10 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     override suspend fun selectModel(id: String) = withContext(Dispatchers.IO) {
         initialize()
+        selection.withLock { selectLocked(id) }
+    }
+
+    private suspend fun selectLocked(id: String) {
         catalog.modelPath(id)
         if (catalog.models().any { it.id == id && it.kind == ModelKind.CLEANUP }) {
             cleanupSelection.withLock {
@@ -403,7 +415,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
                 }
                 mutableSelectedCleanup.value = id
             }
-            return@withContext
+            return
         }
         turns.use {
             if (engineHolder.isInitialized()) unloadSpeech()
@@ -463,7 +475,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         threads = mutableDictation.value.threads,
         desktop = speechDesktop(),
         online = mutableOnline.value.speechEndpoint()?.let { "${it.baseUrl} ${it.model}" },
-        downloading = mutableDownload.value.modelId == mutableSelected.value,
+        downloading = mutableSelected.value in mutableDownload.value,
         installed = mutableModels.value.any { it.id == mutableSelected.value && it.status == ModelStatus.READY },
     )
 
@@ -811,7 +823,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val mutableRemote = MutableStateFlow(RemotePrefs.read(preferences))
     val remote: StateFlow<RemotePrefs> = mutableRemote
     val speechSources: Flow<SpeechSource> =
-        combine(mutableSelected, mutableRemote, mutableOnline, mutableDictation, mutableModels, mutableDownload.map { it.modelId }.distinctUntilChanged()) {
+        combine(mutableSelected, mutableRemote, mutableOnline, mutableDictation, mutableModels, mutableDownload.map { it.keys }.distinctUntilChanged()) {
             speechSource()
         }.distinctUntilChanged()
 

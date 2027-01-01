@@ -73,7 +73,7 @@ fun WelcomeScreen(onboarding: OnboardingViewModel, models: ModelsViewModel, acti
     val speech = catalog.filter { it.kind == ModelKind.SPEECH }
     val model = speech.firstOrNull { it.id == selected } ?: speech.firstOrNull { it.recommended }
     val ready = model?.status == ModelStatus.READY
-    val loading = model != null && status.failureFor(model.id) == null && (download.modelId == model.id || status.modelId == model.id || model.id in status.queued)
+    val loading = model != null && status.failureFor(model.id) == null && (model.id in download || model.id in status.active)
     val step = nextStep(setup, ready, loading, skipped.toSet())
 
     Column(Modifier.fillMaxSize().background(ios.page).safeDrawingPadding().testTag("welcome"), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -91,7 +91,7 @@ fun WelcomeScreen(onboarding: OnboardingViewModel, models: ModelsViewModel, acti
                         model?.let { "Download ${sizeLabel(it.bytes)}" } ?: "Loading", { model?.let { actions.beforeDownload(); models.download(it.id) } }, skip, enabled = model != null,
                         problem = model?.let { status.failureFor(it.id) }?.let { readable(it.message) },
                     )
-                    SetupStep.TryIt -> Try(words, { words = it }, setup, ready, if (loading) modelState(model, download, status) else null, actions.pickKeyboard, onDone)
+                    SetupStep.TryIt -> Try(words, { words = it }, setup, ready, if (loading) modelState(model, download[model?.id] ?: com.mandalsuraj.hushpen.DownloadState(), status) else null, actions.pickKeyboard, onDone)
                 }
             }
         }
