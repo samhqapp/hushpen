@@ -12,6 +12,7 @@ import ctypes as c
 import glob
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -111,6 +112,12 @@ def clip(source, folder, seconds):
     return str(path)
 
 
+def check_audio(data):
+    # Matching hashes can also mean that both runs returned the same NaNs.
+    if not all(math.isfinite(x) for x, in struct.iter_unpack("<f", data)):
+        raise ValueError("Non-finite audio. Check the voice weights for this processor.")
+
+
 def run(args, worker, folder):
     def request(want, **message):
         body = json.dumps(message).encode()
@@ -123,6 +130,8 @@ def run(args, worker, folder):
                 raise ValueError("bad frame length")
             data = worker.stdout.read(length)
             if kind:
+                if voice:
+                    check_audio(data)
                 digest.update(data)
                 continue
             event = json.loads(data)
