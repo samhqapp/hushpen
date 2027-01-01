@@ -15,9 +15,9 @@ use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::gpui::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, ExternalDragPayload, ExternalPaths,
-    FileDragPaths, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Role,
-    StatefulInteractiveElement, Styled, Transformation, Window, div, px, radians, svg,
+    AnyElement, App, AppContext as _, Context, Entity, ExternalDragPayload, FileDragPaths,
+    FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Role,
+    StatefulInteractiveElement, Styled, Window, div, px, svg,
 };
 use hushpen_core::export::Format;
 use hushpen_core::language;

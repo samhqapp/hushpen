@@ -10,8 +10,9 @@ use crate::ui::FADE_DEPTH;
 use gpui_kit::{
     AnyElement, App, Bounds, Entity, HighlightStyle, Hsla, InteractiveElement as _,
     InteractiveText, IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Pixels,
-    SharedString, Styled as _, StyledText, TestSupportExt as _, TextLayout, Window, canvas, div,
-    fill, linear_color_stop, linear_gradient, list, point, px, size as area,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, TestSupportExt as _,
+    TextLayout, Window, canvas, div, fill, linear_color_stop, linear_gradient, list, point, px,
+    size as area,
 };
 use std::cell::Cell;
 use std::ops::Range;

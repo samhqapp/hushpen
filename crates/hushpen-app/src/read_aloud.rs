@@ -282,7 +282,6 @@ pub(crate) struct Focus {
     pub time: FocusHandle,
     pub hint: FocusHandle,
     pub more: FocusHandle,
-    pub other: FocusHandle,
     /// The download button of each voice model.
     pub downloads: Vec<FocusHandle>,
     /// The listen button and the row of each voice.
@@ -330,7 +329,6 @@ impl ReadAloud {
             time: tab(cx),
             hint: tab(cx),
             more: tab(cx),
-            other: tab(cx),
             downloads: VoiceModel::ALL.iter().map(|_| tab(cx)).collect(),
             voices: Vec::new(),
         };

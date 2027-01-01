@@ -32,8 +32,10 @@ pub use data_folder::{MoveState, move_sheet};
 use login::LoginCache;
 pub use login::LoginToggle;
 pub use pages::{Place, Section, SettingsPage};
+#[cfg(test)]
+pub(crate) use panel::reading_rows;
 pub(crate) use panel::{
-    Around, attention, hits, model_controls, quick, reading, reading_rows, render, search_field,
+    Around, attention, hits, model_controls, quick, reading, render, search_field,
 };
 
 impl gpui_kit::EventEmitter<crate::views::View> for Settings {}

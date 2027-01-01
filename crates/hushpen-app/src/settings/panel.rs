@@ -36,7 +36,9 @@ use gpui_kit::{
 use hushpen_core::os::Os;
 use hushpen_core::shortcut::Slot;
 pub(crate) use quick::{attention, quick};
-pub(crate) use reading::{reading, reading_rows};
+pub(crate) use reading::reading;
+#[cfg(test)]
+pub(crate) use reading::reading_rows;
 use std::rc::Rc;
 
 /// The parts of the app the pages show rows of, and the room they have.

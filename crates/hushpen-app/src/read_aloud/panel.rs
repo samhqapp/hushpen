@@ -3,14 +3,11 @@
 
 use super::{Menu, NeuVoice, ReadAloud, weight_position};
 use crate::hook;
-use crate::theme::{self, Palette, radius, size, space};
+use crate::theme::{Palette, space};
 use crate::tts_host::VoiceModel;
 use crate::ui::{self, Kind, Notice};
-use gpui_kit::TestSupportExt as _;
-use gpui_kit::component::input::Textarea;
 use gpui_kit::{
-    AnyElement, App, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, Entity, FocusHandle, IntoElement, ParentElement, Styled, Window, div, px,
 };
 use hushpen_core::kokoro::search::{self as voice_search, Query};
 use hushpen_core::kokoro::{KokoroVoice, MIX_MAX_VOICES, VOICES};

@@ -7,8 +7,9 @@ use crate::motion;
 use crate::theme::{self, HEADING, Palette, StyledType as _, radius, size, space};
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, ExternalPaths, InteractiveElement as _, IntoElement, ParentElement as _,
-    Styled as _, TestSupportExt as _, Transformation, Window, div, px, radians, relative, svg,
+    AnyElement, App, ExternalPaths, InteractiveElement, IntoElement, ParentElement as _,
+    StatefulInteractiveElement, Styled, TestSupportExt as _, Transformation, Window, div, px,
+    radians, relative, svg,
 };
 use std::path::{Path, PathBuf};
 
@@ -169,7 +170,7 @@ fn target(
     icon: IconName,
     count: usize,
     line: String,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
+) -> impl StatefulInteractiveElement + Styled + IntoElement + use<> {
     let (calm, over) = (
         theme::faded(palette.accent, 0.06),
         theme::faded(palette.accent, 0.14),
