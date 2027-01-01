@@ -75,7 +75,7 @@ final class VoiceModelTests: XCTestCase {
         let first = try XCTUnwrap(model.asking)
         XCTAssertEqual(first.entries, entries, "every download goes on after the answer")
         XCTAssertEqual(first.reason, "")
-        XCTAssertNil(model.downloading)
+        XCTAssertTrue(model.downloads.isEmpty)
 
         // The core refuses a token with a space before it asks the internet.
         try model.answer(first, token: "not a token")
@@ -84,7 +84,7 @@ final class VoiceModelTests: XCTestCase {
         await model.resume()
         let second = try XCTUnwrap(model.asking)
         XCTAssertTrue(second.reason.hasPrefix("Hugging Face did not accept the token."), second.reason)
-        XCTAssertNil(model.downloading)
+        XCTAssertTrue(model.downloads.isEmpty)
         XCTAssertEqual(model.notice, "")
 
         model.asking = nil
@@ -116,10 +116,10 @@ final class VoiceModelTests: XCTestCase {
             return true
         }, refresh: {
             await Task.yield()
-            self.model.cancelDownload()
+            self.model.cancelDownload("one")
         })
         XCTAssertEqual(started, ["one"])
-        XCTAssertNil(model.downloading)
+        XCTAssertTrue(model.downloads.isEmpty)
         await model.download([entries[1]], transfer: { id, _, _ in
             started.append(id)
             return true
