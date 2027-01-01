@@ -173,6 +173,43 @@ fn parakeet_refuses_what_it_cannot_do_and_finds_no_words_in_silence() {
     );
 }
 
+/// With Metal the predictor and joint are `hushpen-parakeet-decoder.h`, on the CPU they are the
+/// ggml graph. The job is longer than one window, so its windows overlap in the decoders.
+#[cfg(target_os = "macos")]
+#[test]
+fn parakeet_decodes_the_same_words_with_and_without_the_gpu() {
+    let clip = speech();
+    let pcm: Vec<f32> = clip.iter().copied().cycle().take(clip.len() * 30).collect();
+    let [cpu, gpu] = [false, true].map(|gpu| {
+        let mut steps = Vec::new();
+        let result = load(gpu)
+            .transcribe_stream(
+                &mut Growing(&pcm, 0),
+                &TranscribeOptions::default(),
+                &CancelFlag::new(),
+                &mut |step| steps.push(step),
+            )
+            .expect("transcribe");
+        assert!(steps.is_sorted(), "{steps:?}");
+        assert_eq!(steps.last(), Some(&1.0));
+        assert!(
+            result.segments.is_sorted_by_key(|word| word.start_ms),
+            "words out of order"
+        );
+        // The two encoders round differently, which is enough to turn "one two" into "1 2" or "12".
+        let words = words(&result.text);
+        let is_number = |word: &&str| {
+            word.bytes().all(|byte| byte.is_ascii_digit())
+                || ["one", "two", "three", "four", "five"].contains(word)
+        };
+        let (numbers, others): (Vec<&str>, Vec<&str>) =
+            words.split_whitespace().partition(is_number);
+        assert!(numbers.len() >= 30, "numbers are missing: {words}");
+        others.join(" ")
+    });
+    assert_eq!(gpu, cpu);
+}
+
 /// The encoder cannot be stopped inside a native call, so this bounds one decoded span.
 #[test]
 fn parakeet_stops_a_long_cpu_job_within_one_second() {
@@ -366,7 +403,7 @@ impl hushpen_engine::PcmSource for Growing<'_> {
     }
 
     fn fraction_read(&self) -> f32 {
-        0.0
+        self.1 as f32 / self.0.len() as f32
     }
 }
 

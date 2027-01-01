@@ -318,12 +318,12 @@ macOS, Windows and Linux have the same screens. A row names the system where it 
 | Prompt | Settings > Cleanup > Edit or View on a profile | The prompt, Tone and Format for one model, what is sent, Reset to Default, Done |
 | Settings > Permissions | Settings > Permissions | macOS: Microphone, Accessibility, Input Monitoring. Windows: Microphone, Admin apps, Shortcuts in other apps. Linux: display system, Microphone, tray icon. |
 | Settings > Advanced | Settings > Advanced | Use the GPU (macOS), Threads, Data folder |
-| Setup 1: Permissions | First start | The same rows as Settings > Permissions, Continue |
-| Setup 2: Microphone test | After step 1 | Microphone menu, Test, level, the text Hushpen heard, Back, Continue |
-| Setup 3: Speech model | After step 2 | Eight models with download, Back, Continue |
-| Setup 4: Shortcut practice | After step 3 | "Hold the key, say a sentence, then let go.", Record, the text, Back, Continue |
-| Setup 5: Updates | After step 4 | Check for updates, Back, Finish |
-| Repair page | Opens at start when a permission is gone | The Permissions rows, Continue |
+| Setup 1: Permissions | First start | The same rows as Settings > Permissions, Skip, Continue, Skip Setup at the top right |
+| Setup 2: Microphone test | After step 1 | Microphone menu, Test, level, the text Hushpen heard, Back, Skip, Continue, Skip Setup |
+| Setup 3: Speech model | After step 2 | TinyASR in your languages and eight other models, each with download, Back, Skip, Continue, Skip Setup |
+| Setup 4: Shortcut practice | After step 3 | "Hold the key, say a sentence, then let go.", Record, the text, Back, Skip, Continue, Skip Setup |
+| Setup 5: Updates | After step 4 | Check for updates, Back, Finish, Skip Setup. Skip shows on steps 1 to 4 only while Continue waits. |
+| Repair page | Opens at start when a permission is gone | The Permissions rows, Continue, Skip |
 | Update banner | Above every page while an update waits | Version, Not now, Download and install, Restart to update, or Open release page |
 | About page | Settings > About | Version, Check for Updates, links, licenses, log folder, Animation, This copy of Hushpen |
 | About window | Tray > About Hushpen, macOS menu > About Hushpen | Version, Check for Updates, Website, Licenses, Forum, Support |

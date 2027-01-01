@@ -364,6 +364,28 @@ struct Held {
     idle: Idle,
     /// The idle rule ran since the last job, so the worker waits for work without a timer.
     idle_done: bool,
+    #[cfg(target_os = "macos")]
+    last_work: Option<Instant>,
+}
+
+#[cfg(target_os = "macos")]
+fn prefetch_live(path: &Path, gpu: bool, idle: Duration) -> bool {
+    gpu && idle >= Duration::from_secs(30) && crate::cohere::is_cohere(path)
+}
+
+#[cfg(target_os = "macos")]
+fn warm_file(file: File) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    // Read the held inode without moving the shared file cursor or retaining a copy.
+    let mut buffer = vec![0; 256 * 1024];
+    let mut offset = 0;
+    loop {
+        let n = file.read_at(&mut buffer, offset)?;
+        if n == 0 {
+            return Ok(());
+        }
+        offset += n as u64;
+    }
 }
 
 impl Worker {
@@ -396,6 +418,10 @@ impl Worker {
             if catch_unwind(AssertUnwindSafe(|| self.handle(&mut held, item))).is_err() {
                 self.panicked(&mut held, job);
             }
+            #[cfg(target_os = "macos")]
+            {
+                held.last_work = Some(Instant::now());
+            }
         }
     }
 
@@ -418,6 +444,21 @@ impl Worker {
             } => {
                 // The user waits for these words. A long import runs beside other programs.
                 hushpen_core::threads::run_ahead(true);
+                // Clean Metal pages can be reclaimed during a break. Bring them back
+                // during capture, without waiting for disk on the microphone thread.
+                #[cfg(target_os = "macos")]
+                if capture_closed.is_some()
+                    && let (Some(model), Some(engine), Some(last)) =
+                        (&held.model, &held.engine, held.last_work)
+                    && prefetch_live(&model.path, engine.gpu_in_use(), last.elapsed())
+                    && let Some(file) = lock(&self.held_model)
+                        .as_ref()
+                        .and_then(|f| f.try_clone().ok())
+                {
+                    let _ = thread::Builder::new()
+                        .name("cohere-read-ahead".into())
+                        .spawn(move || warm_file(file));
+                }
                 self.reload_for(held, job);
                 self.transcribe(
                     held.engine.as_deref_mut(),
@@ -1112,6 +1153,17 @@ mod tests {
             assert_eq!(lock(&capture.ready).try_recv(), Ok(()));
             assert_eq!(job.cancel.is_cancelled(), cancel);
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn prefetch_only_idle_cohere_on_metal() {
+        let path = Path::new("cohere-transcribe-2-nano-q8_0.gguf");
+        let idle = Duration::from_secs(30);
+        assert!(prefetch_live(path, true, idle));
+        assert!(!prefetch_live(path, true, Duration::from_secs(29)));
+        assert!(!prefetch_live(path, false, idle));
+        assert!(!prefetch_live(Path::new("whisper.bin"), true, idle));
     }
 
     #[test]

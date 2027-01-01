@@ -41,7 +41,11 @@
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 
 namespace {
 
@@ -85,6 +89,8 @@ struct model {
     hparams hp;
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr, buf_cpu = nullptr; // buf_cpu: non-repacked part of a repack load
+    ggml_context* fold_ctx = nullptr;
+    ggml_backend_buffer_t fold_buf = nullptr;
     int n_repacked = 0;
     core_gguf::tensor_map tensors;
     std::vector<float> mel_fb, window;
@@ -243,12 +249,32 @@ std::vector<int64_t> kv_int_array(gguf_context* g, const std::string& k) {
 // Fold the inference-mode BatchNorm into the depthwise conv: w *= s, b = (b - mean) * s + beta,
 // s = gamma / sqrt(var + eps). PyTorch's BatchNorm1d default eps (1e-5); the GGUF stores the
 // raw statistics, so the fold is exact up to that constant.
-void fold_batchnorm(model& m) {
+bool fold_batchnorm(model& m, ggml_backend_t backend, bool separate) {
+    // Metal can dirty the entire writable mapping on import. Only these two tensors
+    // per layer need to change, so keep their folded values in a small side buffer.
+    std::vector<std::pair<ggml_tensor*, ggml_tensor*>> folded;
+    if (separate) {
+        m.fold_ctx = ggml_init({2 * m.enc.size() * ggml_tensor_overhead(), nullptr, true});
+        if (!m.fold_ctx)
+            return false;
+        for (const auto& L : m.enc)
+            folded.emplace_back(ggml_dup_tensor(m.fold_ctx, L.dw_w), ggml_dup_tensor(m.fold_ctx, L.dw_b));
+        m.fold_buf = ggml_backend_alloc_ctx_tensors(m.fold_ctx, backend);
+        if (!m.fold_buf)
+            return false;
+        ggml_backend_buffer_set_usage(m.fold_buf, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+    }
+    auto next = folded.begin();
     const int d = m.hp.enc_d, k = m.hp.conv_k;
     for (auto& L : m.enc) {
         GGML_ASSERT(L.dw_w->type == GGML_TYPE_F32 && L.dw_b->type == GGML_TYPE_F32);
         auto mean = to_f32(L.bn_mean), var = to_f32(L.bn_var), g = to_f32(L.bn_w), beta = to_f32(L.bn_b);
         auto w = to_f32(L.dw_w), b = to_f32(L.dw_b);
+        if (separate) {
+            L.dw_w = next->first;
+            L.dw_b = next->second;
+            ++next;
+        }
         for (int c = 0; c < d; c++) {
             const float s = g[c] / std::sqrt(var[c] + 1e-5f);
             for (int i = 0; i < k; i++)
@@ -258,6 +284,7 @@ void fold_batchnorm(model& m) {
         ggml_backend_tensor_set(L.dw_w, w.data(), 0, w.size() * sizeof(float));
         ggml_backend_tensor_set(L.dw_b, b.data(), 0, b.size() * sizeof(float));
     }
+    return true;
 }
 
 bool load(model& m, const char* path, ggml_backend_t backend) {
@@ -373,11 +400,15 @@ bool load(model& m, const char* path, ggml_backend_t backend) {
         return false;
     };
     core_gguf::WeightLoad wl;
+    core_gguf::WeightUsagePolicy usage;
+#if defined(__APPLE__) && TARGET_OS_OSX
+    usage.read_only_gpu_mapping = !core_cpu_backend::is_cpu(backend);
+#endif
     int n_repacked = 0;
     const bool loaded =
         core_cpu_backend::is_cpu(backend)
             ? core_gguf::load_weights_repack(path, backend, is_matmul_weight, nullptr, kTag, wl, &n_repacked)
-            : core_gguf::load_weights(path, backend, kTag, wl);
+            : core_gguf::load_weights(path, backend, kTag, wl, usage);
     if (!loaded)
         return false;
     m.ctx = wl.ctx;
@@ -482,8 +513,7 @@ bool load(model& m, const char* path, ggml_backend_t backend) {
         L.up_w = L.gate_up_w ? nullptr : req(m, p + "ffn_up.weight");
         L.down_w = req(m, p + "ffn_down.weight");
     }
-    fold_batchnorm(m);
-    return true;
+    return fold_batchnorm(m, backend, usage.read_only_gpu_mapping);
 }
 
 // ---- graph helpers ---------------------------------------------------------
@@ -2409,6 +2439,10 @@ extern "C" void cohere_v2_free(struct cohere_v2_context* c) {
         ggml_free(c->kv_ctx);
     if (c->sched)
         ggml_backend_sched_free(c->sched);
+    if (c->m.fold_buf)
+        ggml_backend_buffer_free(c->m.fold_buf);
+    if (c->m.fold_ctx)
+        ggml_free(c->m.fold_ctx);
     if (c->m.buf)
         core_gguf::release_weight_buffer(c->m.buf);
     if (c->m.buf_cpu)

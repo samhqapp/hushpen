@@ -81,7 +81,7 @@ impl History {
             } else if self.silent_playback {
                 Player::silent(&file)
             } else {
-                Player::open(&file)
+                Player::open(&file).map(Player::at_normal_loudness)
             };
             let player = opened.map_err(|error| {
                 log::warn!("the audio of a transcript could not be read: {error}");

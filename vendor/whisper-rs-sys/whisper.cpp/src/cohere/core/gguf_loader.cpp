@@ -709,7 +709,7 @@ static bool load_weights_impl(const char* path, ggml_backend_t backend, IncludeT
         ggml_backend_dev_props props{};
         ggml_backend_dev_get_props(dev, &props);
         if (props.caps.buffer_from_host_ptr) {
-            MappedFile mf(path, /*writable=*/true);
+            MappedFile mf(path, /*writable=*/!usage.read_only_gpu_mapping);
             if (mf.ok) {
                 const size_t data_off = gguf_get_data_offset(gctx);
                 if (data_off > mf.size) {

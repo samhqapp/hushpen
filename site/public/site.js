@@ -25,6 +25,7 @@
       body.append(...[...body.rows].sort((x, y) => v(x) - v(y)));
     };
     bs.forEach((b) => b.addEventListener('click', () => pick(b)));
+    const more = $('.bd-more button', el); more.addEventListener('click', () => { const all = el.classList.toggle('all'); more.setAttribute('aria-expanded', all); more.textContent = all ? 'Show the best Hushpen models only' : 'Show 3 more Hushpen models'; });
   });
   $$('[data-heat]').forEach((el) => {
     const hs = $$('thead th', el), body = $('tbody', el);
@@ -48,7 +49,8 @@
   const links = $$('nav a', nav), here = links.find((a) => a.getAttribute('aria-current') === 'page'), bar = $('nav', nav), u = $('.hairline u', nav);
   let over = null;
   const tick = () => {
-    const at = here || links.findLast((a) => a.hash && document.getElementById(a.hash.slice(1))?.getBoundingClientRect().top <= innerHeight * .4);
+    const seen = (id) => document.getElementById(id)?.getBoundingClientRect().top <= innerHeight * .4;
+    const at = here || (seen('faq') ? undefined : links.findLast((a) => a.hash && seen(a.hash.slice(1)))); // the questions have no link
     if (!here) links.forEach((a) => { if (a === at) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); });
     const to = over || at, on = !!to?.offsetWidth;
     if (on) {

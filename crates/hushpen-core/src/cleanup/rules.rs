@@ -1,7 +1,7 @@
 //! The rule pass: spoken punctuation, fillers, "no wait" corrections, "scratch that", repeated
 //! words, then capitals and spacing. Each stage takes tokens and returns tokens.
 
-use super::token::{Tok, normalize, render, tokenize};
+use super::token::{SPOKEN_INSIDE, Tok, normalize, render, tokenize};
 
 /// Which rules run. `cleanup.rules` off skips the whole pass, so it is not an option here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +39,25 @@ const DETERMINERS: [&str; 18] = [
     "each", "every", "any", "same", "no",
 ];
 
+/// Verbs and nouns that are also first names.
+const WORDS_AND_NAMES: [&str; 24] = [
+    "art", "bill", "chase", "dawn", "dean", "drew", "faith", "frank", "grace", "grant", "hope",
+    "jack", "joy", "june", "mark", "may", "miles", "pat", "ray", "rob", "rose", "sue", "sunny",
+    "will",
+];
+
+/// "Period" after one of these is the time itself ("the grace period ends on Monday").
+const KINDS_OF_PERIOD: [&str; 8] = [
+    "grace",
+    "trial",
+    "notice",
+    "time",
+    "waiting",
+    "cooling",
+    "holding",
+    "probation",
+];
+
 /// Before "scratch that" these make it an ordinary phrase ("I need to scratch that").
 const NOT_BEFORE_SCRATCH: [&str; 20] = [
     "to", "i", "you", "we", "they", "he", "she", "it", "can", "will", "would", "could", "should",
@@ -53,10 +72,20 @@ pub fn clean(raw: &str, options: &Options) -> String {
     if options.spoken_punctuation {
         tokens = spoken_punctuation(tokens);
     }
-    let tokens = remove_fillers(normalize(tokens));
+    let mut tokens = normalize(tokens);
+    // Marked before the fillers go: the "uh" shows that the word after it did not open the sentence.
+    mark_capitals_inside_a_sentence(&mut tokens);
+    let tokens = remove_fillers(tokens);
     let tokens = apply_corrections(normalize(tokens));
     let tokens = scratch_that(tokens);
-    let tokens = collapse_repeats(normalize(tokens));
+    let tokens = super::mic_test::restore_mic(normalize(tokens));
+    let mut tokens = collapse_repeats(tokens);
+    // The mark goes before `render`, which would not end a marked last word with a period.
+    for token in &mut tokens {
+        if let Tok::Word(word) = token {
+            word.retain(|c| c != SPOKEN_INSIDE);
+        }
+    }
     render(tokens)
 }
 
@@ -92,6 +121,7 @@ fn spoken_punctuation(tokens: Vec<Tok>) -> Vec<Tok> {
     while at < tokens.len() {
         if let Some((len, command)) = spoken_command(&tokens, at)
             && command_applies(&command, out.last())
+            && !names_a_period(&tokens, at, out.last())
         {
             out.push(match command {
                 Spoken::Mark(mark) => Tok::Punct(mark.to_owned()),
@@ -104,6 +134,60 @@ fn spoken_punctuation(tokens: Vec<Tok>) -> Vec<Tok> {
         }
     }
     out
+}
+
+/// True for "period" as a noun: after a word such as "grace", with more words behind it.
+fn names_a_period(tokens: &[Tok], at: usize, previous: Option<&Tok>) -> bool {
+    tokens[at].key().as_deref() == Some("period")
+        && matches!(tokens.get(at + 1), Some(Tok::Word(_)))
+        && previous
+            .and_then(Tok::key)
+            .is_some_and(|key| KINDS_OF_PERIOD.contains(&key.as_str()))
+}
+
+fn is_capital(token: &Tok) -> bool {
+    token
+        .word()
+        .is_some_and(|word| word.starts_with(char::is_uppercase))
+}
+
+/// Marks the "Will" of each "Will will" that had something before it in its sentence, so the speech
+/// model did not owe it the capital.
+// shortcut: a sentence that opens with "Will will" still loses a word; lift when "Will will be
+// there" may keep both.
+fn mark_capitals_inside_a_sentence(tokens: &mut [Tok]) {
+    for at in 2..tokens.len() {
+        let before = &tokens[at - 2];
+        if !before.is_sentence_end()
+            && !matches!(before, Tok::Break(_))
+            && is_capital(&tokens[at - 1])
+            && !is_capital(&tokens[at])
+            && tokens[at - 1].key() == tokens[at].key()
+            && let Tok::Word(name) = &mut tokens[at - 1]
+        {
+            name.push(SPOKEN_INSIDE);
+        }
+    }
+}
+
+/// "will Will" and "did Mark mark": a name beside the same word, not a word said twice. The
+/// capital that opens a sentence says little, so "Will will you stay" is still a word said twice.
+fn is_name_beside_its_word(word: &Tok, before: &[Tok], next: Option<&Tok>) -> bool {
+    let [.., last] = before else {
+        return false;
+    };
+    let inside = matches!(before, [.., Tok::Word(_), _])
+        || last.word().is_some_and(|w| w.ends_with(SPOKEN_INSIDE));
+    word.key()
+        .is_some_and(|key| WORDS_AND_NAMES.contains(&key.as_str()))
+        && is_capital(word) != is_capital(last)
+        && (is_capital(word) || inside || !asks(next))
+}
+
+/// Whether `next` is who a question is about: "will you", "may I".
+fn asks(next: Option<&Tok>) -> bool {
+    next.and_then(Tok::key)
+        .is_some_and(|key| ["i", "you", "he", "she", "we", "they"].contains(&key.as_str()))
 }
 
 fn command_applies(command: &Spoken, previous: Option<&Tok>) -> bool {
@@ -205,10 +289,39 @@ fn apply_corrections(tokens: Vec<Tok>) -> Vec<Tok> {
             at = end;
             continue;
         }
+        if let Some(end) = swap_end(&tokens, at, &out) {
+            out.pop();
+            out.push(tokens[end - 1].clone());
+            at = end;
+            continue;
+        }
         out.push(tokens[at].clone());
         at += 1;
     }
     out
+}
+
+/// The end of "no wait Y" or "I mean Y" said without a pause, when Y and the word before it are
+/// both names or both numbers: "Monday no wait Tuesday", "Priya I mean Pooja".
+fn swap_end(tokens: &[Tok], at: usize, out: &[Tok]) -> Option<usize> {
+    let key = |at: usize| tokens.get(at).and_then(Tok::key);
+    let marker = (key(at)?, key(at + 1)?);
+    if !matches!(
+        (marker.0.as_str(), marker.1.as_str()),
+        ("no", "wait") | ("i", "mean")
+    ) {
+        return None;
+    }
+    let (old, new) = (out.last()?, tokens.get(at + 2)?);
+    let number = |token: &Tok| {
+        token
+            .key()
+            .is_some_and(|key| key.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    // The first word of a sentence has a capital whatever it is.
+    let inside = matches!(out, [.., Tok::Word(_), _]);
+    let names = inside && is_capital(old) && is_capital(new) && new.key()? != "i";
+    (names || (number(old) && number(new))).then_some(at + 3)
 }
 
 /// The end of the words Y after "no wait", when `out` ends in words Y can replace.
@@ -273,9 +386,11 @@ fn scratch_applies(previous: Option<&Tok>, next: Option<&Tok>) -> bool {
 
 fn collapse_repeats(tokens: Vec<Tok>) -> Vec<Tok> {
     let mut out: Vec<Tok> = Vec::with_capacity(tokens.len());
-    for token in tokens {
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
         if let (Some(key), Some(last)) = (token.key(), out.last().and_then(Tok::key))
             && key == last
+            && !is_name_beside_its_word(&token, &out, tokens.peek())
             && key.chars().all(|c| c.is_alphabetic() || c == '\'')
             && !key.is_empty()
             && !ALLOWED_DOUBLES.contains(&key.as_str())

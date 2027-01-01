@@ -7,6 +7,20 @@ use std::{
 };
 
 const SECOND: usize = TARGET_RATE as usize;
+/// How much of a long recording is read to tell how loud its speech is.
+const LEVEL_SECONDS: usize = 60;
+
+/// The gain for the recording at `path`, from its first minute. 1.0 when it cannot be read: the
+/// playback itself then reports the error.
+fn gain_of(path: &Path) -> f32 {
+    let mut samples = Vec::new();
+    if let Ok(mut decoder) = FileDecoder::open(path) {
+        while samples.len() < LEVEL_SECONDS * SECOND && decoder.read(&mut samples).unwrap_or(false)
+        {
+        }
+    }
+    crate::loudness::quiet_gain(&samples, TARGET_RATE)
+}
 
 pub(super) struct Window {
     pub start: usize,
@@ -26,7 +40,7 @@ impl Window {
 }
 
 impl Player {
-    /// Playback only. Keep a second of headroom during normal play and seek by packet.
+    /// Playback only, with quiet speech at a normal loudness. Keep a second of headroom during normal play and seek by packet.
     pub fn recording(path: &Path) -> Result<Self, PlaybackError> {
         let mut decoder = FileDecoder::open(path).map_err(|err| PlaybackError(err.to_string()))?;
         let duration = decoder
@@ -47,6 +61,7 @@ impl Player {
             .name("history-audio".into())
             .spawn(move || {
                 let mut next = Vec::new();
+                let mut gain = None;
                 while queue.recv().is_ok() {
                     let Some(shared) = weak.upgrade() else { break };
                     let (position, end, seek) = {
@@ -75,7 +90,9 @@ impl Player {
                         }
                         Ok::<_, crate::decode::DecodeError>((start, false))
                     })();
+                    let gain = *gain.get_or_insert_with(|| gain_of(&path));
                     let mut track = lock(&shared);
+                    track.gain = gain;
                     let (start, eof) = match decoded {
                         Ok(result) => result,
                         Err(err) => {
