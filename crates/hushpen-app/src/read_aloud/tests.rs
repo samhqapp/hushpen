@@ -73,6 +73,22 @@ impl SpeechEngine for FakeVoice {
             samples: vec![0.1; CHUNK_SAMPLES],
         })
     }
+
+    /// Like the real voices, it gives no sound at all for a part it cannot say: here one without
+    /// English letters.
+    fn speak_into(
+        &self,
+        text: &str,
+        voice: Option<&str>,
+        speed: f32,
+        sink: &mut dyn FnMut(Pcm) -> bool,
+    ) -> Result<(), SpeechError> {
+        let pcm = self.speak(text, voice, speed)?;
+        if text.chars().any(|c| c.is_ascii_alphanumeric()) {
+            sink(pcm);
+        }
+        Ok(())
+    }
 }
 
 type Work = Rc<RefCell<VecDeque<Box<dyn FnOnce() + Send>>>>;
@@ -543,9 +559,11 @@ fn playback_starts_with_the_first_chunk_before_the_rest_is_made(cx: &mut TestApp
     assert!(matches!(first, SpeechEvent::Audio { done: 1, total, .. } if total > 1));
     assert_eq!(state(cx, &fixture)["starting"], true, "no sound yet");
 
-    fixture.read.update(cx, |read, cx| read.speech(first, cx));
+    fixture
+        .read
+        .update(cx, |read, cx| read.speech(first, true, cx));
     let playing = fixture.read.read_with(cx, |read, _| {
-        read.audio.as_ref().unwrap().player.is_playing()
+        read.read.audio.as_ref().unwrap().player.is_playing()
     });
     assert!(playing, "the first chunk plays at once");
     assert_eq!(state(cx, &fixture)["starting"], false);
@@ -822,4 +840,290 @@ fn an_export_of_new_speech_goes_in_history_once(cx: &mut TestAppContext) {
         1,
         "the second export reused the speech"
     );
+}
+
+const STORY: &str = "The first sentence is here. The second one follows it. A third one ends it.";
+
+/// Plays [`STORY`] until all of it is made.
+fn story(cx: &mut VisualTestContext, fixture: &Fixture) {
+    type_text(cx, fixture, STORY);
+    fixture.read.update(cx, |read, cx| read.play(cx)).unwrap();
+    run_all(cx, fixture);
+}
+
+/// Whether the text is read, and where.
+fn place(cx: &mut VisualTestContext, fixture: &Fixture) -> (bool, u64) {
+    let state = state(cx, fixture);
+    (
+        state["reading"] == true,
+        state["position_ms"].as_u64().unwrap(),
+    )
+}
+
+#[gpui_kit::test]
+fn a_pause_keeps_the_place_and_the_skips_move_it(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    story(cx, &fixture);
+    let end = state(cx, &fixture)["total_ms"].as_u64().unwrap();
+    assert!(end >= 100, "{end}");
+    fixture.read.update(cx, |read, cx| read.seek(50, cx));
+    fixture.read.update(cx, |read, cx| read.toggle(cx)).unwrap();
+    assert_eq!(place(cx, &fixture), (false, 50));
+    fixture.read.update(cx, |read, cx| read.toggle(cx)).unwrap();
+    assert_eq!(place(cx, &fixture), (true, 50));
+    fixture.read.update(cx, |read, cx| read.skip(-SKIP_MS, cx));
+    assert_eq!(place(cx, &fixture).1, 0);
+    fixture.read.update(cx, |read, cx| read.skip(SKIP_MS, cx));
+    assert_eq!(place(cx, &fixture).1, end);
+    assert_eq!(rows(&fixture).len(), 1, "one read");
+}
+
+#[gpui_kit::test]
+fn a_click_on_a_sentence_reads_from_there(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    story(cx, &fixture);
+    fixture.read.update(cx, |read, cx| {
+        assert!(read.shows_read());
+        read.read_from(2, cx);
+    });
+    let at = state(cx, &fixture);
+    assert_eq!((&at["sentence"], &at["reading"]), (&json!(2), &json!(true)));
+}
+
+#[gpui_kit::test]
+fn a_sample_of_a_voice_leaves_the_read_at_its_place(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    story(cx, &fixture);
+    fixture.read.update(cx, |read, cx| {
+        read.seek(50, cx);
+        read.preview_voice("am_adam", cx).unwrap();
+        assert!(!read.reading(), "the read waits");
+        assert_eq!(read.previewed_voice(), Some("am_adam"));
+    });
+    run_all(cx, &fixture);
+    let spoken = fixture.kokoro.spoken_voices();
+    assert_eq!(spoken.last(), Some(&Some("am_adam".to_owned())));
+    assert_eq!(
+        state(cx, &fixture)["voice"],
+        DEFAULT_VOICE,
+        "the chosen voice stays"
+    );
+    fixture.read.update(cx, |read, cx| read.toggle(cx)).unwrap();
+    assert_eq!(state(cx, &fixture)["previewing"], false);
+    assert_eq!(place(cx, &fixture), (true, 50));
+    assert_eq!(rows(&fixture).len(), 1, "the sample is not a read");
+}
+
+#[gpui_kit::test]
+fn a_new_voice_goes_on_at_the_sentence_that_sounds(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    story(cx, &fixture);
+    let before = fixture.kokoro.spoken_voices().len();
+    fixture.read.update(cx, |read, cx| {
+        read.read_from(1, cx);
+        read.set_voice("am_adam", cx).unwrap();
+        read.set_voice("bf_emma", cx).unwrap();
+    });
+    cx.executor().advance_clock(SETTLE * 2);
+    run_all(cx, &fixture);
+    let spoken = fixture.kokoro.spoken.lock().unwrap().clone();
+    let anew: String = spoken[before..]
+        .iter()
+        .map(|(text, ..)| text.as_str())
+        .collect();
+    assert!(anew.starts_with("The second one"), "{anew}");
+    assert!(
+        spoken[before..]
+            .iter()
+            .all(|(_, voice, _)| voice.as_deref() == Some("bf_emma")),
+        "only the last choice speaks"
+    );
+    assert_eq!(state(cx, &fixture)["sentence"], 1);
+}
+
+#[gpui_kit::test]
+fn one_file_that_cannot_be_read_leaves_the_others(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    let good = fixture.folder.path().join("good.txt");
+    std::fs::write(&good, "Some words.").unwrap();
+    let paths = [fixture.folder.path().join("gone.txt"), good];
+    fixture
+        .read
+        .update(cx, |read, cx| read.open_text_files(&paths, cx));
+    let state = state(cx, &fixture);
+    assert_eq!(state["text_chars"], 11);
+    assert!(state["error"].is_string());
+}
+
+const TWO_PARTS: &str = "One short line to begin with, so the voice starts at once here. \
+    Then a second sentence follows it. And a third one ends the text.";
+
+/// A line of only signs, too long to stand in one part with the words before it.
+fn signs() -> String {
+    "*".repeat(80)
+}
+
+#[gpui_kit::test]
+fn a_last_sentence_with_no_sound_is_a_place_like_any_other(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    type_text(
+        cx,
+        &fixture,
+        &format!(
+            "One short line to begin with, so the voice starts here.\n{}",
+            signs()
+        ),
+    );
+    fixture.read.update(cx, |read, cx| read.play(cx)).unwrap();
+    // A click on the signs while the voice still works, then once it is done.
+    for _ in 0..2 {
+        fixture.read.update(cx, |read, cx| read.read_from(1, cx));
+        run_all(cx, &fixture);
+        let now = state(cx, &fixture);
+        assert_eq!(now["complete"], true, "{now}");
+        assert_eq!(now["position_ms"], now["audio_ms"], "{now}");
+        assert_eq!(now["playing"], false, "nothing is left to hear: {now}");
+        assert_eq!(now["sentence"], 1, "{now}");
+    }
+    fixture.read.update(cx, |read, cx| read.read_from(0, cx));
+    let now = state(cx, &fixture);
+    assert_eq!(
+        (&now["position_ms"], &now["playing"]),
+        (&json!(0), &json!(true))
+    );
+}
+
+#[gpui_kit::test]
+fn a_text_with_no_sound_at_all_stands_still(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    let text = format!("\u{3053}\u{3093}\n{}", signs());
+    type_text(cx, &fixture, &text);
+    fixture.read.update(cx, |read, cx| read.play(cx)).unwrap();
+    run_all(cx, &fixture);
+    fixture.read.update(cx, |read, cx| {
+        read.read_from(0, cx);
+        read.read_from(1, cx);
+        read.seek(500, cx);
+    });
+    let now = state(cx, &fixture);
+    assert_eq!(now["complete"], true, "{now}");
+    assert_eq!(now["playing"], false, "{now}");
+    assert_eq!(
+        (&now["position_ms"], &now["total_ms"]),
+        (&json!(0), &json!(0))
+    );
+    assert!(rows(&fixture).is_empty(), "nothing was read");
+}
+
+/// Lets the timer of a read run, which keeps its place.
+fn tick(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(PLAYING_TICK * 2);
+    cx.run_until_parked();
+}
+
+/// Reads [`TWO_PARTS`], stops where its second sentence starts, and puts other text on the page. Returns the place.
+fn stop_on_the_way(cx: &mut VisualTestContext, fixture: &Fixture) -> u64 {
+    type_text(cx, fixture, TWO_PARTS);
+    fixture.read.update(cx, |read, cx| read.play(cx)).unwrap();
+    run_all(cx, fixture);
+    let at = state(cx, fixture)["audio_ms"].as_u64().unwrap() / 2;
+    fixture.read.update(cx, |read, cx| {
+        read.seek(at, cx);
+        read.edit(cx);
+    });
+    tick(cx);
+    type_text(cx, fixture, "Something else.");
+    at
+}
+
+fn recents(cx: &mut VisualTestContext, fixture: &Fixture) -> Vec<Recent> {
+    fixture
+        .read
+        .read_with(cx, |read, _| read.recents().to_vec())
+}
+
+#[gpui_kit::test]
+fn an_earlier_text_goes_on_where_it_stopped_with_the_sound_it_has(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    let at = stop_on_the_way(cx, &fixture);
+    let listed = recents(cx, &fixture);
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].title.starts_with("One short line"));
+    assert!(listed[0].detail.ends_with(" left, Heart"), "{listed:?}");
+    assert!((0.4..0.6).contains(&listed[0].heard), "{listed:?}");
+    assert!(listed[0].has_audio);
+
+    let spoken = fixture.kokoro.spoken_voices().len();
+    fixture
+        .read
+        .update(cx, |read, cx| read.go_on_with(&listed[0].id, cx))
+        .unwrap();
+    run_all(cx, &fixture);
+    assert_eq!(fixture_text(cx, &fixture), TWO_PARTS);
+    let now = state(cx, &fixture);
+    assert_eq!(now["reading"], true, "{now}");
+    assert_eq!(now["position_ms"], at);
+    assert_eq!(fixture.kokoro.spoken_voices().len(), spoken, "nothing anew");
+    assert_eq!(rows(&fixture).len(), 1);
+}
+
+#[gpui_kit::test]
+fn an_earlier_text_without_its_sound_is_spoken_anew_to_its_place(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    let at = stop_on_the_way(cx, &fixture);
+    let row = rows(&fixture).remove(0);
+    let root = fixture.storage.data.root();
+    std::fs::remove_file(root.join(row.audio_path.unwrap())).unwrap();
+    fixture
+        .read
+        .update(cx, |read, cx| read.go_on_with(&row.id, cx))
+        .unwrap();
+    run_all(cx, &fixture);
+    let now = state(cx, &fixture);
+    assert_eq!(now["playing"], true, "{now}");
+    let position = now["position_ms"].as_u64().unwrap();
+    assert!(position.abs_diff(at) <= 2, "{position} for {at}");
+    assert_eq!(rows(&fixture).len(), 1, "History keeps one row of it");
+}
+
+#[gpui_kit::test]
+fn a_text_heard_to_its_end_starts_over_and_keeps_its_file_name(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    let path = fixture.folder.path().join("rivers.txt");
+    std::fs::write(&path, TWO_PARTS).unwrap();
+    fixture.read.update(cx, |read, cx| {
+        read.open_text_file(path, cx);
+        read.play(cx).unwrap();
+    });
+    run_all(cx, &fixture);
+    let end = state(cx, &fixture)["audio_ms"].as_u64().unwrap();
+    fixture.read.update(cx, |read, cx| {
+        read.seek(end, cx);
+        read.edit(cx);
+    });
+    tick(cx);
+    let listed = recents(cx, &fixture);
+    assert_eq!(listed[0].title, "rivers.txt");
+    assert_eq!(listed[0].detail, "Played to the end, Heart");
+    fixture
+        .read
+        .update(cx, |read, cx| read.go_on_with(&listed[0].id, cx))
+        .unwrap();
+    run_all(cx, &fixture);
+    let now = state(cx, &fixture);
+    assert_eq!(
+        (&now["reading"], &now["position_ms"]),
+        (&json!(true), &json!(0))
+    );
+}
+
+#[gpui_kit::test]
+fn a_text_deleted_in_history_leaves_the_list(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    stop_on_the_way(cx, &fixture);
+    let id = recents(cx, &fixture).remove(0).id;
+    history::delete(&fixture.storage.database, &id).unwrap();
+    let refused = fixture.read.update(cx, |read, cx| read.go_on_with(&id, cx));
+    assert!(refused.unwrap_err().contains("no longer in History"));
+    assert!(recents(cx, &fixture).is_empty());
 }

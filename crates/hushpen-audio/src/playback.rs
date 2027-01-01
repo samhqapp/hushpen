@@ -30,7 +30,7 @@ impl std::error::Error for PlaybackError {}
 /// one of these.
 struct Track {
     /// Mono samples at `rate`.
-    samples: Vec<f32>,
+    samples: Arc<Vec<f32>>,
     window: Option<recording::Window>,
     rate: u32,
     /// The next sample to play, in `samples`, with a fraction.
@@ -207,7 +207,7 @@ impl Player {
         }
         let duration_ms = (samples.len() as u64 * 1000) / u64::from(rate);
         let track = Arc::new(Mutex::new(Track {
-            samples,
+            samples: Arc::new(samples),
             window: None,
             rate,
             position: 0.0,
@@ -254,8 +254,8 @@ impl Player {
         write_wav(path, track.rate, &track.samples)
     }
 
-    /// A copy of the audio so far and its sample rate, for a write on another thread.
-    pub fn samples(&self) -> (u32, Vec<f32>) {
+    /// Share the finished audio with history and export writers without blocking playback.
+    pub fn samples(&self) -> (u32, Arc<Vec<f32>>) {
         let track = lock(&self.track);
         (track.rate, track.samples.clone())
     }
@@ -316,7 +316,7 @@ impl Player {
     /// player that ran out of audio stays stopped; `play` then goes on from where it stopped.
     pub fn append(&mut self, samples: &[f32]) {
         let mut track = lock(&self.track);
-        track.samples.extend_from_slice(samples);
+        Arc::make_mut(&mut track.samples).extend_from_slice(samples);
         self.duration_ms = (track.samples.len() as u64 * 1000) / u64::from(track.rate);
     }
 
@@ -388,6 +388,11 @@ fn decode(path: &Path) -> Result<(Vec<f32>, u32), PlaybackError> {
         .map(|frame| frame.iter().sum::<f32>() / channels as f32)
         .collect();
     Ok((mono, spec.sample_rate))
+}
+
+/// The sound of a recording or of its compact archive as mono samples, with their rate.
+pub fn read_samples(path: &Path) -> Result<(u32, Vec<f32>), PlaybackError> {
+    decode(path).map(|(samples, rate)| (rate, samples))
 }
 
 /// Writes mono samples as a 16-bit PCM WAV, such as an export of synthesized speech. The file
@@ -521,9 +526,19 @@ where
 mod tests {
     use super::*;
 
+    #[test]
+    fn writers_share_finished_audio_and_keep_their_snapshot_on_append() {
+        let mut player = Player::from_samples(24_000, vec![0.1]).unwrap();
+        let (_, saved) = player.samples();
+        assert!(Arc::ptr_eq(&saved, &player.samples().1));
+        player.append(&[0.2]);
+        assert_eq!(saved.as_slice(), &[0.1]);
+        assert_eq!(player.samples().1.as_slice(), &[0.1, 0.2]);
+    }
+
     fn track(samples: Vec<f32>, rate: u32, out_rate: u32) -> Track {
         Track {
-            samples,
+            samples: Arc::new(samples),
             window: None,
             rate,
             position: 0.0,

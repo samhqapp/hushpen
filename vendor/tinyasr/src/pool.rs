@@ -62,8 +62,13 @@ mod imp {
 
     /// Smaller buffers are the allocator's business (values).
     const MIN: usize = 4096;
-    /// Values kept at most (12 MiB).
-    const CAP: usize = 3 << 20;
+    /// Keep up to 24 MiB of floats on Mac to reuse mapped buffers across
+    /// layers. The pool is shared across workers and cleared after each pass.
+    const CAP: usize = if cfg!(target_os = "macos") {
+        6 << 20
+    } else {
+        3 << 20
+    };
 
     struct Pool {
         free: Vec<Vec<f32>>,
