@@ -56,6 +56,9 @@
 - **Paste on the iPhone keyboard is a plain icon without a shape behind it,** and
   it is gray only when there is no text to paste. iOS asks before it pastes, until
   you set Paste from Other Apps to Allow in Settings > Apps > Hushpen.
+- **The tab bar comes back together with the page on iPhone.** When you swipe or tap
+  back from Models, Storage, Read Aloud, or a dictation, the bar fades in on the way
+  and no longer appears after the page has stopped.
 - **More times for "Keep microphone ready" on iPhone.** Choose Off, 5, 10, 15, 30,
   or 45 minutes, or 1 hour, in the app or in the settings of the keyboard. The text
   is shorter, and the full explanation is behind the info button.
