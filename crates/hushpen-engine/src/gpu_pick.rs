@@ -99,14 +99,11 @@ pub(crate) type WorkerEnv = (Vec<(&'static str, String)>, Start);
 /// The environment a model worker starts with. The first call starts the measurement (once per
 /// GPU list) and waits for it up to [`FIRST_WAIT`]. `cpu` keeps this worker off the GPU.
 pub(crate) fn worker_env(cpu: bool) -> WorkerEnv {
-    if !cfg!(any(feature = "vulkan", feature = "cuda"))
-        || crate::gpu_disabled_by_env()
-        || ASR.get().is_none()
-    {
-        return WorkerEnv::default();
-    }
-    if cpu {
+    if cpu || crate::gpu_disabled_by_env() {
         return env_for(Some(Pick::Cpu));
+    }
+    if !cfg!(any(feature = "vulkan", feature = "cuda")) || ASR.get().is_none() {
+        return WorkerEnv::default();
     }
     let choice = lock_choice().clone();
     let pick = choice.or_else(|| measured_within(FIRST_WAIT).map(|measured| measured.pick.clone()));
@@ -114,7 +111,13 @@ pub(crate) fn worker_env(cpu: bool) -> WorkerEnv {
 }
 
 fn env_for(pick: Option<Pick>) -> WorkerEnv {
-    let cpu = || vec![("HUSHPEN_DISABLE_GPU", "1".to_owned())];
+    // Even looking up the CPU registers every ggml backend unless Vulkan is disabled here.
+    let cpu = || {
+        vec![
+            ("HUSHPEN_DISABLE_GPU", "1".to_owned()),
+            ("GGML_DISABLE_VULKAN", "1".to_owned()),
+        ]
+    };
     match pick {
         Some(Pick::Gpu { index, name }) => {
             let mut env = vec![(VISIBLE, index.to_string())];
@@ -558,8 +561,23 @@ mod tests {
     }
 
     #[test]
+    fn cpu_workers_skip_vulkan_registration() {
+        assert_eq!(worker_env(true), env_for(Some(Pick::Cpu)));
+        for pick in [None, Some(Pick::Cpu)] {
+            assert!(
+                env_for(pick)
+                    .0
+                    .contains(&("GGML_DISABLE_VULKAN", "1".into()))
+            );
+        }
+    }
+
+    #[test]
     fn a_worker_without_a_pick_starts_early_on_the_cpu() {
-        let cpu = vec![("HUSHPEN_DISABLE_GPU", "1".to_owned())];
+        let cpu = vec![
+            ("HUSHPEN_DISABLE_GPU", "1".to_owned()),
+            ("GGML_DISABLE_VULKAN", "1".to_owned()),
+        ];
         assert_eq!(env_for(None), (cpu.clone(), Start::Early));
         assert_eq!(env_for(Some(Pick::Cpu)), (cpu, Start::Fixed));
         let gpu = Pick::Gpu {
