@@ -1529,10 +1529,7 @@ impl ReadAloud {
             } => deck.append(&samples, done, total),
             SpeechEvent::Done => {
                 hook::record_event("read", "spoken");
-                let job = deck.job.take();
-                if let Some(audio) = &mut deck.audio {
-                    audio.complete = true;
-                }
+                let job = deck.finish();
                 if !keep {
                     return;
                 }

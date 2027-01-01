@@ -599,6 +599,10 @@ impl Scene {
                 | Scene::CleanupProfile
                 | Scene::ShortcutRecorder
                 | Scene::FocusSwitch
+                // The two cards of Talk back hold a text, a player and a list of voices. The sheets
+                // of the voices open over them.
+                | Scene::Talk(_)
+                | Scene::Voices(_)
         )
     }
 

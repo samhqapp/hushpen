@@ -165,6 +165,23 @@ impl Deck {
         }
     }
 
+    /// The job ended and all of its sound is here, so the last part is whole too.
+    pub fn finish(&mut self) -> Option<Job> {
+        let job = self.job.take();
+        if let Some(audio) = &mut self.audio {
+            audio.complete = true;
+            audio.pieces.whole = true;
+            let jump = job.as_ref().and_then(|job| job.jump);
+            if let Some(ms) = jump.and_then(|byte| audio.pieces.time_of(byte)) {
+                audio.player.seek_ms(ms);
+                if job.as_ref().is_some_and(|job| job.play) {
+                    audio.player.play();
+                }
+            }
+        }
+        job
+    }
+
     pub fn timeline(&self) -> Timeline {
         self.audio.as_ref().map_or_else(Timeline::default, |audio| {
             let made = audio.player.duration_ms();
@@ -199,6 +216,8 @@ pub(super) struct Pieces {
     parts: Vec<Range<usize>>,
     /// The end of each part that has sound. The last one grows while that part is spoken.
     ends: Vec<u64>,
+    /// Every part has all of its sound, the last one too.
+    whole: bool,
     /// Every sentence of the text, in bytes.
     pub sentences: Vec<Range<usize>>,
 }
@@ -208,6 +227,7 @@ impl Pieces {
         Self {
             parts: chunk_ranges(text),
             ends: Vec::new(),
+            whole: false,
             sentences: sentence_ranges(text),
         }
     }
@@ -227,6 +247,7 @@ impl Pieces {
         Self {
             parts,
             ends,
+            whole: false,
             sentences: self.sentences.clone(),
         }
     }
@@ -258,7 +279,7 @@ impl Pieces {
     /// its text usually takes.
     fn end_of(&self, part: usize, speed: f32) -> u64 {
         let end = self.ends[part];
-        if part + 1 < self.ends.len() || self.ends.len() == self.parts.len() {
+        if part + 1 < self.ends.len() || self.whole {
             return end;
         }
         let usual = self.parts[part].len() as f64 * self.pace(speed);
@@ -300,8 +321,7 @@ impl Pieces {
     /// When the word at `byte` sounds, or `None` while that part is not whole.
     pub fn time_of(&self, byte: usize) -> Option<u64> {
         let part = self.parts.iter().position(|part| byte < part.end)?;
-        let whole = part + 1 < self.ends.len() || self.ends.len() == self.parts.len();
-        if !whole {
+        if part + 1 >= self.ends.len() && !self.whole {
             return None;
         }
         let (start, end) = (self.start_of(part), self.ends[part]);
@@ -331,6 +351,7 @@ mod tests {
             ms += pieces.parts[part].len() as u64 * 10;
             pieces.made(part + 1, ms);
         }
+        pieces.whole = parts >= pieces.parts.len();
         pieces
     }
 

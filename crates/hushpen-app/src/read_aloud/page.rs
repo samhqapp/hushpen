@@ -45,10 +45,9 @@ const VOICE_ROW: f32 = 44.0;
 const LISTEN: f32 = 28.0;
 const PLAY: f32 = 38.0;
 const SKIP_ICON: f32 = 22.0;
-/// The room of a time such as `2:34`, and of a longer one such as `12:34`, so the time line does
-/// not move with the numbers.
-const TIME: f32 = 30.0;
-const LONG_TIME: f32 = 40.0;
+/// The room of a time such as `12:34`, so the time line does not move with the numbers, and of the
+/// wave of the wait in place of the first one.
+const TIME: f32 = 42.0;
 
 fn id(name: &str) -> SharedString {
     hook::id(SCOPE, name)
@@ -305,7 +304,10 @@ fn text_field(
         .test_support()
         .relative()
         .size_full()
-        .p(px(space::SM))
+        .py(px(space::SM))
+        // The text area adds 10 px at both sides and 10 px more at the right, so the words stay
+        // where the read draws them.
+        .pl(px(space::SM + space::XXS))
         .child(
             Textarea::new(&me.text)
                 .aria_label("Text to read aloud")
@@ -326,11 +328,6 @@ fn player(palette: Palette, read: &Entity<ReadAloud>, width: f32, cx: &App) -> A
     let can_speak = me.unavailable().is_none() && has_text(me, cx);
     let can_move = time.made > 0;
     let one_line = width >= ROOM_FOR_ONE_LINE;
-    let room = if time.total < 10 * 60_000 {
-        TIME
-    } else {
-        LONG_TIME
-    };
     let clock_of = |name: &str, ms: u64| {
         let text = clock(ms);
         ui::value(palette)
@@ -338,18 +335,21 @@ fn player(palette: Palette, read: &Entity<ReadAloud>, width: f32, cx: &App) -> A
             .test_support()
             .aria_label(text.clone())
             .flex_none()
-            .min_w(px(room))
+            .min_w(px(TIME))
             .child(text)
     };
     let total = time.total.max(1);
     let elapsed = if soon {
         div()
             .flex_none()
-            .w(px(room))
+            .w(px(TIME))
             .child(ui::waiting(palette, id("starting")))
             .into_any_element()
     } else {
-        clock_of("time", time.position).into_any_element()
+        // Both times stand close to the line between them.
+        clock_of("time", time.position)
+            .text_right()
+            .into_any_element()
     };
     let way = div()
         .flex()
@@ -375,7 +375,7 @@ fn player(palette: Palette, read: &Entity<ReadAloud>, width: f32, cx: &App) -> A
                 }
             },
         ))
-        .child(clock_of("total", time.total).text_right());
+        .child(clock_of("total", time.total));
     let buttons = div()
         .flex()
         .flex_none()

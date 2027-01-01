@@ -364,6 +364,15 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
             return Some("the page under the scrim of a sheet");
         }
     }
+    let player = visible().find(|node| node.id == "read.player");
+    if let Some(rect) = player.map(|node| node.rect)
+        && line.horizontal
+        && (line.at - rect.y).abs() <= 1.0 + TOLERANCE
+        && line.from >= rect.x - TOLERANCE
+        && line.to <= rect.right() + TOLERANCE
+    {
+        return Some("the line over the player, from edge to edge of its card");
+    }
     for group in visible().filter(|node| node.is("Group")) {
         let rect = group.rect;
         if line.horizontal {
