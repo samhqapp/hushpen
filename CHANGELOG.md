@@ -28,6 +28,15 @@
 - **The microphone of the phone keyboard is a plain icon.** It is empty, with a
   faint light that crosses it, until the speech model is loaded, and then it is
   filled.
+- **The buttons over the phone keyboard have no shape behind them.** On iPhone,
+  Paste now looks like the other icons. On Android, Undo, Cancel, Retry, and the
+  buttons at the top of a panel do too.
+- **"Open all settings" is always in sight in the settings of the phone
+  keyboard.** It is the last row, under the list, and opens Settings in the app.
+- **A long name stays on one line in the settings of the phone keyboard.** What
+  you chose for Spelling or Language and for Cleanup Preset takes the free room of
+  its row, and ends in three dots when it is still too long.
+- **The Liquid voice picture grows as tall as Running Bars** when you speak up.
 
 ### Faster
 
@@ -44,6 +53,8 @@
 
 ### Fixed
 
+- **Cleanup on your phone still works after an update when you only have
+  S1-mini.** The app could keep a model as its choice that was never downloaded.
 - **Cleanup keeps a name beside the same word at the start of a sentence,** as in
   "Will will be there" and "uh Will will send it", where it dropped one of the two
   words.
