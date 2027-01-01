@@ -1,6 +1,16 @@
 //! A start that fails has no window to say why. On Windows the app has no console either, so
 //! the reason goes into a system message box.
 
+/// The GUI subsystem has no inherited console for interactive CLI calls.
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+pub fn attach_parent_console() {
+    use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    // SAFETY: the documented parent sentinel takes no pointers. Redirected
+    // handles are already supplied by the launching tool.
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
 /// Prints the reason, and shows it when nobody can read the print.
 pub fn report(reason: &str) {
     eprintln!("hushpen: {reason}");

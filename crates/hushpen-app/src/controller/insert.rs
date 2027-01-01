@@ -42,6 +42,11 @@ impl Controller {
         queue: &mut VecDeque<AppEvent>,
         cx: &mut Context<Self>,
     ) {
+        if self.agent_session == Some(session) {
+            self.agent_answer = Some(text);
+            queue.push_back(AppEvent::Inserted { session });
+            return;
+        }
         if self.gate == KeyGate::Practice {
             hook::record_event("onboarding", "practice-text");
             self.practice = Some(text);

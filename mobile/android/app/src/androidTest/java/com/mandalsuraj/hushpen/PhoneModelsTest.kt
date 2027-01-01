@@ -7,6 +7,8 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import com.mandalsuraj.hushpen.core.LocalCleanup
+import com.mandalsuraj.hushpen.core.Engine
+import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.core.SyncPhase
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelRepository
@@ -14,6 +16,7 @@ import com.mandalsuraj.hushpen.notes.Note
 import com.mandalsuraj.hushpen.notes.NoteKind
 import com.mandalsuraj.hushpen.notes.NoteState
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -34,6 +37,77 @@ class PhoneModelsTest {
         }
 
     @Test(timeout = 240_000) fun s1MiniCleansWithTheDesktopPrompt() = cleanup("s1-mini")
+
+    @Test fun speechMemory() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("speechMemory") == "true")
+        val models = ModelRepository.withMemory(data.absolutePath, memory.totalMem.toULong())
+            .models().filter { it.kind == ModelKind.SPEECH && it.status == ModelStatus.READY }
+        assertTrue("Install a speech model before measuring.", models.isNotEmpty())
+        val input = InstrumentationRegistry.getInstrumentation().context.assets.open("speech-short.wav").use { it.readBytes() }
+        val wav = File.createTempFile("speech_memory", ".wav", context.cacheDir)
+        fun fixture(seconds: Int) {
+            // The bundled 16 kHz mono fixture has a LIST chunk before its PCM data.
+            check(String(input, 70, 4, Charsets.US_ASCII) == "data")
+            val size = seconds * 32000
+            RandomAccessFile(wav, "rw").use { file ->
+                file.setLength(0)
+                file.write(input, 0, 78)
+                file.seek(4)
+                file.writeInt(Integer.reverseBytes(size + 70))
+                file.seek(74)
+                file.writeInt(Integer.reverseBytes(size))
+                var remaining = size
+                while (remaining > 0) {
+                    val count = minOf(remaining, input.size - 78)
+                    file.write(input, 78, count)
+                    remaining -= count
+                }
+            }
+        }
+        fun measure(id: String, stage: String) {
+            SystemClock.sleep(250)
+            val rss = statusBytes("VmRSS")
+            val mapped = File("/proc/self/smaps").useLines { lines ->
+                var weights = false
+                var bytes = 0L
+                for (line in lines) {
+                    val first = line.firstOrNull() ?: continue
+                    if (first in '0'..'9' || first in 'a'..'f') {
+                        weights = line.contains("/models/whisper/")
+                    } else if (weights && line.startsWith("Rss:")) {
+                        bytes += line.substringAfter(':').trim().substringBefore(' ').toLong() * 1024
+                    }
+                }
+                bytes
+            }
+            Log.i("SpeechMemory", "model=$id stage=$stage rss=$rss mapped=$mapped pss=${Debug.getPss() * 1024}")
+        }
+        val engine = Engine(data.absolutePath)
+        try {
+            for (model in models) {
+                engine.load(model.id)
+                measure(model.id, "loaded")
+                val lengths = listOf(5, 60, 1800) + List(10) { 15 } + List(50) { 5 }
+                lengths.forEachIndexed { index, seconds ->
+                    if (index == 0 || seconds != lengths[index - 1]) fixture(seconds)
+                    engine.transcribeWith(wav.absolutePath, null, null)
+                    measure(model.id, "${seconds}s_$index")
+                    if (index == 12) {
+                        SystemClock.sleep(60000)
+                        measure(model.id, "rest")
+                    }
+                }
+            }
+            if (models.size > 1) repeat(10) {
+                val model = models[it % models.size]
+                engine.load(model.id)
+                measure(model.id, "switch_$it")
+            }
+        } finally {
+            engine.shutdown()
+            wav.delete()
+        }
+    }
 
     @Test fun syncNeedsAPairedComputerAndMirrorsOnlyFinishedNotes() = runBlocking {
         val folder = File(context.cacheDir, "sync_${UUID.randomUUID()}")

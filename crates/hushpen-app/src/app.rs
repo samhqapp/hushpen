@@ -703,6 +703,15 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             }
             let flow_bar_host =
                 flow_bar::run(cx, flow_bar.clone(), Box::new(PopUp::new(&flow_bar)));
+            crate::agents::Desktop {
+                storage: storage.clone(),
+                engine: engine.client().clone(),
+                llm: llm.clone(),
+                read: read_aloud.clone(),
+                controller: tray_controller.clone(),
+                bar: flow_bar.clone(),
+                host: flow_bar_host.clone(),
+            }.attach(cx);
             // Only the test hook drives the bar from outside; the bar's own task holds it too.
             #[cfg(not(feature = "test-automation"))]
             let _ = flow_bar_host;
