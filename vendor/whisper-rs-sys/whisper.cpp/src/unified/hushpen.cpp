@@ -175,6 +175,8 @@ hushpen_unified_stream* hushpen_unified_begin(hushpen_unified_model* model, cons
         if (!model) throw std::invalid_argument("Missing Unified model");
         BackendScope scope(model->backend);
         const auto& cfg = model->loader.config().unified;
+        if (!cfg.present || cfg.default_preset >= cfg.num_presets())
+            throw std::invalid_argument("This model has no streaming preset");
         return new hushpen_unified_stream(*model, &cfg.presets.at(3 * (size_t)cfg.default_preset), lang);
     });
 }

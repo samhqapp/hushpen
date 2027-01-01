@@ -768,8 +768,16 @@ class KeyboardViewModel(
                 jobs[effect.session] = viewModelScope.launch {
                     try {
                         val live = lives.remove(effect.session)?.await()
-                        val transcript = (if (live != null) runCatching { repository.finishLive(live) }.getOrNull() else null)
-                            ?: repository.transcript(file)
+                        val transcript = if (live == null) {
+                            repository.transcript(file)
+                        } else try {
+                            repository.finishLive(live)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            Log.w("Hushpen", "Live dictation failed. Retrying the recording.", error)
+                            repository.transcript(file)
+                        }
                         takes[effect.session]?.language = transcript.language
                         events.send(owner to DictationEvent.Transcribed(effect.session, transcript.text))
                     } catch (error: CancellationException) {

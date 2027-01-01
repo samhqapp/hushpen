@@ -17,7 +17,7 @@ const WINDOW: usize = 40 * windows::SAMPLE_RATE;
 /// Each side keeps 3 s past the handover, so a word cut at a window edge is whole in one.
 const OVERLAP: usize = 6 * windows::SAMPLE_RATE;
 
-#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+#[cfg(test)]
 #[test]
 #[ignore = "requires a P Mini model and over 40 seconds of 16 kHz mono speech"]
 fn mini_live_uses_the_same_windows_as_a_file() {
@@ -26,11 +26,16 @@ fn mini_live_uses_the_same_windows_as_a_file() {
     let mut engine = Unified::load(
         Path::new(&model),
         LoadOptions {
-            gpu: true,
+            gpu: crate::gpu_available(),
             threads: 8,
         },
     )
     .unwrap();
+    assert!(engine.english_only, "expected the 110M model");
+    // SAFETY: the model is loaded and the language string lives through the call.
+    let stream = unsafe { ffi::hushpen_unified_begin(engine.model.as_ptr(), c"en".as_ptr()) };
+    assert!(stream.is_null());
+    assert_eq!(last_error(), "This model has no streaming preset");
     let pcm: Vec<_> = hound::WavReader::open(wav)
         .unwrap()
         .samples::<i16>()
@@ -190,7 +195,6 @@ impl AsrEngine for Unified {
     ) -> Result<Transcript, EngineError> {
         // P Mini has no streaming preset. Read its regular overlapping windows
         // as the mic fills them, retaining the same decoder state as a file.
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         if self.english_only {
             return self.transcribe_stream(source, options, cancel, &mut |_| {});
         }
