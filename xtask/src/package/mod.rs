@@ -265,13 +265,15 @@ pub fn first_file_with_extension(dir: &Path, extension: &str) -> Result<PathBuf,
         .ok_or_else(|| format!("no *{extension} file in {}", dir.display()))
 }
 
-/// The GPU backend the model workers are built with (D-65): Vulkan on Linux x64, which opens
-/// libvulkan at run time and falls back to the CPU; CUDA for an NVIDIA Jetson host archive
+/// The GPU backend the model workers are built with (D-65): Vulkan on Linux and Windows x64,
+/// which open the loader at run time and fall back to the CPU; CUDA for an NVIDIA Jetson host archive
 /// (`package-host --cuda`). Linux arm64 servers without a GPU stay CPU only.
 fn gpu_features(target: Target, cuda: bool) -> Option<&'static str> {
     match (target, cuda) {
         (Target::LinuxArm64, true) => Some("hushpen-engine/cuda,hushpen-llm/cuda"),
-        (Target::LinuxX64, false) => Some("hushpen-engine/vulkan,hushpen-llm/vulkan"),
+        (Target::LinuxX64 | Target::WindowsX64, false) => {
+            Some("hushpen-engine/vulkan,hushpen-llm/vulkan")
+        }
         _ => None,
     }
 }
@@ -497,18 +499,19 @@ mod tests {
     }
 
     #[test]
-    fn workers_get_vulkan_on_linux_x64_and_cuda_only_for_the_jetson() {
-        assert_eq!(
-            gpu_features(Target::LinuxX64, false),
-            Some("hushpen-engine/vulkan,hushpen-llm/vulkan")
-        );
+    fn workers_get_vulkan_on_x64_and_cuda_only_for_the_jetson() {
+        for target in [Target::LinuxX64, Target::WindowsX64] {
+            assert_eq!(
+                gpu_features(target, false),
+                Some("hushpen-engine/vulkan,hushpen-llm/vulkan")
+            );
+        }
         assert_eq!(gpu_features(Target::LinuxArm64, false), None);
         assert_eq!(
             gpu_features(Target::LinuxArm64, true),
             Some("hushpen-engine/cuda,hushpen-llm/cuda")
         );
         assert_eq!(gpu_features(Target::MacosArm64, false), None);
-        assert_eq!(gpu_features(Target::WindowsX64, false), None);
         assert!(run(Path::new("."), &args(&["--native"])).is_err());
     }
 

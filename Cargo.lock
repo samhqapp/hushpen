@@ -3934,6 +3934,7 @@ dependencies = [
  "tinyasr",
  "whisper-rs",
  "whisper-rs-sys",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -3966,6 +3967,7 @@ dependencies = [
  "cc",
  "hushpen-core",
  "llama-cpp-2",
+ "llama-cpp-sys-2",
  "serde_json",
  "tempfile",
 ]

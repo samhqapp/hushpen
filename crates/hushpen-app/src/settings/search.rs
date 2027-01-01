@@ -134,11 +134,10 @@ impl RowMeta {
         }
     }
 
-    const fn macos_only(self) -> Self {
+    /// Only in a build whose model workers can use a GPU.
+    const fn gpu_only(self) -> Self {
         Self {
-            here: hushpen_core::os::Os::current()
-                .capabilities(false, false)
-                .metal,
+            here: hushpen_engine::GPU_BUILT_IN,
             ..self
         }
     }
@@ -622,8 +621,7 @@ pub static ROWS: &[RowMeta] = &[
         "Use the GPU",
         &["gpu", "metal", "graphics", "acceleration", "speed"],
     )
-    // The Linux engine is built for the CPU only (D-19), so the switch would do nothing there.
-    .macos_only(),
+    .gpu_only(),
     RowMeta::new(
         Threads,
         Engine,
@@ -808,11 +806,8 @@ mod tests {
     }
 
     #[test]
-    fn the_gpu_row_is_found_on_macos_only() {
-        let expected: &[&str] = if hushpen_core::os::Os::current()
-            .capabilities(false, false)
-            .metal
-        {
+    fn the_gpu_row_is_found_where_the_build_can_use_a_gpu() {
+        let expected: &[&str] = if hushpen_engine::GPU_BUILT_IN {
             &["engine.gpu"]
         } else {
             &[]

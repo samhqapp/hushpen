@@ -38,7 +38,8 @@ use std::time::Duration;
 /// 10: eager cleanup (D-64) went from off to on. A build in between wrote the off default to
 /// the file, and it kept that dictation's whole text for after Stop.
 /// 11: TinyASR became the speech default. An install with no choice keeps Cohere Nano.
-const SCHEMA_VERSION: i64 = 11;
+/// 12: the GPU default on Windows went from off to on. The switch was hidden there before.
+const SCHEMA_VERSION: i64 = 12;
 const SPEECH_KEY: &str = "dictation.modelId";
 const BLEND_KEY: &str = "readAloud.voice.kokoroBlend";
 const WEIGHT_KEY: &str = "readAloud.voice.kokoroWeight";
@@ -64,7 +65,7 @@ impl Old {
 /// Defaults that changed: the key, the old default, and the schema version that replaced it. A
 /// file older than that version that still stores the old default never had it chosen by the
 /// user, so the new default applies, unless another shortcut already holds its keys.
-const OLD_DEFAULTS: [(&str, Old, i64); 6] = [
+const OLD_DEFAULTS: [(&str, Old, i64); 7] = [
     ("audio.inputGain", Old::Number(1.0), 2),
     ("audio.cueVolume", Old::Number(0.5), 2),
     ("audio.cueVolume", Old::Number(0.25), 3),
@@ -72,6 +73,8 @@ const OLD_DEFAULTS: [(&str, Old, i64); 6] = [
     // Linux keeps the gestures as its default, so there this changes nothing.
     ("shortcut.handsFree", Old::Text(BUILT_IN_HANDS_FREE), 4),
     ("cleanup.llm.eager", Old::Bool(false), 10),
+    // Only on Windows (see `parse`): elsewhere off was the user's choice.
+    ("engine.useGpu", Old::Bool(false), 12),
 ];
 
 /// The smallest and the largest number the registry accepts for `key`, or `None` when the key
@@ -302,7 +305,8 @@ fn parse(bytes: &[u8], os: Os) -> Option<(State, bool)> {
                 Some(_)
                     if OLD_DEFAULTS.iter().any(|(old_key, old, replaced_in)| {
                         key == old_key && schema_version < *replaced_in && old.is(value)
-                    }) && !registry::default_is_taken(key, stored, os) =>
+                    }) && (key != "engine.useGpu" || os == Os::Windows)
+                        && !registry::default_is_taken(key, stored, os) =>
                 {
                     changed = true;
                 }
@@ -512,6 +516,20 @@ mod tests {
         assert_eq!(eager(9), json!(true));
         // After the migration, off is a choice and stays.
         assert_eq!(eager(10), json!(false));
+    }
+
+    #[test]
+    fn a_stored_gpu_off_turns_on_once_on_windows_and_stays_off_on_a_mac() {
+        let stored = |version: i64, os: Os| {
+            let bytes =
+                json!({"schemaVersion": version, "values": {"engine.useGpu": false}}).to_string();
+            let (state, _) = parse(bytes.as_bytes(), os).unwrap();
+            state.values["engine.useGpu"].clone()
+        };
+        assert_eq!(stored(11, Os::Windows), json!(true));
+        assert_eq!(stored(12, Os::Windows), json!(false));
+        assert_eq!(stored(11, Os::Mac), json!(false));
+        assert_eq!(stored(11, Os::Linux), json!(false));
     }
 
     fn stored_hands_free(version: i64, values: Value, os: Os) -> Value {

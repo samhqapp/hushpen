@@ -1,9 +1,10 @@
-//! On Linux with Vulkan, the worker opens libvulkan at run time (see the engine's
+//! On Linux and Windows with Vulkan, the worker opens the Vulkan loader at run time (see the engine's
 //! vulkan_loader.c).
 
 fn main() {
     println!("cargo:rerun-if-changed=../hushpen-engine/vulkan_loader.c");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
+    let target = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if matches!(target.as_str(), "linux" | "windows")
         && std::env::var_os("CARGO_FEATURE_VULKAN").is_some()
     {
         cc::Build::new()

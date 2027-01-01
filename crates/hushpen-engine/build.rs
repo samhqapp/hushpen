@@ -1,14 +1,15 @@
-//! On Linux with Vulkan, the worker opens libvulkan at run time (see vulkan_loader.c).
+//! On Linux and Windows with Vulkan, the worker opens the Vulkan loader at run time (see vulkan_loader.c).
 
 fn main() {
     if std::env::var("TARGET").as_deref() == Ok("aarch64-apple-darwin") {
         build_nano();
     }
     println!("cargo:rerun-if-changed=vulkan_loader.c");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
+    let target = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if matches!(target.as_str(), "linux" | "windows")
         && std::env::var_os("CARGO_FEATURE_VULKAN").is_some()
     {
-        // Whole archive: the symbol must win over -lvulkan, which --as-needed then drops.
+        // Whole archive: the symbol must win over the Vulkan library, which is then not linked.
         cc::Build::new()
             .file("vulkan_loader.c")
             .cargo_metadata(false)

@@ -314,6 +314,13 @@ pub trait AsrEngine {
     /// dictation does not wait for the storage. An engine that holds them already does nothing.
     fn page_in(&self) {}
 
+    /// Runs a short sound through the whole model, so the driver compiles its shaders at the
+    /// load and not in the first dictation. An error means that this device cannot run it.
+    fn warm_up(&mut self) -> Result<(), EngineError> {
+        self.transcribe(&warm_up_sound(), &Default::default(), &CancelFlag::new())
+            .map(|_| ())
+    }
+
     /// [`AsrEngine::transcribe_stream`] over one buffer, such as a dictation.
     fn transcribe(
         &mut self,
@@ -323,6 +330,17 @@ pub trait AsrEngine {
     ) -> Result<Transcript, EngineError> {
         self.transcribe_stream(&mut SliceSource::new(pcm), options, cancel, &mut |_| {})
     }
+}
+
+/// Two seconds of quiet noise. Pure silence can skip parts of a model.
+pub(crate) fn warm_up_sound() -> Vec<f32> {
+    let mut seed = 1_u32;
+    (0..32_000)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as f32 / 65_536.0 * 0.02 - 0.01
+        })
+        .collect()
 }
 
 #[cfg(test)]

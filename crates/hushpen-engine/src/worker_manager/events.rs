@@ -24,6 +24,9 @@ impl<P: Protocol> Manager<P> {
             }
             Signal::Loaded(loaded) => self.on_loaded(loaded),
             Signal::Unloaded(reason) => {
+                if reason == hushpen_core::llm_protocol::UnloadReason::Requested {
+                    self.unloading = self.unloading.saturating_sub(1);
+                }
                 self.log.write(
                     Level::Info,
                     "UNLOADED",
@@ -159,6 +162,9 @@ impl<P: Protocol> Manager<P> {
         let Some(inflight) = self.inflight.remove(&job) else {
             return;
         };
+        if let (Some(running), Outcome::Done(_)) = (self.running.as_mut(), &outcome) {
+            running.worked = true;
+        }
         // The user asked to stop this job, so a result that raced the cancel is dropped.
         let outcome = if inflight.cancel_deadline.is_some() && matches!(outcome, Outcome::Done(_)) {
             Outcome::Cancelled
