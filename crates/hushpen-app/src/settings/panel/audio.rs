@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, App, ParentElement as _, Styled as _, Window, div, px
 const MINUTE_CHOICES: [i64; 10] = [2, 4, 6, 10, 15, 30, 60, 120, 180, 240];
 
 /// Leaves room for the title beside the Adjust button of Custom.
-const ENHANCE_SEGMENT: f32 = 62.0;
+const ENHANCE_SEGMENT: f32 = 56.0;
 
 /// The boost slider runs from 100% at the left end to 200% at the right.
 pub fn input_gain(page: &Page, cx: &mut App) -> AnyElement {
@@ -24,7 +24,7 @@ pub fn input_gain(page: &Page, cx: &mut App) -> AnyElement {
     let settings = page.settings.clone();
     slider(
         page,
-        "Makes a quiet microphone louder.",
+        "For a quiet microphone",
         ui::Slider {
             id: super::settings_id(crate::mic::GAIN_SETTING),
             label: "Microphone boost",
@@ -65,17 +65,20 @@ pub fn enhance(page: &Page, cx: &mut App) -> AnyElement {
     let adjust = (mode == Mode::Custom).then(|| {
         let settings = page.settings.clone();
         let back = page.focus[slots::ENHANCE_ADJUST].clone();
-        ui::button(
-            page.palette,
-            super::settings_id("audio.enhance.adjust"),
-            "Adjust",
-            Kind::Plain,
-            Some(&page.focus[slots::ENHANCE_ADJUST]),
-            true,
-            move |window, cx| {
-                settings.update(cx, |me, cx| me.open_tuning(back.clone(), window, cx))
-            },
-        )
+        // It stands beside the three choices, where the width of the menus has no room.
+        ui::own_width(|| {
+            ui::button(
+                page.palette,
+                super::settings_id("audio.enhance.adjust"),
+                "Adjust",
+                Kind::Plain,
+                Some(&page.focus[slots::ENHANCE_ADJUST]),
+                true,
+                move |window, cx| {
+                    settings.update(cx, |me, cx| me.open_tuning(back.clone(), window, cx))
+                },
+            )
+        })
     });
     let trailing = div()
         .flex_none()
@@ -93,10 +96,16 @@ pub fn enhance(page: &Page, cx: &mut App) -> AnyElement {
             choose,
         ))
         .children(adjust);
-    page.stacked(
+    // With Custom the Adjust button takes the room of the help.
+    let detail = if mode == Mode::Custom {
+        ""
+    } else {
+        "Helps the model hear you"
+    };
+    page.labeled(
         super::settings_id("audio.enhance.row"),
         "Clearer speech",
-        "Adjusts the recording so the speech model hears you better.",
+        detail,
         trailing,
     )
 }
@@ -106,7 +115,7 @@ pub fn sounds(page: &Page, cx: &mut App) -> AnyElement {
     page.toggle(
         "audio.sounds",
         "Sounds",
-        "A short sound plays when a dictation starts and when it ends.",
+        "At the start and at the end",
         on,
         slots::SOUNDS,
         Settings::toggle_sounds,
@@ -116,9 +125,9 @@ pub fn sounds(page: &Page, cx: &mut App) -> AnyElement {
 pub fn mute_output(page: &Page, cx: &mut App) -> AnyElement {
     let available = hushpen_audio::output_mute::available();
     let detail = if available {
-        "Restores the output when you finish or cancel."
+        "Comes back when you finish"
     } else {
-        "Install wpctl or pactl for this preference to take effect."
+        "Install wpctl or pactl first"
     };
     let on = page
         .settings
@@ -153,7 +162,7 @@ pub fn cue_volume(page: &Page, cx: &mut App) -> AnyElement {
     let volume = volume as f32;
     slider(
         page,
-        "How loud the start and end sounds play.",
+        "",
         ui::Slider {
             id: super::settings_id("audio.cueVolume"),
             label: "Sound volume",
@@ -214,9 +223,9 @@ pub fn max_length(page: &Page, cx: &mut App) -> AnyElement {
         "audio.maxMinutes",
         "Maximum length",
         if stored == 0 {
-            "Dictation continues until you stop it."
+            "Until you stop it"
         } else {
-            "A dictation stops by itself after this time."
+            "Then the dictation stops"
         },
         minutes_label(stored),
         slots::MAX_MINUTES,

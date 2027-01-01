@@ -51,7 +51,7 @@ pub fn render(tuning: &Entity<Tuning>, window: &mut Window, cx: &mut App) -> Opt
         label: title.into(),
         header: body.remove(0),
         body,
-        footer: footer(palette, tuning, page, me, close).into_any_element(),
+        footer: ui::same_width(None, || footer(palette, tuning, page, me, close)),
         scroll,
     };
     Some(ui::sheet(palette, sheet, &me.focus.trap, arrival, on_key))

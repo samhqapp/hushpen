@@ -1,7 +1,7 @@
 //! Scans of a capture against the hook tree the same frame gave: where color may appear, which
 //! lines may appear, and how tall each row of a group is.
 
-use hushpen_app::theme::{BODY, SECONDARY, TOOLBAR_TITLE, TextToken, size};
+use hushpen_app::theme::{BODY, HELP, SECONDARY, TOOLBAR_TITLE, TextToken, size};
 use image::RgbaImage;
 use std::fmt::Write as _;
 
@@ -446,19 +446,21 @@ const fn line_of(text: TextToken) -> f32 {
     text.size * 1.3
 }
 
-/// A row holds a title and at most two lines of help, so no word of the help is cut.
+/// A row holds a title and at most one line of help. The highest are the ones of Settings.
 const ROW_MIN: f32 = 36.0;
-const ROW_MAX: f32 = 61.5;
+const ROW_MAX: f32 =
+    2.0 * size::SETTING_ROW_PADDING + line_of(BODY) + size::SETTING_HELP_GAP + HELP_MAX;
+const HELP_MAX: f32 = HELP.size * HELP.line_height + 1.0;
 /// A box lower than this hides the bottoms of "g" and "y" in 13 px type.
 const TITLE_MIN: f32 = line_of(BODY) - 0.4;
 const TITLE_MAX: f32 = line_of(BODY) + 1.0;
 /// The title of a page or a sheet has the larger type.
 const PAGE_TITLE_MAX: f32 = line_of(TOOLBAR_TITLE) + 1.0;
-const SECONDARY_MAX: f32 = 2.0 * line_of(SECONDARY) + 1.0;
+const SECONDARY_MAX: f32 = line_of(SECONDARY) + 1.0;
 /// Rows that hold more by design: the text areas of Read aloud, of the words of a new voice and of
-/// the cleanup prompt, the lines to read for Find best settings, the pairing code and number, the
-/// note on what an online service gets, and what the chosen AI model can do.
-const TALL_ROWS: [&str; 9] = [
+/// the cleanup prompt, the lines to read for Find best settings, the pairing code and number, and
+/// the note on what an online service gets.
+const TALL_ROWS: [&str; 8] = [
     "read.text",
     "voices.words",
     "home.transcript",
@@ -467,8 +469,9 @@ const TALL_ROWS: [&str; 9] = [
     "devices.add.code.row",
     "devices.add.number.row",
     "devices.online.note.text",
-    "settings.cleanup.aiModel.row",
 ];
+/// The privacy text of Settings that stays word for word, so it may take more lines.
+const LONG_HELP: [&str; 1] = ["settings.meetings.mode.row.detail"];
 
 /// The list inside a card that scrolls by itself, the day over its rows, and the line of help at
 /// the end of a card: not rows.
@@ -529,6 +532,29 @@ pub fn cut_buttons(nodes: &[Node]) -> Vec<String> {
         .collect()
 }
 
+/// How many lines of help a page of Settings has, also below the window, and the ones that take
+/// more than one line and the rows that are too low.
+pub fn help_report(nodes: &[Node]) -> (usize, Vec<String>) {
+    let mut problems = Vec::new();
+    let of_settings = nodes.iter().filter(|node| node.rect.h > 0.0);
+    let mut helps = 0;
+    for node in of_settings {
+        let help = node.id.ends_with(".detail") || node.id.ends_with(".help");
+        helps += usize::from(help);
+        if help && node.rect.h > HELP_MAX && !LONG_HELP.contains(&node.id.as_str()) {
+            problems.push(format!(
+                "{} is {:.1} px high: help is one line",
+                node.id, node.rect.h
+            ));
+        }
+        let row = node.id.starts_with("settings.") && node.id.ends_with(".row");
+        if row && node.rect.h < size::SETTING_ROW_HEIGHT - 0.1 {
+            problems.push(format!("{} is {:.1} px high", node.id, node.rect.h));
+        }
+    }
+    (helps, problems)
+}
+
 /// A table of the rows of every group, and the rows and lines of text that break the sizes.
 pub fn row_report(nodes: &[Node]) -> (String, Vec<String>) {
     let mut report = String::new();
@@ -570,8 +596,6 @@ pub fn row_report(nodes: &[Node]) -> (String, Vec<String>) {
             PAGE_TITLE_MAX
         } else if node.id.ends_with(".title") {
             TITLE_MAX
-        } else if node.id == "settings.cleanup.aiModel.row.detail" {
-            SECONDARY_MAX + line_of(SECONDARY)
         } else if node.id.ends_with(".detail") || node.id.ends_with(".help") {
             SECONDARY_MAX
         } else {

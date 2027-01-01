@@ -1,10 +1,11 @@
 //! The grouped section: its frame, the lines between its rows, the title above it, and the help
 //! line under it.
 
+use super::scope::is_roomy;
 use super::secondary;
 use crate::motion;
 use crate::theme::{
-    self, BODY, HEADING, Palette, SECONDARY, StyledType, TOOLBAR_TITLE, radius, size, space,
+    self, BODY, HEADING, HELP, Palette, StyledType, TOOLBAR_TITLE, radius, size, space,
 };
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
@@ -118,24 +119,29 @@ pub fn card(
         .aria_label(title.clone())
         .flex_none()
         .px(px(size::ROW_PADDING))
-        .pt(px(space::LG))
+        .pt(px(size::CARD_GAP))
         .pb(px(space::XS + space::XXS))
         .text_token(TOOLBAR_TITLE)
         .text_color(palette.label)
         .child(title);
     let help = help.map(|text| {
-        div()
+        // The padding is on a box of its own, so the help measures as high as its lines.
+        let line = div()
             .id(part("help"))
             .test_support()
             .aria_label(text.clone())
+            .text_token(HELP)
+            .text_color(palette.label_secondary)
+            .child(text);
+        div()
             .flex_none()
             .px(px(size::ROW_PADDING))
-            .py(px(space::XS))
-            .text_token(SECONDARY)
-            .text_color(palette.label_secondary)
-            .child(text)
+            .pb(px(space::MD))
+            .child(line)
     });
-    let mut card = group_frame(id, palette).pb(px(space::SM)).child(heading);
+    let mut card = group_frame(id, palette)
+        .pb(px(space::XS + space::XXS))
+        .child(heading);
     for (index, row) in rows.into_iter().enumerate() {
         if index > 0 {
             card = card.child(line(palette));
@@ -190,8 +196,13 @@ pub fn fold(
     rows: Vec<AnyElement>,
     toggle: impl Fn(&mut App) + 'static,
 ) -> AnyElement {
-    /// More than a row with two lines of help takes, so no row is cut while the fold is open.
+    /// More than a row with its help takes, so no row is cut while the fold is open.
     const ROW_ROOM: f32 = 72.0;
+    let height = if is_roomy() {
+        size::SETTING_ROW_HEIGHT
+    } else {
+        size::CARD_ROW_HEIGHT
+    };
     let part = |name: &str| SharedString::from(format!("{id}.{name}"));
     let (toggle_id, focus) = (part("toggle"), focus.clone());
     motion::moving(part("motion"), f32::from(open), motion::CALM, move |at| {
@@ -210,7 +221,7 @@ pub fn fold(
             .items_center()
             .justify_between()
             .w_full()
-            .min_h(px(size::CARD_ROW_HEIGHT))
+            .min_h(px(height))
             .px(px(size::ROW_PADDING))
             .cursor_pointer()
             .text_token(BODY)

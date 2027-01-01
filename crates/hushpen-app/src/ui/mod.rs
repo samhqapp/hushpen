@@ -14,6 +14,7 @@ mod menu;
 mod menu_tests;
 mod pinned;
 mod rows;
+mod scope;
 mod sheet;
 mod tooltip;
 mod waiting;
@@ -36,10 +37,11 @@ pub use list::{ListRow, list};
 pub use menu::{Menu, PopUp, pop_up};
 pub use pinned::pinned;
 pub use rows::{
-    Notice, card_row, fact_row, field_row, icon_row, labeled_row, menu_row, meter_row, named_lines,
-    notice_row, one_choice_row, press_row, row, short_row, slider_row, slider_with_reading,
-    stacked_row, toggle_row,
+    Notice, card_row, fact_row, field_row, help_text, icon_row, labeled_row, menu_row, meter_row,
+    named_lines, notice_row, one_choice_row, press_row, row, short_row, slider_row,
+    slider_with_reading, stacked_row, toggle_row,
 };
+pub use scope::{own_width, roomy, same_width};
 pub use sheet::{Sheet, sheet, sheet_leaving};
 pub use tooltip::{covered, tooltip, tooltip_if_cut};
 pub use waiting::waiting;

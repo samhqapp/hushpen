@@ -4,10 +4,7 @@ use super::Page;
 use crate::settings::{MoveState, Settings, slots};
 use crate::ui::{self, Kind};
 use gpui_kit::TestSupportExt as _;
-use gpui_kit::{
-    AnyElement, App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Window,
-};
+use gpui_kit::{AnyElement, App, InteractiveElement, IntoElement, ParentElement, Window};
 
 const RETENTION: [(&str, &str); 3] = [
     ("never", "Never"),
@@ -35,20 +32,17 @@ pub fn data_folder(page: &Page, cx: &mut App) -> AnyElement {
     let change =
         move |_: &mut Window, cx: &mut App| settings.update(cx, |me, cx| me.change_data_folder(cx));
     let palette = page.palette;
+    // A long path is cut at its end, like a file name.
+    let path = Some((super::settings_id("storage.dataFolder"), folder));
     ui::row(palette)
         .id(super::settings_id("storage.folder.row"))
         .test_support()
-        .child(
-            ui::text_column()
-                .child(ui::title(palette).child("Data folder"))
-                .child(
-                    ui::secondary(palette)
-                        .id(super::settings_id("storage.dataFolder"))
-                        .test_support()
-                        .aria_label(folder.clone())
-                        .child(folder),
-                ),
-        )
+        .child(ui::named_lines(
+            palette,
+            super::settings_id("storage.folder.row.title"),
+            "Data folder",
+            path,
+        ))
         .child(ui::button(
             palette,
             super::settings_id("storage.changeFolder"),
@@ -79,7 +73,8 @@ pub fn retention(page: &Page, cx: &mut App) -> AnyElement {
             Settings::set_retention,
         )
     });
-    page.menu(
+    // The help runs under the button, so all of it fits on one line.
+    page.long_menu(
         "storage.retention",
         "Keep dictation audio",
         "How long the audio of a finished dictation stays.",

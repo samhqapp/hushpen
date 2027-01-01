@@ -3,9 +3,10 @@
 
 use super::controls::{Slider, field, slider, switch};
 use super::menu::{PopUp, pop_up};
-use super::{ROW_GAP, icon, secondary, text_column, title, value};
+use super::scope::is_roomy;
+use super::{ROW_GAP, icon, text_column, title, value};
 use crate::hook;
-use crate::theme::{BODY, Palette, SECONDARY, StyledType, radius, size, space};
+use crate::theme::{BODY, HELP, Palette, SECONDARY, StyledType, radius, size, space};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
@@ -16,17 +17,23 @@ use gpui_kit::{
 };
 use std::sync::Arc;
 
-/// One line of a group: icon, text, then a value or controls on the right.
+/// One line of a group: icon, text, then a value or controls on the right. On a page of Settings
+/// ([`super::roomy`]) it is higher.
 pub fn row(palette: Palette) -> Div {
+    let (height, padding) = if is_roomy() {
+        (size::SETTING_ROW_HEIGHT, size::SETTING_ROW_PADDING)
+    } else {
+        (size::ROW_MIN_HEIGHT, space::XS + space::XXS)
+    };
     div()
         .flex()
         .items_center()
         .gap(px(ROW_GAP))
         .w_full()
         .flex_none()
-        .min_h(px(size::ROW_MIN_HEIGHT))
+        .min_h(px(height))
         .px(px(size::ROW_PADDING))
-        .py(px(space::XS + space::XXS))
+        .py(px(padding))
         .text_token(BODY)
         .text_color(palette.label)
 }
@@ -41,7 +48,24 @@ pub fn icon_row(
 ) -> Div {
     row(palette)
         .child(icon(palette, name))
-        .child(text_column().child(title).children(detail))
+        .child(lines().child(title).children(detail))
+}
+
+/// The column of a name and the line under it.
+fn lines() -> Div {
+    let gap = if is_roomy() {
+        size::SETTING_HELP_GAP
+    } else {
+        0.0
+    };
+    text_column().gap(px(gap))
+}
+
+/// The type and the color of the help in a row.
+pub fn help_text(palette: Palette) -> Div {
+    div()
+        .text_token(if is_roomy() { HELP } else { SECONDARY })
+        .text_color(palette.label_secondary)
 }
 
 /// A title and at most one short line under it, each under its own id with its text as the
@@ -53,16 +77,22 @@ pub fn named_lines(
     detail: Option<(SharedString, String)>,
 ) -> Div {
     let text = text.into();
-    text_column()
+    // A card of two columns can be narrow, so a long name takes a second line there.
+    let name = if is_roomy() {
+        div().text_token(BODY).text_color(palette.label)
+    } else {
+        title(palette)
+    };
+    lines()
         .child(
-            title(palette)
-                .id(title_id)
+            name.id(title_id)
                 .test_support()
                 .aria_label(text.clone())
                 .child(text),
         )
         .children(detail.map(|(id, detail)| {
-            secondary(palette)
+            help_text(palette)
+                .truncate()
                 .id(id)
                 .test_support()
                 .aria_label(detail.clone())
@@ -72,15 +102,13 @@ pub fn named_lines(
 }
 
 /// The help of the row `id`, under `<id>.detail`. It takes a second line where the room is
-/// narrow, so none of it is cut.
+/// narrow, so none of it is cut. The help on the pages of Settings is short enough for one line.
 fn help(palette: Palette, id: &SharedString, text: String) -> impl IntoElement + use<> {
-    div()
+    help_text(palette)
         .id(SharedString::from(format!("{id}.detail")))
         .test_support()
         .aria_label(text.clone())
         .w_full()
-        .text_token(SECONDARY)
-        .text_color(palette.label_secondary)
         .child(text)
 }
 
@@ -93,6 +121,7 @@ pub fn labeled_row(
     detail: Option<String>,
     trailing: impl IntoElement,
 ) -> AnyElement {
+    let detail = detail.filter(|detail| !detail.is_empty());
     let text = named_lines(palette, format!("{id}.title").into(), label, None)
         .children(detail.map(|detail| help(palette, &id, detail)));
     row(palette)
@@ -122,13 +151,15 @@ pub fn stacked_row(
         .min_w_0()
         .child(label);
     let help = help(palette, &id, detail);
-    row(palette)
+    let mut row = row(palette)
         .flex_col()
         .items_start()
         .justify_center()
-        .gap(px(space::XS))
-        .py(px(space::SM))
-        .id(id)
+        .gap(px(space::XS));
+    if !is_roomy() {
+        row = row.py(px(space::SM));
+    }
+    row.id(id)
         .test_support()
         .child(
             div()

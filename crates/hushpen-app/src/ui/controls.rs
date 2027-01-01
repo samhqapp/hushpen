@@ -2,6 +2,7 @@
 //! field, and the progress track.
 
 use super::glyph;
+use super::scope::Widths;
 use crate::theme::{self, BUTTON, Palette, StyledType, radius, size, space};
 use crate::{hook, motion};
 use gpui_kit::TestSupportExt as _;
@@ -192,20 +193,29 @@ fn push_button<F: Fn(&mut Window, &mut App) + 'static>(
             .active(move |style| style.bg(focused))
             .on_click(on_click);
     }
-    if let Some((icon, gap)) = icon {
-        // The icon sits optically inside the padding, so the label keeps its place.
-        element = element
-            .gap(px(gap))
-            .pl(px(size::BUTTON_PADDING - 4.0))
-            .child(
-                svg()
-                    .path(icon.path())
-                    .size(px(size::QUIET_ICON))
-                    .flex_none()
-                    .text_color(text),
-            );
-    }
-    super::announced(element.child(label), !enabled)
+    /// The icon sits optically inside the padding, so the label keeps its place.
+    const ICON_INSET: f32 = 4.0;
+    let (gap, inset) = icon.map_or((0.0, 0.0), |(_, gap)| (gap, ICON_INSET));
+    let icon = icon.map(|(icon, _)| {
+        svg()
+            .path(icon.path())
+            .size(px(size::QUIET_ICON))
+            .flex_none()
+            .text_color(text)
+    });
+    element = element.pl(px(size::BUTTON_PADDING - inset));
+    let element = match Widths::here() {
+        Some(widths) => {
+            let extra = icon.as_ref().map_or(0.0, |_| size::QUIET_ICON + gap);
+            let face = div().flex().items_center().justify_center().gap(px(gap));
+            let face = face.children(icon).child(label);
+            element
+                .max_w(px(widths.most()))
+                .child(widths.join(label.into(), extra, inset, face))
+        }
+        None => element.gap(px(gap)).children(icon).child(label),
+    };
+    super::announced(element, !enabled)
 }
 
 /// A button that is one 16 px icon with no fill until hovered, as high as a push button. The
@@ -785,16 +795,28 @@ pub(super) fn menu_button<F: Fn(&mut Window, &mut App) + 'static>(
             palette.label
         } else {
             palette.label_tertiary
-        })
-        .child(
-            div()
-                .id(value_id)
-                .test_support()
-                .min_w_0()
-                .truncate_tight()
-                .child(current),
-        )
-        .child(glyph(palette, IconName::ChevronDown));
+        });
+    let label = SharedString::from(current);
+    let value = div()
+        .id(value_id)
+        .test_support()
+        .min_w_0()
+        .truncate_tight()
+        .child(label.clone());
+    let chevron = glyph(palette, IconName::ChevronDown);
+    element = match Widths::here() {
+        Some(widths) => {
+            let face = div().flex().items_center().justify_between().w_full();
+            let face = face.gap(px(space::XS)).child(value).child(chevron);
+            element.max_w(px(widths.most())).child(widths.join(
+                label,
+                space::XS + size::GLYPH,
+                0.0,
+                face,
+            ))
+        }
+        None => element.child(value).child(chevron),
+    };
     if enabled {
         let on_click = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
             cx.stop_propagation();

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::flow_bar::working::{self, Stage};
+use crate::motion::HAZE;
 use hushpen_core::flow_bar::BarState;
 
 const FRAME_MS: u64 = 16;
@@ -12,6 +13,7 @@ const FRAME_MS: u64 = 16;
 const MAX_FADE_STEP: f32 = 0.18;
 const MAX_PRESENCE_STEP: f32 = 0.31;
 const MAX_SCALE_STEP: f32 = 0.05;
+const MAX_BLUR_STEP: f32 = 1.6;
 /// The share of a size change one frame may cover, and the most the first frame may move.
 const MAX_WIDTH_SHARE: f32 = 0.16;
 const MAX_FIRST_WIDTH_SHARE: f32 = 0.03;
@@ -132,7 +134,7 @@ fn opacity(layers: &Layers, middle: &Middle) -> f32 {
 }
 
 #[test]
-fn a_new_bar_fades_and_grows_in_at_its_size_within_180_ms() {
+fn a_new_bar_comes_out_of_a_blur_at_its_size_in_180_ms() {
     let listening = Props::new(BarState::Listening);
     let mut motion = Motion::default();
     let first = motion.frame(0, listening.clone(), true, &[], Mode::Full);
@@ -142,27 +144,26 @@ fn a_new_bar_fades_and_grows_in_at_its_size_within_180_ms() {
         view::LISTENING_SIZE.0,
         "no growing out of a circle"
     );
-    assert_eq!(first.scale, SCALE_FROM);
+    assert_eq!(first.blur, HAZE);
     let mut last = first;
     for (now, frame) in run(&mut motion, 0, 12, &listening, true, Mode::Full) {
         assert!(frame.presence >= last.presence && frame.presence <= 1.0);
         assert!(frame.presence - last.presence <= MAX_PRESENCE_STEP, "{now}");
-        assert!(frame.scale >= last.scale && frame.scale <= 1.0);
+        assert!(frame.blur <= last.blur && last.blur - frame.blur <= MAX_BLUR_STEP);
         assert_eq!(width(&frame), view::LISTENING_SIZE.0);
         last = frame;
-        if now >= 176 {
-            assert_eq!(last.presence, 1.0, "in after {now} ms");
-        }
+        let sharp = (last.presence, last.blur) == (1.0, 0.0);
+        assert_eq!(sharp, now >= 180, "after {now} ms");
     }
     assert!(motion.is_settled());
 }
 
 #[test]
-fn a_bar_that_goes_fades_and_shrinks_a_little_in_place_and_never_shows_again_once_clear() {
+fn a_bar_that_goes_blurs_away_in_place_in_140_ms_and_never_shows_again_once_clear() {
     for (name, props) in looks() {
         let (mut motion, now) = settled(&props, Mode::Full);
         let frames = run(&mut motion, now, 20, &props, false, Mode::Full);
-        let mut last = 1.0;
+        let (mut last, mut blur) = (1.0, 0.0);
         let mut clear_at = None;
         for (at, frame) in &frames {
             assert!(frame.presence <= last, "{name}: the fade goes back at {at}");
@@ -176,7 +177,8 @@ fn a_bar_that_goes_fades_and_shrinks_a_little_in_place_and_never_shows_again_onc
                 Some(view::size_of(&props)),
                 "{name}: the window keeps its size"
             );
-            assert!((frame.scale - (SCALE_FROM + 0.04 * frame.presence)).abs() < 1e-4);
+            assert!(frame.blur >= blur && frame.blur - blur <= MAX_BLUR_STEP);
+            blur = frame.blur;
             if let Some(clear) = clear_at {
                 assert_eq!(
                     frame.presence, 0.0,
@@ -188,9 +190,10 @@ fn a_bar_that_goes_fades_and_shrinks_a_little_in_place_and_never_shows_again_onc
             last = frame.presence;
         }
         let clear = clear_at.expect("it fades out to nothing");
-        assert!(clear - now <= 176, "{name}: clear after {} ms", clear - now);
+        // The first frame that shows nothing after 140 ms.
+        assert_eq!(clear - now, 9 * FRAME_MS, "{name}");
         assert!(motion.is_gone());
-        assert_eq!(frames.last().unwrap().1.scale, SCALE_FROM);
+        assert_eq!(blur, HAZE);
     }
 }
 
@@ -203,12 +206,21 @@ fn the_fade_turns_back_without_a_jump_when_the_bar_is_wanted_again() {
     let (at, half) = going.last().unwrap().clone();
     assert!(half.presence > 0.0 && half.presence < 1.0);
     let back = run(&mut motion, at, 12, &listening, true, Mode::Full);
-    let mut last = half.presence;
+    let (mut last, mut blur) = (half.presence, half.blur);
     for (_, frame) in &back {
         assert!((frame.presence - last).abs() <= MAX_PRESENCE_STEP);
-        last = frame.presence;
+        assert!(frame.presence >= last && frame.blur <= blur);
+        (last, blur) = (frame.presence, frame.blur);
     }
-    assert_eq!(last, 1.0);
+    assert_eq!((last, blur), (1.0, 0.0));
+}
+
+#[test]
+fn a_fade_that_turns_around_starts_from_what_shows() {
+    for n in 0..=20 {
+        let value = n as f32 / 20.0;
+        assert!((smooth(smooth_at(value)) - value).abs() < 1e-3, "{value}");
+    }
 }
 
 /// Two frames in a row: no part of the pill may jump between them.
@@ -452,7 +464,7 @@ fn reduce_motion_only_crossfades_and_changes_the_size_while_the_pill_is_empty() 
             let (mut motion, now) = settled(&from, Mode::Crossfade);
             let mut last = motion.frame(now + 1, from.clone(), true, &[], Mode::Crossfade);
             for (at, frame) in run(&mut motion, now + 1, 30, &to, true, Mode::Crossfade) {
-                assert_eq!(frame.scale, 1.0);
+                assert_eq!(frame.blur, 0.0);
                 assert!(frame.morph.is_none());
                 let parts = parts(&frame);
                 assert!(
@@ -474,8 +486,12 @@ fn reduce_motion_only_crossfades_and_changes_the_size_while_the_pill_is_empty() 
     }
     let pasted = with_text(BarState::Result, "Pasted", 0.0);
     let (mut motion, now) = settled(&pasted, Mode::Crossfade);
-    let gone = motion.frame(now + 16, pasted, false, &[], Mode::Crossfade);
-    assert_eq!(gone.presence, 0.0, "Reduce Motion hides at once");
+    let mut last = 1.0;
+    for (at, frame) in run(&mut motion, now, 9, &pasted, false, Mode::Crossfade) {
+        assert!(frame.presence < last, "it fades out: {at}");
+        assert_eq!(frame.blur, 0.0, "and never blurs");
+        last = frame.presence;
+    }
     assert!(motion.is_gone());
 }
 

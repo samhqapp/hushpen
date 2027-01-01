@@ -748,27 +748,29 @@ pub(super) fn render(
             )
             .into_any_element()
         }),
-        right: vec![
-            ui::button(
-                palette,
-                hook::id("devices", "endpoint.cancel"),
-                "Cancel",
-                Kind::Plain,
-                Some(&state.focus.get(focus::DONE, cx)),
-                true,
-                move |window, cx| sheet::close(&cancel, window, cx),
-            )
-            .into_any_element(),
-            ui::button(
-                palette,
-                hook::id("devices", "endpoint.save"),
-                if editing { "Save" } else { "Add API Service" },
-                Kind::Default,
-                Some(&state.focus.get("endpoint.save", cx)),
-                draft.speech.enabled || draft.cleanup.enabled,
-                submit(false),
-            )
-            .into_any_element(),
-        ],
+        right: ui::same_width(None, || {
+            vec![
+                ui::button(
+                    palette,
+                    hook::id("devices", "endpoint.cancel"),
+                    "Cancel",
+                    Kind::Plain,
+                    Some(&state.focus.get(focus::DONE, cx)),
+                    true,
+                    move |window, cx| sheet::close(&cancel, window, cx),
+                )
+                .into_any_element(),
+                ui::button(
+                    palette,
+                    hook::id("devices", "endpoint.save"),
+                    if editing { "Save" } else { "Add API Service" },
+                    Kind::Default,
+                    Some(&state.focus.get("endpoint.save", cx)),
+                    draft.speech.enabled || draft.cleanup.enabled,
+                    submit(false),
+                )
+                .into_any_element(),
+            ]
+        }),
     }
 }

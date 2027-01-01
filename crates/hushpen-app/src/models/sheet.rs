@@ -43,7 +43,8 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
     let default = row.entry.kind == ModelKind::Speech
         && me.remote_default().unwrap_or_else(|| me.effective()) == row.entry.id;
     let status = status_text(palette, state, default, remote.is_none() && row.updating);
-    let delete = matches!(state, super::ModelState::Ready | super::ModelState::Failed).then(|| {
+    let can_delete = matches!(state, super::ModelState::Ready | super::ModelState::Failed);
+    let delete = || {
         let models = models.clone();
         let id = row.entry.id.clone();
         ui::button(
@@ -73,7 +74,7 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
                 });
             },
         )
-    });
+    };
     let mut facts = vec![fact(
         palette,
         "languages",
@@ -130,39 +131,41 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
             )),
         ));
     }
-    let files = vec![
-        source_row(palette, models, info.as_ref(), &focus.source),
-        ui::fact_row(
-            palette,
-            hook::id("models", "sheet.row.location"),
-            hook::id("models", "sheet.location"),
-            "Location",
-            Some(me.location(row)),
-            Some(sheet_button(
+    let files = ui::same_width(None, || {
+        vec![
+            source_row(palette, models, info.as_ref(), &focus.source),
+            ui::fact_row(
                 palette,
-                models,
-                "show",
-                SHOW_FILES,
-                &focus.show,
-                |models, cx| models.show_files(cx),
-            )),
-        ),
-        ui::fact_row(
-            palette,
-            hook::id("models", "sheet.row.checksum"),
-            hook::id("models", "sheet.checksum"),
-            "Checksum (SHA-256)",
-            Some(checksum_text(row).replace('\n', ", ")),
-            Some(sheet_button(
+                hook::id("models", "sheet.row.location"),
+                hook::id("models", "sheet.location"),
+                "Location",
+                Some(me.location(row)),
+                Some(sheet_button(
+                    palette,
+                    models,
+                    "show",
+                    SHOW_FILES,
+                    &focus.show,
+                    |models, cx| models.show_files(cx),
+                )),
+            ),
+            ui::fact_row(
                 palette,
-                models,
-                "copy",
-                "Copy",
-                &focus.copy,
-                |models, cx| models.copy_checksum(cx),
-            )),
-        ),
-    ];
+                hook::id("models", "sheet.row.checksum"),
+                hook::id("models", "sheet.checksum"),
+                "Checksum (SHA-256)",
+                Some(checksum_text(row).replace('\n', ", ")),
+                Some(sheet_button(
+                    palette,
+                    models,
+                    "copy",
+                    "Copy",
+                    &focus.copy,
+                    |models, cx| models.copy_checksum(cx),
+                )),
+            ),
+        ]
+    });
     let close = {
         let models = models.clone();
         move |window: &mut Window, cx: &mut App| {
@@ -178,6 +181,22 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
             }
         }
     };
+    let footer = ui::same_width(None, || {
+        div()
+            .flex()
+            .justify_end()
+            .gap(px(space::SM))
+            .children(can_delete.then(delete))
+            .child(ui::button(
+                palette,
+                hook::id("models", "sheet.done"),
+                "Done",
+                Kind::Default,
+                Some(&focus.done),
+                true,
+                close,
+            ))
+    });
     let sheet = ui::Sheet {
         id: hook::id("models", "sheet"),
         scrim: hook::id("models", "sheet.scrim"),
@@ -188,21 +207,7 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
             ui::group(hook::id("models", "sheet.facts"), palette, facts).into_any_element(),
             ui::group(hook::id("models", "sheet.files"), palette, files).into_any_element(),
         ],
-        footer: div()
-            .flex()
-            .justify_end()
-            .gap(px(space::SM))
-            .children(delete)
-            .child(ui::button(
-                palette,
-                hook::id("models", "sheet.done"),
-                "Done",
-                Kind::Default,
-                Some(&focus.done),
-                true,
-                close,
-            ))
-            .into_any_element(),
+        footer: footer.into_any_element(),
     };
     Some(ui::sheet(palette, sheet, &focus.trap, arrival, on_key))
 }

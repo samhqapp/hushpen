@@ -406,6 +406,52 @@ fn the_output_mute_switch_and_idle_pickers_write_the_selected_values(cx: &mut Te
     assert_eq!(value(&shown.rig, "engine.idleMinutes"), json!(30));
 }
 
+/// The row says size and language. What a model can do is in the menu, where one compares them.
+#[gpui_kit::test]
+fn the_ai_model_menu_says_what_each_model_can_do(cx: &mut TestAppContext) {
+    let ai = super::tests::ai_rig(cx);
+    let shown = show_rig(cx, ai.rig);
+    go(cx, &shown, SettingsPage::Cleanup);
+    let row = label(cx, &shown, "settings.cleanup.aiModel.row.detail").unwrap();
+    assert!(row.ends_with(" MB · English only"), "{row}");
+    click(cx, &shown, "settings.cleanup.aiModel");
+    for (id, name, line) in [
+        (
+            "settings.cleanup.aiModel.option.s1-mini",
+            "S1-mini, ",
+            "You pick the tone and the format",
+        ),
+        (
+            "settings.cleanup.aiModel.option.qwen3.5-2b",
+            "Qwen3.5 2B, ",
+            "edits by voice",
+        ),
+    ] {
+        let option = label(cx, &shown, id).unwrap_or_else(|| panic!("no option {id}"));
+        assert!(option.starts_with(name), "{option}");
+        assert!(option.contains("B. "), "the size: {option}");
+        assert!(option.ends_with(line), "{option}");
+    }
+}
+
+/// The menus and buttons under each other in one card stand on one line at both ends.
+#[gpui_kit::test]
+fn the_controls_of_a_card_have_one_width(cx: &mut TestAppContext) {
+    let ai = super::tests::ai_rig(cx);
+    let shown = show_rig(cx, ai.rig);
+    go(cx, &shown, SettingsPage::Cleanup);
+    let edges = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(shown.handle, |_, window, _| {
+            let bounds = window.find(id).bounds();
+            (bounds.left(), bounds.right())
+        })
+        .unwrap()
+    };
+    let model = edges(cx, "settings.cleanup.aiModel");
+    let place = edges(cx, "settings.cleanup.where");
+    assert_eq!(model, place);
+}
+
 /// Clicks an option of an open menu, which a scroll would close.
 fn pick(cx: &mut TestAppContext, shown: &Shown, id: impl Into<SharedString>) {
     let id = id.into();
@@ -652,16 +698,19 @@ fn an_off_shortcut_keeps_its_description_and_the_help_says_how_to_change_it(
     let detail = |cx: &mut TestAppContext| {
         frame(cx, &shown);
         assert!(has(cx, &shown, "settings.dictate.help"));
-        label(cx, &shown, "settings.shortcut.row.pasteLast.detail").unwrap()
+        (
+            label(cx, &shown, "settings.shortcut.row.handsFree.detail").unwrap(),
+            label(cx, &shown, "settings.dictate.help").unwrap(),
+        )
     };
-    let help = |cx: &TestAppContext| shortcuts.read_with(cx, |me, _| me.off_help());
-    let described = detail(cx);
-    assert_eq!(help(cx), "");
+    let (described, help) = detail(cx);
+    assert!(help.starts_with("Click a shortcut"), "{help}");
     shortcuts
-        .update(cx, |me, cx| me.set_on(Slot::PasteLast, false, cx))
+        .update(cx, |me, cx| me.set_on(Slot::HandsFree, false, cx))
         .unwrap();
-    assert_eq!(detail(cx), described);
-    assert!(help(cx).contains("Turn a shortcut on"));
+    let (still, help) = detail(cx);
+    assert_eq!(still, described);
+    assert!(help.starts_with("Turn a shortcut on"), "{help}");
 }
 
 #[gpui_kit::test]

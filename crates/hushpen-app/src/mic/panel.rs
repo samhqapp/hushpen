@@ -28,7 +28,7 @@ struct Snapshot {
 
 /// The parts of the Microphone row of Settings, which lays them out.
 pub struct Parts {
-    /// The help of the row, or what the microphone does now.
+    /// What keeps the test button off, or nothing.
     pub detail: &'static str,
     /// The pop-up and the test button.
     pub controls: AnyElement,
@@ -171,29 +171,26 @@ fn header(
             });
         }
     };
-    let detail = if view.busy {
-        "Mic in use by dictation"
-    } else if view.testing {
-        "Listening"
-    } else {
-        "The microphone Hushpen records from."
-    };
+    let detail = if view.busy { "In use" } else { "" };
     let label = if view.testing { "Stop test" } else { "Test" };
-    let controls = div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(space::SM))
-        .child(pop_up(palette, mic, view, true, most))
-        .child(ui::button(
-            palette,
-            hook::id("home", "mic.record"),
-            label,
-            Kind::Plain,
-            (!view.busy).then_some(&view.button_focus),
-            !view.busy,
-            test,
-        ));
+    // The name of the microphone and the word Test are too unlike to share a width.
+    let controls = ui::own_width(|| {
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(space::SM))
+            .child(pop_up(palette, mic, view, true, most))
+            .child(ui::button(
+                palette,
+                hook::id("home", "mic.record"),
+                label,
+                Kind::Plain,
+                (!view.busy).then_some(&view.button_focus),
+                !view.busy,
+                test,
+            ))
+    });
     (detail, controls.into_any_element())
 }
 

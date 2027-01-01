@@ -46,18 +46,17 @@ pub(super) fn render(
     }
     let online = method == AddMethod::Online;
     let failed = !online && state.setup_failed();
-    let mut right = if online {
-        super::online::buttons(palette, devices, cx)
-    } else {
-        vec![sheet::done(palette, devices, cx)]
-    };
-    if failed {
-        let press = Devices::retry_setup;
-        right.insert(
-            0,
-            setup_button(palette, devices, "add.retry", "Try Again", press, cx),
-        );
-    }
+    let right = ui::same_width(None, || {
+        if online {
+            return super::online::buttons(palette, devices, cx);
+        }
+        let retry = failed.then(|| {
+            let press = Devices::retry_setup;
+            setup_button(palette, devices, "add.retry", "Try Again", press, cx)
+        });
+        let done = sheet::done(palette, devices, cx);
+        retry.into_iter().chain([done]).collect()
+    });
     Page {
         title: "Add a Device".into(),
         subtitle: if online {

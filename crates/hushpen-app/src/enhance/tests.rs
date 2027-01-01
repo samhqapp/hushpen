@@ -263,7 +263,7 @@ fn the_row_offers_off_auto_and_custom_and_starts_on_auto(cx: &mut TestAppContext
     );
     assert_eq!(
         label(cx, &rig, "settings.audio.enhance.row.detail"),
-        "Adjusts the recording so the speech model hears you better."
+        "Helps the model hear you"
     );
     assert!(selected(cx, &rig, "settings.audio.enhance.auto"));
     assert!(!present(cx, &rig, "settings.audio.enhance.adjust"));

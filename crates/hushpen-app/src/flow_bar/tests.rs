@@ -429,6 +429,8 @@ fn a_fresh_install_shows_no_bar_until_a_dictation_starts(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn a_bar_that_goes_away_fades_out_before_its_window_closes(cx: &mut TestAppContext) {
+    // Without a compositor the window cannot be see-through, and the bar only fades.
+    cx.update(|cx| crate::theme::chrome::set_compositor(true, cx));
     let bar = bar(cx, &["base"], "base");
     bar.bar.update(cx, |bar, _| bar.animate = true);
     bar.at(11_000);
@@ -458,11 +460,38 @@ fn a_bar_that_goes_away_fades_out_before_its_window_closes(cx: &mut TestAppConte
         BarState::Cancelled,
         "it keeps its last look while it goes"
     );
-    let mut now = gone;
-    while bar.tick(cx).is_some() {
+    let (mut now, mut blurred) = (gone, 0);
+    while let Some(window) = bar.tick(cx) {
+        // The window has room for the blur around the pill, and the pill stays in its place.
+        let (at, (width, height)) = bar.bar.read_with(cx, |bar, _| bar.frame());
+        let around = view::margin(&bar.props(cx));
+        let (x, y, w, h) = rect(window);
+        assert!((x + around - at.0).abs() < 0.01 && (y + around - at.1).abs() < 0.01);
+        assert!((w - 2.0 * around - width).abs() < 0.01);
+        assert!((h - 2.0 * around - height).abs() < 0.01);
+        blurred += usize::from(around > 0.0);
         now += 16;
         bar.at(now);
         assert!(now < gone + 600, "the window is still open after 600 ms");
+    }
+    assert!(blurred > 3, "{blurred} frames with a blur");
+}
+
+/// Wayland keeps its window at the size of the pill, so the pill never moves for the blur.
+#[gpui_kit::test]
+fn a_window_without_room_keeps_the_size_of_the_pill(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::theme::chrome::set_compositor(true, cx));
+    let bar = bar(cx, &["base"], "base");
+    bar.bar.update(cx, |bar, _| {
+        bar.animate = true;
+        bar.room = false;
+    });
+    for step in 0..20 {
+        bar.at(11_000 + step * 16);
+        if let Some(window) = bar.tick(cx) {
+            let (at, size) = bar.bar.read_with(cx, |bar, _| bar.frame());
+            assert_eq!(rect(window), (at.0, at.1, size.0, size.1));
+        }
     }
 }
 
@@ -914,8 +943,7 @@ fn a_second_of_frames(
             each(frame, ms, cx);
             let bounds = rect(bar.tick(cx).expect("the bar shows"));
             let props = bar.props(cx);
-            let (width, height) = props.frame.expect("the motion sizes every frame");
-            let drawn = (width * props.scale, height * props.scale);
+            let drawn = props.frame.expect("the motion sizes every frame");
             println!(
                 "FLOWBAR_FRAME {name:>12} {frame:>2} +{:>4} ms  window {:?}  pill {drawn:?}",
                 ms - from,

@@ -491,7 +491,7 @@ pub(super) fn run_on_section(
         });
         rows.push(ui::menu_row(
             palette,
-            "CPU threads a model uses on this server",
+            "CPU threads per model",
             ui::PopUp {
                 id: hook::id("devices", "threads"),
                 label: "Threads",

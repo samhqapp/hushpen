@@ -31,16 +31,24 @@ pub(super) fn render(
     let name = device.device.name.clone();
     let mut body = Vec::new();
     body.extend(sheet::notice(palette, state));
-    body.push(server::in_memory(palette, devices, device, cx));
-    body.extend(server::run_on_section(palette, devices, device, cx));
-    body.push(unload_section(palette, devices, device, cx));
+    body.push(ui::same_width(None, || {
+        server::in_memory(palette, devices, device, cx)
+    }));
+    body.extend(ui::same_width(None, || {
+        server::run_on_section(palette, devices, device, cx)
+    }));
+    body.push(ui::same_width(None, || {
+        unload_section(palette, devices, device, cx)
+    }));
     body.push(facts(palette, devices, device, cx));
     body.push(rename(palette, devices, device, cx));
     if state.forgetting {
         body.push(sheet::section(
             palette,
             "forget.group",
-            vec![forget_row(palette, devices, device, cx)],
+            vec![ui::same_width(None, || {
+                forget_row(palette, devices, device, cx)
+            })],
             None,
         ));
     }
@@ -63,20 +71,19 @@ pub(super) fn render(
         )
         .into_any_element()
     });
-    let share = {
-        let (devices, id) = (devices.clone(), id.to_owned());
-        ui::button(
+    let right = ui::same_width(None, || {
+        let (opener, id) = (devices.clone(), id.to_owned());
+        let share = ui::button(
             palette,
             hook::id("devices", "share"),
             "Share",
             Kind::Plain,
             Some(&state.focus.get("share", cx)),
             !state.busy,
-            move |window, cx| devices.update(cx, |state, cx| state.open_share(&id, window, cx)),
-        )
-        .into_any_element()
-    };
-    let right = vec![share, sheet::done(palette, devices, cx)];
+            move |window, cx| opener.update(cx, |state, cx| state.open_share(&id, window, cx)),
+        );
+        vec![share.into_any_element(), sheet::done(palette, devices, cx)]
+    });
     Some(Page {
         title: name.clone(),
         subtitle: about(device),
@@ -170,7 +177,7 @@ fn unload_section(
     });
     let (title, detail) = (
         "When the model is not used",
-        "What the device does with loaded models",
+        "Keep it loaded, or free memory",
     );
     let rule_id = hook::id("devices", "rule");
     rows.push(if allowed.len() > 1 {

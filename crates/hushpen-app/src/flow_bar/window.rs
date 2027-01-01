@@ -51,6 +51,7 @@ pub struct PopUp {
     layer: bool,
     /// The window is left out of a shared screen.
     private: bool,
+    room: bool,
 }
 
 fn keep_private(window: WindowHandle, private: bool) {
@@ -90,6 +91,17 @@ fn overlay_kind(_: Bounds<Pixels>, _: &App) -> Option<WindowKind> {
     None
 }
 
+/// Wayland places the window by its edge, so a larger one would push the pill up.
+fn app_places_windows() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use hushpen_platform::keys::session::{Session, detect};
+        detect() != Session::Wayland
+    }
+    #[cfg(not(target_os = "linux"))]
+    true
+}
+
 impl PopUp {
     pub fn new(view: &Entity<FlowBar>) -> Self {
         Self {
@@ -103,6 +115,7 @@ impl PopUp {
             show_call: show_unfocused,
             layer: false,
             private: false,
+            room: app_places_windows(),
         }
     }
 
@@ -317,6 +330,10 @@ impl Host for PopUp {
 
     fn window(&self) -> Option<AnyWindowHandle> {
         self.handle.filter(|_| !self.hidden)
+    }
+
+    fn has_room(&self) -> bool {
+        self.room
     }
 }
 

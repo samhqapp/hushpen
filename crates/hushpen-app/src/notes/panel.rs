@@ -28,10 +28,10 @@ pub fn render(notes: &Entity<Notes>, cx: &mut App) -> impl IntoElement + use<> {
     let open = notes.read(cx).open().cloned();
     let detail = open.is_some();
     let palette = theme::palette(cx);
-    let mut rows = match open {
+    let mut rows = ui::same_width(None, || match open {
         Some(open) => detail_rows(palette, notes, open, cx),
         None => list_rows(palette, notes, cx),
-    };
+    });
     let view = notes.read(cx);
     let meetings = view.meetings.read(cx);
     let problem = meetings.problem().filter(|_| !detail);

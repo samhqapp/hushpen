@@ -250,50 +250,52 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
     let step = |name: &str, title: &'static str, detail: &str, button: AnyElement| {
         ui::labeled_row(palette, id(name), title, Some(detail.to_owned()), button)
     };
-    let mut rows = vec![
-        step(
-            "terms.row",
-            "1. Accept the terms",
-            "Sign in to Hugging Face and accept there",
-            ui::button(
+    let mut rows = ui::same_width(None, || {
+        vec![
+            step(
+                "terms.row",
+                "1. Accept the terms",
+                "Sign in to Hugging Face and accept there",
+                ui::button(
+                    palette,
+                    id("terms"),
+                    "Open Model Page",
+                    Kind::Plain,
+                    Some(&focus.page),
+                    true,
+                    page(source),
+                )
+                .into_any_element(),
+            ),
+            step(
+                "create.row",
+                "2. Create an access token",
+                "With the same account. Read access is enough",
+                ui::button(
+                    palette,
+                    id("create"),
+                    "Open Token Page",
+                    Kind::Plain,
+                    Some(&focus.tokens),
+                    true,
+                    page(HUGGING_FACE_TOKENS_URL.to_owned()),
+                )
+                .into_any_element(),
+            ),
+            ui::field_row(
                 palette,
-                id("terms"),
-                "Open Model Page",
-                Kind::Plain,
-                Some(&focus.page),
-                true,
-                page(source),
-            )
-            .into_any_element(),
-        ),
-        step(
-            "create.row",
-            "2. Create an access token",
-            "With the same account. Read access is enough",
-            ui::button(
-                palette,
-                id("create"),
-                "Open Token Page",
-                Kind::Plain,
-                Some(&focus.tokens),
-                true,
-                page(HUGGING_FACE_TOKENS_URL.to_owned()),
-            )
-            .into_any_element(),
-        ),
-        ui::field_row(
-            palette,
-            id("token"),
-            "3. Paste the token",
-            if saved {
-                "Replaces the saved one"
-            } else {
-                "Sent only to Hugging Face"
-            },
-            field,
-            None,
-        ),
-    ];
+                id("token"),
+                "3. Paste the token",
+                if saved {
+                    "Replaces the saved one"
+                } else {
+                    "Sent only to Hugging Face"
+                },
+                field,
+                None,
+            ),
+        ]
+    });
     if let Some(notice) = &ask.notice {
         rows.push(ui::notice_row(
             palette,
@@ -314,13 +316,8 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
     };
     let title = format!("Access to {}", entry.name);
     let ready = me.rows[me.index_of(&ask.model)?].state == super::ModelState::Ready;
-    let sheet = ui::Sheet {
-        id: id("sheet"),
-        scrim: id("scrim"),
-        label: title.clone().into(),
-        header: header(palette, title).into_any_element(),
-        body: vec![ui::group(id("steps"), palette, rows).into_any_element()],
-        footer: div()
+    let footer = ui::same_width(None, || {
+        div()
             .flex()
             .items_center()
             .justify_end()
@@ -354,7 +351,14 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
                 true,
                 act(Models::save_token),
             ))
-            .into_any_element(),
+    });
+    let sheet = ui::Sheet {
+        id: id("sheet"),
+        scrim: id("scrim"),
+        label: title.clone().into(),
+        header: header(palette, title).into_any_element(),
+        body: vec![ui::group(id("steps"), palette, rows).into_any_element()],
+        footer: footer.into_any_element(),
         scroll,
     };
     Some(ui::sheet(palette, sheet, &focus.trap, arrival, on_key))
