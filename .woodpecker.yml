@@ -3,6 +3,10 @@ when:
     branch: [main, master, pr/*]
 
 steps:
+  - name: decoder_memory
+    image: rust:1.99-bookworm
+    commands:
+      - timeout 59 sh scripts/memory_check.sh
   - name: site
     image: node:24-bookworm-slim
     commands:

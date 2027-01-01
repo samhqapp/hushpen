@@ -328,7 +328,9 @@ impl Worker {
                     continue;
                 }
             };
-            match self.session(&spec, first_job, work, &mut remembered) {
+            let result = self.session(&spec, first_job, work, &mut remembered);
+            hushpen_core::memory::release_unused();
+            match result {
                 Ok(SessionEnd::Quit) => return,
                 Ok(SessionEnd::Reload(spec)) => next = Some(Work::Load(spec)),
                 Ok(SessionEnd::Unload(reason)) => {
@@ -407,6 +409,7 @@ impl Worker {
                                     );
                                 }
                             }
+                            hushpen_core::memory::release_unused();
                             continue;
                         }
                         Err(RecvTimeoutError::Timeout) => {

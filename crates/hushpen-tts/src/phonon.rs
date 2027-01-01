@@ -105,6 +105,8 @@ const SEEK: usize = BLOCK / 2;
 pub(crate) struct Stretch {
     speed: f32,
     samples: Vec<f32>,
+    /// Input samples already discarded. Keep the speed calculation on the original timeline.
+    discarded: usize,
     /// How many samples came out so far.
     made: usize,
     /// Where the sound that follows the last block starts in `samples`.
@@ -116,6 +118,7 @@ impl Stretch {
         Self {
             speed,
             samples: Vec::new(),
+            discarded: 0,
             made: 0,
             next: 0,
         }
@@ -130,13 +133,20 @@ impl Stretch {
         while self.place() + SEEK + 2 * BLOCK <= end && self.next + BLOCK <= end {
             self.step(end, &mut out);
         }
+        // Neither the crossfade nor any later search can read this prefix again.
+        let discard = self.next.min(self.place().saturating_sub(SEEK));
+        if discard >= BLOCK {
+            self.samples.drain(..discard);
+            self.next -= discard;
+            self.discarded += discard;
+        }
         out
     }
 
     /// The audio that is left after the last samples.
     pub(crate) fn finish(mut self) -> Vec<f32> {
         let end = self.samples.len();
-        let length = (end as f32 / self.speed) as usize;
+        let length = ((self.discarded + end) as f32 / self.speed) as usize;
         let left = length.saturating_sub(self.made);
         // Silence after the end, or the last blocks have nothing to fade from and are left out.
         self.samples.resize(end + 2 * BLOCK, 0.0);
@@ -148,7 +158,7 @@ impl Stretch {
 
     /// Where `speed` puts the next block.
     fn place(&self) -> usize {
-        (self.made as f32 * self.speed) as usize
+        (self.made as f32 * self.speed) as usize - self.discarded
     }
 
     /// Adds one block that starts at `end` or before. False when there is no sound for it.
@@ -219,6 +229,10 @@ mod tests {
                 let mut out = Vec::new();
                 for piece in sound.chunks(size) {
                     out.extend(stretch.push(piece));
+                    assert!(
+                        stretch.samples.len() <= 8 * BLOCK,
+                        "retained old audio at {speed}x"
+                    );
                 }
                 assert!(
                     out.len() * 10 > whole.len() * 9,

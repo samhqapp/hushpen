@@ -33,6 +33,8 @@
 
 ### Improved
 
+- Long dictations on Linux and long readings at a different speed use less memory.
+
 - **Settings on phones and tablets start with what you change often.** Language,
   Models, the keyboard, dictation, and Read Aloud come first. Cleanup, a finished
   setup, and About are further down, and Advanced is last.

@@ -399,6 +399,7 @@ impl Worker {
                     Ok(item) => item,
                     Err(RecvTimeoutError::Timeout) => {
                         self.on_idle(&mut held);
+                        hushpen_core::memory::release_unused();
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => return,
@@ -418,6 +419,7 @@ impl Worker {
             if catch_unwind(AssertUnwindSafe(|| self.handle(&mut held, item))).is_err() {
                 self.panicked(&mut held, job);
             }
+            hushpen_core::memory::release_unused();
             #[cfg(target_os = "macos")]
             {
                 held.last_work = Some(Instant::now());

@@ -216,6 +216,8 @@ targets:
       - Voices/SpeechText.swift
       - Voices/SpeechFeed.swift
       - Speak/SharedText.swift
+      - path: ../../crates/hushpen-engine/tests/fixtures/speech-short.wav
+        buildPhase: resources
       # A simulator cannot always read the checkout on a removable drive.
       - path: ../android/app/src/main/assets/emoji.txt
         buildPhase: resources
