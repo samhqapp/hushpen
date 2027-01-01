@@ -155,6 +155,12 @@ pub const SECTIONS: &[Section] = &[
         ],
     },
     Section {
+        id: "cohere-metal",
+        title: "CohereMetal",
+        note: "CohereMetal by Bradley Farquharson (https://github.com/BradleyFarquharson/cohere-metal), MIT license. The Nano configuration and tokenizers are from Cohere Labs (https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), Apache License 2.0.",
+        texts: &["vendor/cohere_metal/LICENSE"],
+    },
+    Section {
         id: "tinyasr",
         title: "TinyASR speech models",
         note: "Hushpen downloads the TinyASR speech models by Telegram (https://huggingface.co/TelegramMessenger/TinyASR) on request. They run in tinyasr by dkaraush (https://github.com/dkaraush/tinyasr), which is built into Hushpen with its language detection model. The runtime and the models are published under the Apache License 2.0. The ONNX file of Silero VAD that the runtime reads is also built in; its license is under the Silero VAD section.",
