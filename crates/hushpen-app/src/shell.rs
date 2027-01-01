@@ -33,7 +33,6 @@ use gpui_kit::{
     ParentElement, Point, Render, Role, ScrollHandle, StatefulInteractiveElement, Styled, Window,
     div, px, svg,
 };
-use hushpen_core::shortcut::Slot;
 use serde_json::json;
 use std::rc::Rc;
 
@@ -608,7 +607,7 @@ impl Shell {
 
     /// The app icon, the word "Hushpen" and one short line on its version, under the window
     /// controls.
-    fn sidebar_app(&self, palette: Palette, cx: &App) -> impl IntoElement + use<> {
+    fn sidebar_app(&self, palette: Palette, scale: f32, cx: &App) -> impl IntoElement + use<> {
         let version = self
             .updater
             .as_ref()
@@ -622,7 +621,7 @@ impl Shell {
             .pb(px(space::MD))
             .on_mouse_down(MouseButton::Left, start_move)
             .child(
-                gpui_kit::img(crate::assets::APP_ICON)
+                gpui_kit::img(crate::assets::app_icon(size::SIDEBAR_BADGE, scale))
                     .flex_none()
                     .size(px(size::SIDEBAR_BADGE)),
             )
@@ -706,69 +705,24 @@ impl Shell {
         }))
     }
 
-    /// Whether Hushpen can dictate now, at the foot of the sidebar, and the key that starts it
-    /// while that key works. Nothing before dictation is attached.
-    fn sidebar_status(&self, palette: Palette, cx: &App) -> Option<impl IntoElement + use<>> {
+    /// Whether Hushpen can dictate now, for a screen reader only: the pill and Record already show
+    /// it. Nothing before dictation is attached.
+    fn spoken_status(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let dictation = self.dictation.as_ref()?.read(cx);
-        let ready = dictation.can_record(cx) && !dictation.no_microphone(cx);
         let status = match dictation.phase(cx) {
             Phase::Listening => "Listening",
             Phase::Transcribing => "Transcribing",
-            _ if ready => "Ready to dictate",
+            _ if dictation.can_record(cx) && !dictation.no_microphone(cx) => "Ready to dictate",
             _ => "Not ready to dictate",
         };
-        let key = self
-            .shortcuts
-            .as_ref()
-            .map(|shortcuts| shortcuts.read(cx))
-            .filter(|shortcuts| {
-                ready && dictation.keys_notice(cx).is_none() && shortcuts.is_live(Slot::Hold)
-            })
-            .map(|shortcuts| format!("Hold {} in any app", shortcuts.display(Slot::Hold)));
         Some(
             div()
                 .id(hook::id("sidebar", "status"))
                 .test_support()
                 .role(Role::Status)
-                .aria_label(match &key {
-                    Some(key) => format!("{status}. {key}"),
-                    None => status.to_owned(),
-                })
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(space::SM + space::XXS))
-                .w_full()
-                .px(px(space::SM + size::NAV_ITEM_PADDING))
-                .pb(px(space::LG))
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .size(px(size::SIDEBAR_BADGE))
-                        .rounded(px(radius::FULL))
-                        .bg(palette.group)
-                        .border(theme::hairline())
-                        .border_color(palette.separator)
-                        .child(
-                            svg()
-                                .path(IconName::Mic.path())
-                                .size(px(size::QUIET_ICON))
-                                .text_color(palette.label_secondary),
-                        ),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .child(
-                            ui::title(palette)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(status),
-                        )
-                        .children(key.map(|key| ui::secondary(palette).child(key))),
-                ),
+                .aria_label(status)
+                .absolute()
+                .size(px(0.0)),
         )
     }
 
@@ -778,10 +732,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let items: Vec<AnyElement> = View::SIDEBAR
+        let mut items: Vec<AnyElement> = View::SIDEBAR
             .into_iter()
             .map(|view| self.nav_item(view, palette, window, cx).into_any_element())
             .collect();
+        // Settings, the last one, stands alone at the bottom.
+        let settings = items.pop();
         let look = chrome::sidebar(cx);
         let panel = div()
             .id(hook::id("sidebar", "panel"))
@@ -799,18 +755,22 @@ impl Shell {
             Some(fill) => panel.bg(fill),
             None => panel,
         };
-        let list = div()
-            .flex()
-            .flex_col()
-            .gap(px(space::XXS))
-            .px(px(space::SM))
-            .children(items);
+        let list = |items: Vec<AnyElement>| {
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(px(space::XXS))
+                .px(px(space::SM))
+                .children(items)
+        };
         panel
             .child(self.title_bar(hook::id("sidebar", "top"), cx))
-            .child(self.sidebar_app(palette, cx))
-            .child(list)
+            .child(self.sidebar_app(palette, window.scale_factor(), cx))
+            .child(list(items))
             .child(div().flex_1())
-            .children(self.sidebar_status(palette, cx))
+            .child(list(settings.into_iter().collect()).pb(px(space::SM)))
+            .children(self.spoken_status(cx))
     }
 }
 
@@ -1275,7 +1235,7 @@ impl Shell {
                 None => placeholder(view, palette).into_any_element(),
             },
             (_, _, _, _, View::About) => match &self.about {
-                Some(about) => about::render(about, cx).into_any_element(),
+                Some(about) => about::render(about, window.scale_factor(), cx).into_any_element(),
                 None => placeholder(view, palette).into_any_element(),
             },
             _ => placeholder(view, palette).into_any_element(),
@@ -2047,6 +2007,11 @@ mod tests {
                 None => assert!(
                     y >= space::SIDEBAR_TOP,
                     "the first row is below the window buttons, at {y}"
+                ),
+                Some(_) if view == View::Settings => assert_eq!(
+                    y + height,
+                    space::WINDOW_HEIGHT - space::SM,
+                    "Settings is at the bottom, as far from it as from the left"
                 ),
                 Some(bottom) => assert_eq!(y, bottom + space::XXS, "{id} follows its neighbor"),
             }

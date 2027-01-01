@@ -8,6 +8,10 @@ use std::sync::Arc;
 /// What a click on a permission button does. The real one asks macOS and opens System
 /// Settings; tests pass a fake.
 pub trait Guide {
+    fn app_is_active(&self) -> bool {
+        hushpen_platform::file_services::app_is_active()
+    }
+
     fn fact_reader(&self) -> Arc<dyn Fn() -> (bool, bool) + Send + Sync> {
         Arc::new(|| (false, true))
     }

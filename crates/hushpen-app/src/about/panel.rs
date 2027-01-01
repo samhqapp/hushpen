@@ -27,7 +27,7 @@ const LINKS: [(Target, &str, Option<&str>); 6] = [
     (Target::LogFolder, "Open log folder", None),
 ];
 
-pub fn render(about: &Entity<About>, cx: &mut App) -> impl IntoElement + use<> {
+pub fn render(about: &Entity<About>, scale: f32, cx: &mut App) -> impl IntoElement + use<> {
     let palette = theme::palette(cx);
     let (build, folder, engine, notice, focus, can_check, status, animates) = {
         let me = about.read(cx);
@@ -99,6 +99,7 @@ pub fn render(about: &Entity<About>, cx: &mut App) -> impl IntoElement + use<> {
             can_check,
             status,
             &focus[CHECK_SLOT],
+            scale,
         ))
         .child(ui::titled_section(
             palette,
@@ -154,6 +155,7 @@ fn header(
     can_check: bool,
     status: Option<(String, bool)>,
     focus: &FocusHandle,
+    scale: f32,
 ) -> impl IntoElement {
     let check = {
         let about = about.clone();
@@ -171,7 +173,11 @@ fn header(
                 .test_support()
                 .role(Role::Image)
                 .aria_label("Hushpen app icon")
-                .child(app_icon(metrics::HERO_ICON, &metrics::HERO_ICON_SHADOW)),
+                .child(app_icon(
+                    metrics::HERO_ICON,
+                    scale,
+                    &metrics::HERO_ICON_SHADOW,
+                )),
         )
         .child(
             line(hook::id("about", "name"), "Hushpen".to_owned(), BODY)
