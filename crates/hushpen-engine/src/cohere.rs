@@ -11,6 +11,9 @@ use std::path::Path;
 use std::ptr::NonNull;
 use whisper_rs_sys as ffi;
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod nano;
+
 /// True for the Cohere Transcribe 2 GGUF files in the catalog.
 pub(crate) fn is_cohere(model: &Path) -> bool {
     model
@@ -18,7 +21,13 @@ pub(crate) fn is_cohere(model: &Path) -> bool {
         .is_some_and(|name| name.to_string_lossy().starts_with("cohere-transcribe-2"))
 }
 
-pub(crate) struct Cohere {
+pub(crate) enum Cohere {
+    Standard(Standard),
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    Nano(nano::Nano),
+}
+
+pub(crate) struct Standard {
     model: NonNull<ffi::hushpen_cohere_model>,
     weights: Vec<Range<usize>>,
 }
@@ -28,6 +37,21 @@ impl Cohere {
         if let Some(feature) = crate::cpu::missing_cpu_feature() {
             return Err(EngineError::UnsupportedCpu(feature));
         }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if nano::eligible(path, options.gpu) {
+            match nano::Nano::load(path, options) {
+                Ok(engine) => return Ok(Self::Nano(engine)),
+                Err(err) => {
+                    eprintln!("engine: Nano Metal load failed ({err}), using standard engine")
+                }
+            }
+        }
+        Standard::load(path, options).map(Self::Standard)
+    }
+}
+
+impl Standard {
+    fn load(path: &Path, options: LoadOptions) -> Result<Self, EngineError> {
         let name = path
             .to_str()
             .and_then(|s| CString::new(s).ok())
@@ -39,27 +63,44 @@ impl Cohere {
         });
         let model = NonNull::new(ptr).ok_or_else(|| EngineError::LoadFailed(last_error()))?;
         let engine = Self { model, weights };
-        if !engine.gpu_in_use() {
+        if !engine.gpu() {
             crate::pageout::read_ahead(path);
         }
         Ok(engine)
     }
 
+    fn gpu(&self) -> bool {
+        // SAFETY: the handle is live for the duration of this call.
+        unsafe { ffi::hushpen_cohere_gpu(self.model.as_ptr()) }
+    }
+}
+
+impl Cohere {
     fn language(&self, options: &TranscribeOptions) -> Result<CString, EngineError> {
         if options.translate {
             return Err(EngineError::TranslateUnsupported);
         }
         let code = options.language.as_deref().unwrap_or("auto");
         let lang = CString::new(code).map_err(|_| EngineError::BadLanguage(code.into()))?;
-        // SAFETY: the model and the language string are live for the call.
-        if !unsafe { ffi::hushpen_cohere_supports(self.model.as_ptr(), lang.as_ptr()) } {
+        let supported = match self {
+            // SAFETY: the model and the language string are live for the call.
+            Self::Standard(engine) => unsafe {
+                ffi::hushpen_cohere_supports(engine.model.as_ptr(), lang.as_ptr())
+            },
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            Self::Nano(_) => {
+                matches!(code, "" | "auto")
+                    || hushpen_core::catalog::COHERE_LANGUAGES.contains(&code)
+            }
+        };
+        if !supported {
             return Err(EngineError::BadLanguage(code.into()));
         }
         Ok(lang)
     }
 }
 
-impl Drop for Cohere {
+impl Drop for Standard {
     fn drop(&mut self) {
         // SAFETY: all calls finish before this owner is dropped.
         unsafe { ffi::hushpen_cohere_free(self.model.as_ptr()) };
@@ -102,17 +143,36 @@ fn parse(json: &str) -> Result<(String, Vec<Segment>), EngineError> {
 }
 
 impl AsrEngine for Cohere {
+    fn microphone_tick(&self) -> Option<Box<dyn FnMut()>> {
+        match self {
+            Self::Standard(_) => None,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            Self::Nano(engine) => Some(engine.tick()),
+        }
+    }
+
     fn gpu_in_use(&self) -> bool {
-        // SAFETY: the handle is live for the duration of this call.
-        unsafe { ffi::hushpen_cohere_gpu(self.model.as_ptr()) }
+        match self {
+            Self::Standard(engine) => engine.gpu(),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            Self::Nano(_) => true,
+        }
     }
 
     fn page_out(&mut self) -> std::io::Result<u64> {
-        crate::pageout::page_out(&self.weights)
+        match self {
+            Self::Standard(engine) => crate::pageout::page_out(&engine.weights),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            Self::Nano(_) => Ok(0), // macOS has no MADV_PAGEOUT.
+        }
     }
 
     fn page_in(&self) {
-        crate::pageout::page_in(&self.weights);
+        match self {
+            Self::Standard(engine) => crate::pageout::page_in(&engine.weights),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            Self::Nano(_) => {}
+        }
     }
 
     fn transcribe_stream(
@@ -130,11 +190,35 @@ impl AsrEngine for Cohere {
         let mut segments = windows::Join::default();
         let mut texts = Vec::new();
         while let Some((window, pcm)) = input.next(cancel)? {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            if let Self::Nano(engine) = self {
+                match engine.decode(pcm, &lang, cancel) {
+                    Ok((text, words)) => {
+                        texts.push(text);
+                        segments.add(&window, words);
+                        progress(input.fraction_read());
+                        continue;
+                    }
+                    Err(_) if cancel.is_cancelled() => return Err(EngineError::Cancelled),
+                    Err(err) => {
+                        eprintln!(
+                            "engine: Nano Metal failed ({err}), retrying window with standard engine"
+                        );
+                        engine.stop();
+                        *self = Self::Standard(Standard::load(&engine.path, engine.options)?);
+                    }
+                }
+            }
+            let model = match self {
+                Self::Standard(engine) => engine.model,
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                Self::Nano(_) => unreachable!(),
+            };
             // SAFETY: the bounded window, language, cancel flag, and exclusive model are live
             // throughout.
             let ptr = unsafe {
                 ffi::hushpen_cohere_transcribe(
-                    self.model.as_ptr(),
+                    model.as_ptr(),
                     pcm.as_ptr(),
                     pcm.len() as i32,
                     lang.as_ptr(),

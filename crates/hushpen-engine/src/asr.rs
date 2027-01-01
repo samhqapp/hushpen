@@ -246,6 +246,11 @@ impl std::error::Error for EngineError {}
 
 /// A speech recognizer that holds one loaded model.
 pub trait AsrEngine {
+    /// Called only as new samples arrive from an open microphone.
+    fn microphone_tick(&self) -> Option<Box<dyn FnMut()>> {
+        None
+    }
+
     /// True when the model runs on the GPU.
     fn gpu_in_use(&self) -> bool;
 
