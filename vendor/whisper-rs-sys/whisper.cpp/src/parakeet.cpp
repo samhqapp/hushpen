@@ -2645,7 +2645,14 @@ static bool parakeet_decode(
         }
 #endif
         if (ok) {
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)
+            float maximum;
+            vDSP_Length index;
+            vDSP_maxvi(logits.data(), 1, &maximum, &index, n_vocab_logits);
+            best_token = (int32_t)index;
+#else
             best_token = std::max_element(logits.begin(), logits.begin() + n_vocab_logits) - logits.begin();
+#endif
             best_duration_idx = std::max_element(logits.begin() + n_vocab_logits, logits.end()) - (logits.begin() + n_vocab_logits);
         }
         const int64_t t_us = ggml_time_us() - t_start_us;
@@ -2688,10 +2695,22 @@ static bool parakeet_decode(
         pstate.n_sample++;
 
         // The token's softmax probability among the n_vocab + blank scores.
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)
+        // The next joint overwrites these scores. Reuse their storage now
+        // that the token and duration have both been selected.
+        const float shift = -logits[best_token];
+        vDSP_vsadd(logits.data(), 1, &shift, logits.data(), 1, n_vocab_logits);
+        vvexpf(logits.data(), logits.data(), &n_vocab_logits);
+        double sum = 0.0;
+        for (int i = 0; i < n_vocab_logits; ++i) {
+            sum += logits[i];
+        }
+#else
         double sum = 0.0;
         for (int i = 0; i < n_vocab_logits; ++i) {
             sum += std::exp(logits[i] - logits[best_token]);
         }
+#endif
         parakeet_token_data token_data = create_token_data(
             pctx, pstate, best_token, best_duration_idx, duration, t, (float) (1.0 / sum));
 
