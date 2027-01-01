@@ -4,6 +4,7 @@ mod cancels;
 mod clean_pieces;
 mod dictation;
 mod dictionary;
+mod download_queue;
 mod downloads;
 mod engine;
 mod gifs;
@@ -86,7 +87,7 @@ impl MobileError {
                  model's page with the same account, and that the token can read."
             }
             MODEL_HASH_MISMATCH => "The downloaded file is damaged. Try again.",
-            MODEL_NO_SPACE => "There is not enough free space for this download.",
+            MODEL_NO_SPACE if detail.is_empty() => "There is not enough free space for this download.",
             _ => detail,
         };
         Self::failed(format!("{code}: {words}"))

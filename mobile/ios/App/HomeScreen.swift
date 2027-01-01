@@ -147,7 +147,7 @@ struct HomeScreen: View {
 
     private var speechLine: String {
         guard let current else { return "Loading" }
-        if models.downloading == current.id { return models.download.verifying ? "Checking" : "Downloading \(Int((models.download.fraction ?? 0) * 100))%" }
+        if let state = models.downloads[current.id] { return state.queued ? "Queued" : state.verifying ? "Checking" : "Downloading \(Int((state.fraction ?? 0) * 100))%" }
         switch current.status {
         // Downloaded, but no model is chosen.
         case .ready: return "Choose"

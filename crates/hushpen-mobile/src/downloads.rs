@@ -1,4 +1,4 @@
-//! Downloads the pinned files of a model that lies in a folder of its own, one download at a time.
+//! Downloads the pinned files of each model into its own folder.
 
 use crate::{DownloadProgress, MobileError};
 use hushpen_core::catalog::ModelFile;
@@ -20,16 +20,19 @@ const AT_ONCE: usize = 6;
 
 #[derive(Default)]
 pub(crate) struct Downloads {
-    busy: AtomicBool,
-    cancel: AtomicBool,
+    busy: Mutex<std::collections::HashMap<String, std::sync::Arc<AtomicBool>>>,
     generation: Mutex<u64>,
 }
 
-pub(crate) struct Busy<'a>(&'a Downloads);
+pub(crate) struct Busy<'a> {
+    owner: &'a Downloads,
+    id: String,
+    pub(crate) cancel: std::sync::Arc<AtomicBool>,
+}
 
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
-        self.0.busy.store(false, Ordering::Release);
+        crate::lock(&self.owner.busy).remove(&self.id);
     }
 }
 
@@ -37,7 +40,7 @@ fn partial(dir: &Path, id: &str, file: &ModelFile) -> PathBuf {
     dir.join(format!("{id}-{}.download", file.file.replace('/', "_")))
 }
 
-fn remaining(path: &Path, bytes: u64) -> u64 {
+pub(crate) fn remaining(path: &Path, bytes: u64) -> u64 {
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() && meta.len() <= bytes => bytes - meta.len(),
         _ => bytes,
@@ -51,14 +54,20 @@ pub(crate) fn ready(dir: &Path, files: &[ModelFile]) -> bool {
 }
 
 impl Downloads {
-    pub(crate) fn running(&self) -> bool {
-        self.busy.load(Ordering::Acquire)
+    pub(crate) fn stop(&self, id: &str) {
+        if let Some(cancel) = crate::lock(&self.busy).get(id) {
+            cancel.store(true, Ordering::Release);
+            crate::download_queue::wake();
+        }
     }
 
     pub(crate) fn cancel(&self) {
         let mut generation = crate::lock(&self.generation);
         *generation = generation.wrapping_add(1);
-        self.cancel.store(true, Ordering::Release);
+        for cancel in crate::lock(&self.busy).values() {
+            cancel.store(true, Ordering::Release);
+        }
+        crate::download_queue::wake();
     }
 
     pub(crate) fn generation(&self) -> u64 {
@@ -66,16 +75,26 @@ impl Downloads {
     }
 
     // Serialize the reset with cancellation, including cancellation before worker entry.
-    pub(crate) fn begin(&self, expected: u64) -> Result<Option<Busy<'_>>, MobileError> {
+    pub(crate) fn begin(&self, expected: u64, id: &str) -> Result<Option<Busy<'_>>, MobileError> {
         let generation = crate::lock(&self.generation);
         if *generation != expected {
             return Ok(None);
         }
-        if self.busy.swap(true, Ordering::AcqRel) {
+        self.claim(id).map(Some)
+    }
+
+    pub(crate) fn claim(&self, id: &str) -> Result<Busy<'_>, MobileError> {
+        let mut busy = crate::lock(&self.busy);
+        if busy.contains_key(id) {
             return Err(MobileError::failed("this download is already running"));
         }
-        self.cancel.store(false, Ordering::Release);
-        Ok(Some(Busy(self)))
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        busy.insert(id.to_owned(), cancel.clone());
+        Ok(Busy {
+            owner: self,
+            id: id.to_owned(),
+            cancel,
+        })
     }
 
     /// Fetches what is missing of `files` into `dir`. False when the person stopped it.
@@ -87,7 +106,7 @@ impl Downloads {
         files: &[ModelFile],
         progress: Option<&dyn DownloadProgress>,
     ) -> Result<bool, MobileError> {
-        let Some(job) = self.begin(self.generation())? else {
+        let Some(job) = self.begin(self.generation(), id)? else {
             return Ok(false);
         };
         job.run_with(data, id, dir, files, None, progress)
@@ -105,6 +124,9 @@ impl Busy<'_> {
         token: Option<&str>,
         progress: Option<&dyn DownloadProgress>,
     ) -> Result<bool, MobileError> {
+        if progress.is_some_and(|callback| callback.cancelled()) {
+            return Ok(false);
+        }
         let partials = data.join("cache/downloads");
         std::fs::create_dir_all(dir).map_err(MobileError::failed)?;
         std::fs::create_dir_all(&partials).map_err(MobileError::failed)?;
@@ -120,10 +142,6 @@ impl Busy<'_> {
             .iter()
             .map(|(file, path)| remaining(path, file.bytes))
             .sum();
-        let free = model_files::free_bytes(data).map_err(MobileError::failed)?;
-        if !model_files::has_room(free, needed) {
-            return Err(MobileError::coded(hushpen_core::error::MODEL_NO_SPACE, ""));
-        }
         let before = total - missing.iter().map(|(file, _)| file.bytes).sum::<u64>();
         let specs: Vec<_> = missing
             .into_iter()
@@ -140,12 +158,15 @@ impl Busy<'_> {
             let fetcher = UreqFetcher::with_token(&policy, token.map(str::to_owned));
             Downloader::new(policy, Box::new(fetcher))
         };
-        fetch_all(&specs, &downloader, &self.0.cancel, &mut |step| {
-            let Some(progress) = progress else { return };
-            match step {
-                Progress::Bytes { done, .. } => progress.bytes(before + done, total),
-                Progress::Verifying => progress.verifying(),
-            }
+        crate::download_queue::transfer(data, id, needed, total, &self.cancel, progress, |report| {
+            fetch_all(&specs, &downloader, &self.cancel, &mut |step| match step {
+                Progress::Bytes { done, .. } => report(before + done),
+                Progress::Verifying => {
+                    if let Some(progress) = progress {
+                        progress.verifying()
+                    }
+                }
+            })
         })
     }
 }
@@ -196,7 +217,9 @@ fn fetch_all(
                     return Ok(true);
                 };
                 let done = downloader
-                    .run(&specs[index], &ended, &mut |step| send(index, step))
+                    .run_retaining_partial_on_cancel(&specs[index], &ended, &mut |step| {
+                        send(index, step)
+                    })
                     .inspect_err(|_| ended.store(true, Ordering::Release))?;
                 if done != Outcome::Done {
                     break;
@@ -369,6 +392,30 @@ mod tests {
     }
 
     #[test]
+    fn restart_in_the_middle_resumes_the_partial_and_checks_the_hash() {
+        let server = TestServer::start(|request, stream| {
+            assert_eq!(request.range_from, Some(3));
+            hushpen_store::net::test_server::respond_with_range(stream, request, b"abcdef");
+        });
+        let folder = tempfile::tempdir().unwrap();
+        let file = spec(&server, folder.path(), "speech", b"abcdef");
+        std::fs::write(&file.partial, b"abc").unwrap();
+        let cancelled = AtomicBool::new(false);
+        let fetch = || fetch_all(std::slice::from_ref(&file), &local, &cancelled, &mut |_| {});
+        assert!(fetch().unwrap());
+        assert_eq!(std::fs::read(&file.dest).unwrap(), b"abcdef");
+        model_files::remove(&file.dest).unwrap();
+        std::fs::write(&file.partial, b"bad").unwrap();
+        assert!(
+            fetch()
+                .unwrap_err()
+                .to_string()
+                .contains("MODEL_HASH_MISMATCH")
+        );
+        assert!(!file.dest.exists());
+    }
+
+    #[test]
     fn only_resumable_bytes_reduce_disk_demand() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("part");
@@ -416,15 +463,18 @@ mod tests {
         let downloads = Downloads::default();
         let batch = downloads.generation();
         downloads.cancel();
-        assert!(downloads.begin(batch).unwrap().is_none());
+        assert!(downloads.begin(batch, "a").unwrap().is_none());
         let retry = downloads.generation();
-        let job = downloads.begin(retry).unwrap().unwrap();
-        assert!(downloads.begin(retry).is_err());
+        let job = downloads.begin(retry, "a").unwrap().unwrap();
+        assert!(downloads.begin(retry, "a").is_err());
         downloads.cancel();
-        assert!(job.0.cancel.load(Ordering::Acquire));
+        assert!(job.cancel.load(Ordering::Acquire));
         drop(job);
-        assert!(downloads.begin(retry).unwrap().is_none());
-        let fresh = downloads.begin(downloads.generation()).unwrap().unwrap();
-        assert!(!fresh.0.cancel.load(Ordering::Acquire));
+        assert!(downloads.begin(retry, "a").unwrap().is_none());
+        let fresh = downloads
+            .begin(downloads.generation(), "a")
+            .unwrap()
+            .unwrap();
+        assert!(!fresh.cancel.load(Ordering::Acquire));
     }
 }

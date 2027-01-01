@@ -21,7 +21,7 @@ interface ModelsData {
     val tooLarge: StateFlow<List<LargeModel>>
     val selectedModel: StateFlow<String>
     val selectedCleanupModel: StateFlow<String>
-    val download: StateFlow<DownloadState>
+    val download: StateFlow<Map<String, DownloadState>>
 
     /** Says that an update changed the speech model, until [seenModelNotice]. */
     val modelNotice: StateFlow<String?>
@@ -34,7 +34,6 @@ interface ModelsData {
 
     /** Leaves a model that is at work. */
     suspend fun delete(id: String)
-    fun cancelDownload()
 
     /** What the catalog says about a model, or nothing before it is read. */
     fun details(id: String): ModelDetails?
@@ -71,8 +70,8 @@ class ModelsViewModel(private val repository: ModelsData, private val downloads:
         repository.delete(id)
         check(models.value.none { it.id == id && it.status != ModelStatus.MISSING }) { "The model is in use right now. Try again in a moment." }
     }
-    fun cancelDownload() = downloads.cancel()
-    fun dismissFailure() = downloads.dismiss()
+    fun cancelDownload(id: String) = downloads.cancel(id)
+    fun dismissFailure() = status.value.failure?.let { downloads.dismiss(it.modelId) }
 
     /** Gives true when [action] worked. */
     private fun run(action: suspend () -> Unit): Deferred<Boolean> = viewModelScope.async {

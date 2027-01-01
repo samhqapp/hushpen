@@ -2,6 +2,15 @@ import Foundation
 import OSLog
 import UIKit
 
+// A queued native transfer blocks its caller. Keep Swift's cooperative threads free for dictation.
+func phoneTransfer(_ work: @escaping @Sendable () throws -> Bool) async throws -> Bool {
+    try await withCheckedThrowingContinuation { continuation in
+        DispatchQueue.global(qos: .utility).async {
+            continuation.resume(with: Result { try work() })
+        }
+    }
+}
+
 struct PhoneSnapshot: Sendable {
     let models: [Model]
     let selectedModel: String
@@ -42,6 +51,7 @@ final class PhoneRepository: @unchecked Sendable {
     private var settings: PhoneSettings
     private let lock = NSLock()
     private let speech = NSLock()
+    private let selection = NSLock()
     // Read on the main actor without waiting for a potentially long engine operation.
     private var preparedModel: String?
     /// The recording that becomes text while the person still speaks, and the engine's job for it.
@@ -335,25 +345,28 @@ final class PhoneRepository: @unchecked Sendable {
 
     /// False when the person stopped it.
     func download(id: String, progress: DownloadProgress?) async throws -> Bool {
-        try await Task.detached { [self] in
+        let before = choices
+        return try await phoneTransfer { [self] in
             guard try catalog.download(id: id, progress: progress) else { return false }
-            let models = catalog.models()
-            if models.contains(where: { $0.id == id && $0.kind == .speech }) {
-                let next = try catalog.selectionAfterDownload(current: selectedModel, downloaded: id)
-                if next != selectedModel { try select(id: next) }
-            } else if models.contains(where: { $0.id == id && $0.kind == .cleanup }),
-                      // Another model that is in use and on the phone stays. The first download of the chosen one is saved.
-                      !models.contains(where: { $0.id == selectedCleanupModel && $0.id != id && $0.status == .ready }) {
-                try select(id: id)
+            return try selection.withLock {
+                let models = catalog.models()
+                if before.speechModel == selectedModel, models.contains(where: { $0.id == id && $0.kind == .speech }) {
+                    let next = try catalog.selectionAfterDownload(current: selectedModel, downloaded: id)
+                    if next != selectedModel { try select(id: next) }
+                } else if before.cleanupModel == choices.cleanupModel,
+                          models.contains(where: { $0.id == id && $0.kind == .cleanup }),
+                          !models.contains(where: { $0.id == selectedCleanupModel && $0.id != id && $0.status == .ready }) {
+                    try select(id: id)
+                }
+                return true
             }
-            return true
-        }.value
+        }
     }
 
     /// Removes a downloaded model. One in use goes too: the page says so before.
     func delete(id: String) async throws {
         try await Task.detached { [self] in
-            try speech.withLock { try unloadSpeech() }
+            if id == selectedModel { try speech.withLock { try unloadSpeech() } }
             if id == selectedCleanupModel { localCleanup.unload() }
             try catalog.delete(id: id)
         }.value
@@ -364,7 +377,7 @@ final class PhoneRepository: @unchecked Sendable {
     }
 
     func selectModel(id: String) async throws {
-        try await Task.detached { [self] in try select(id: id) }.value
+        try await Task.detached { [self] in try selection.withLock { try select(id: id) } }.value
     }
 
     private func select(id: String) throws {

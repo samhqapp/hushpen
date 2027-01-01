@@ -50,6 +50,7 @@ import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
 import com.mandalsuraj.hushpen.download.DownloadStatus
+import com.mandalsuraj.hushpen.download.Attempt
 import com.mandalsuraj.hushpen.ui.Advanced
 import com.mandalsuraj.hushpen.ui.Anchor
 import com.mandalsuraj.hushpen.ui.Card
@@ -103,8 +104,8 @@ fun ModelsScreen(model: ModelsViewModel, settings: SettingsViewModel, beforeDown
     val order = remember(speech.map { it.id }) {
         listed.sortedWith(compareByDescending<Model> { it.status == ModelStatus.READY && it.id == selected }.thenByDescending { it.status == ModelStatus.READY }.thenByDescending { it.recommended }).map(::place)
     }
-    val loading by remember { derivedStateOf { download.value.modelId } }
-    val stored = catalog.filter { it.kind != ModelKind.SYSTEM_CLEANUP && it.status != ModelStatus.MISSING && it.id != loading }
+    val loading by remember { derivedStateOf { download.value.keys } }
+    val stored = catalog.filter { it.kind != ModelKind.SYSTEM_CLEANUP && it.status != ModelStatus.MISSING && it.id !in loading }
     val work = ModelWork(model, download, status, beforeDownload)
     var choosing by rememberSaveable { mutableStateOf(false) }
 
@@ -144,12 +145,12 @@ private fun place(entry: Model) = if (entry.id.startsWith(TINY_ASR)) TINY_ASR el
 private fun packName(entry: Model) = entry.name.removePrefix("TinyASR ")
 
 /** What the cards of the page need for their buttons. */
-private class ModelWork(val model: ModelsViewModel, val download: State<DownloadState>, val status: DownloadStatus, val beforeDownload: () -> Unit)
+private class ModelWork(val model: ModelsViewModel, val download: State<Map<String, DownloadState>>, val status: DownloadStatus, val beforeDownload: () -> Unit)
 
 /** What a model is doing now. */
 private class Doing(private val entry: Model, selected: String, private val download: DownloadState?, private val status: DownloadStatus) {
-    val active = download != null || status.modelId == entry.id
-    val queued = entry.id in status.queued
+    val queued = download?.queued == true
+    val active = !queued && (download != null || entry.id in status.active)
     val ready = entry.status == ModelStatus.READY
     val inUse = ready && entry.id == selected
     private val failure = status.failureFor(entry.id)?.takeIf { !ready && !active }
@@ -158,8 +159,8 @@ private class Doing(private val entry: Model, selected: String, private val down
 
     /** What there is to say about it, or nothing while it only waits to be used. */
     val news = when {
-        active && status.waitingForNetwork -> "Waiting for a network connection"
-        active && status.retryInMs > 0 -> "Connection lost. Trying again"
+        status.active[entry.id] == Attempt.Offline -> "Waiting for a network connection"
+        status.active[entry.id] == Attempt.Retrying -> "Connection lost. Trying again"
         active && download?.verifying == true -> CHECKING_FILE
         active && download != null && download.total > 0u -> "Downloading ${sizeLabel(download.done)} of ${sizeLabel(download.total)}"
         active -> "Starting the download"
@@ -174,7 +175,7 @@ private class Doing(private val entry: Model, selected: String, private val down
 /** Only the card of the model that downloads is made again while its file arrives. */
 @Composable
 private fun doing(entry: Model, selected: String, work: ModelWork): Doing {
-    val mine by remember(entry.id, work.download) { derivedStateOf { work.download.value.takeIf { it.modelId == entry.id } } }
+    val mine by remember(entry.id, work.download) { derivedStateOf { work.download.value[entry.id] } }
     return Doing(entry, selected, mine, work.status)
 }
 
@@ -202,7 +203,7 @@ private fun PacksCard(front: Model, packs: List<Model>, selected: String, work: 
                 val (text, color) = busy?.let { (entry, now) -> "${packName(entry)}: ${now.news}" to if (now.broken) ios.red else ios.secondary } ?: (others.take(3).joinToString(", ", postfix = if (others.size > 3) " and more" else "", transform = ::packName) to ios.secondary)
                 Text(text, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (busy != null && !busy.second.broken) TouchBox("Cancel download", 32, onClick = work.model::cancelDownload) { ProgressRing(busy.second.part) }
+            if (busy != null && !busy.second.broken) TouchBox("Cancel download", 32, onClick = { work.model.cancelDownload(busy.first.id) }) { ProgressRing(busy.second.part) }
             else {
                 Text("${others.size}", color = ios.secondary)
                 Chevron()
@@ -330,7 +331,7 @@ private fun ModelBody(entry: Model, now: Doing, work: ModelWork) {
 private fun ModelButton(entry: Model, now: Doing, work: ModelWork) {
     val ios = LocalIos.current
     when {
-        now.active || now.queued -> TouchBox("Cancel download", GlyphSize, onClick = work.model::cancelDownload) { ProgressRing(now.part) }
+        now.active || now.queued -> TouchBox("Cancel download", GlyphSize, onClick = { work.model.cancelDownload(entry.id) }) { ProgressRing(now.part) }
         now.ready -> GlyphButton(R.drawable.f7_checkmark_circle_fill, if (now.inUse) "In use" else "Use ${entry.name}", size = GlyphSize, color = if (now.inUse) ios.tint else ios.tertiary) { if (!now.inUse) work.model.select(entry.id) }
         entry.status == ModelStatus.NEEDS_VERIFICATION -> GlyphButton(R.drawable.f7_checkmark_shield, "Verify ${entry.name}", size = GlyphSize) { work.model.verify(entry.id) }
         else -> GlyphButton(R.drawable.f7_arrow_down_circle, "Download ${entry.name}", size = GlyphSize, color = if (now.broken) ios.red else ios.tint) {

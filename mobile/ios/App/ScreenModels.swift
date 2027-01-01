@@ -46,8 +46,9 @@ final class ModelsModel {
     private(set) var retired: [StoredModel] = []
     private(set) var selectedModel = ""
     private(set) var selectedCleanupModel = ""
-    private(set) var downloading: String?
-    private(set) var download = DownloadState()
+    private(set) var downloads: [String: DownloadState] = [:]
+    @ObservationIgnored private var transfers: [String: VoiceProgress] = [:]
+    private(set) var failures: [String: String] = [:]
     private(set) var busy = false
     var notice = ""
     @ObservationIgnored var changed: () -> Void = {}
@@ -80,38 +81,44 @@ final class ModelsModel {
     }
 
     func download(_ id: String) async {
-        guard downloading == nil else { return }
-        downloading = id
+        guard downloads[id] == nil else { return }
+        failures[id] = nil
         notice = ""
         var finished = false
         let background = BackgroundDownload(name: models.first { $0.id == id }?.name ?? "the model") { [weak self] in
-            self?.cancelDownload()
+            self?.cancelDownload(id)
             self?.notice = BackgroundDownload.stoppedNotice
         }
-        download = DownloadState(background: background.accepted)
+        downloads[id] = DownloadState(background: background.accepted)
         defer {
-            downloading = nil
+            transfers[id] = nil
+            downloads[id] = nil
             background.end(finished)
         }
         do {
             let callback = VoiceProgress { [weak self] done, total, verifying in
                 Task { @MainActor in
-                    guard let self, self.downloading == id else { return }
-                    self.download.verifying = verifying
+                    guard let self, self.downloads[id] != nil else { return }
+                    self.downloads[id]?.verifying = verifying
+                    self.downloads[id]?.queued = !verifying && total == 0
                     guard !verifying else { return }
-                    self.download.done = done
-                    self.download.total = total
-                    background.update(done, of: total)
+                    self.downloads[id]?.done = done
+                    self.downloads[id]?.total = total
+                    if total > 0 { background.update(done, of: total) }
                 }
             }
+            transfers[id] = callback
             finished = try await repository.download(id: id, progress: callback)
-        } catch { notice = phoneError(error) }
+        } catch {
+            failures[id] = phoneError(error)
+            notice = phoneError(error)
+        }
         await refresh()
         changed()
     }
 
     func delete(_ id: String) async {
-        guard !busy, downloading == nil else { return }
+        guard !busy, downloads[id] == nil else { return }
         busy = true
         defer { busy = false }
         do { try await repository.delete(id: id) }
@@ -120,7 +127,10 @@ final class ModelsModel {
         changed()
     }
 
-    func cancelDownload() { repository.catalog.cancelDownload() }
+    func cancelDownload(_ id: String) {
+        transfers[id]?.stop()
+        repository.catalog.stopDownload(id: id)
+    }
 
     func select(_ id: String) async {
         guard !busy else { return }

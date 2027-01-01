@@ -65,7 +65,7 @@ class ScreenViewModelsTest {
         model.download("base-q5_1")
         model.select("base-q5_1")
         advanceUntilIdle()
-        model.cancelDownload()
+        model.cancelDownload("base-q5_1")
         assertEquals(listOf("refresh", "select:base-q5_1"), data.actions)
         assertEquals(listOf("start:base-q5_1", "cancel"), downloads.actions)
         assertEquals("base-q5_1", model.selectedModel.value)
@@ -74,12 +74,12 @@ class ScreenViewModelsTest {
     @Test fun aDownloadFailureBelongsToItsModelAndClearsOnRetryOrDismiss() = runTest(dispatcher) {
         val downloads = FakeDownloads()
         val model = ModelsViewModel(FakeModels(), downloads)
-        downloads.status.value = DownloadStatus(failure = DownloadFailure("base-q5_1", "DOWNLOAD_FAILED: offline"))
+        downloads.status.value = DownloadStatus().failed(DownloadFailure("base-q5_1", "DOWNLOAD_FAILED: offline"))
         assertEquals("DOWNLOAD_FAILED: offline", model.status.value.failureFor("base-q5_1")?.message)
         assertEquals(null, model.status.value.failureFor("small-q5_1"))
         model.download("base-q5_1")
         assertEquals(null, model.status.value.failure)
-        downloads.status.value = DownloadStatus(failure = DownloadFailure("base-q5_1", "DOWNLOAD_FAILED: offline"))
+        downloads.status.value = DownloadStatus().failed(DownloadFailure("base-q5_1", "DOWNLOAD_FAILED: offline"))
         model.dismissFailure()
         assertEquals(null, model.status.value.failure)
     }
@@ -212,7 +212,7 @@ class ScreenViewModelsTest {
         override val tooLarge = MutableStateFlow<List<LargeModel>>(emptyList())
         override val selectedModel = MutableStateFlow("base-q5_1")
         override val selectedCleanupModel = MutableStateFlow("s1-mini")
-        override val download = MutableStateFlow(DownloadState())
+        override val download = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
         override val modelNotice = MutableStateFlow<String?>(null)
         override fun seenModelNotice() { modelNotice.value = null }
         val actions = mutableListOf<String>()
@@ -227,7 +227,6 @@ class ScreenViewModelsTest {
             selectedModel.value = id
         }
         override suspend fun delete(id: String) { actions += "delete:$id" }
-        override fun cancelDownload() { actions += "cancel" }
         override fun details(id: String) = null
         override fun languages(id: String) = if (id == "tinyasr-hi") listOf("Hindi", "Marathi", "Urdu") else listOf("French", "German")
     }
@@ -237,10 +236,10 @@ class ScreenViewModelsTest {
         val actions = mutableListOf<String>()
         override fun start(id: String) {
             actions += "start:$id"
-            status.value = status.value.copy(failure = status.value.failure?.takeIf { it.modelId != id })
+            dismiss(id)
         }
-        override fun cancel() { actions += "cancel" }
-        override fun dismiss() { status.value = status.value.copy(failure = null) }
+        override fun cancel(id: String) { actions += "cancel" }
+        override fun dismiss(id: String) { status.value = status.value.clear(id) }
     }
 
     internal class FakeSettings : SettingsData {
