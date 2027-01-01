@@ -4,6 +4,9 @@
 
 ### Faster
 
+- **Hushpen on Windows can use your graphics card for transcription and AI
+  cleanup.** Hushpen checks which device is faster. You can turn off **Use
+  the GPU** in Settings.
 - **Hushpen P transcribes files faster on a Mac,** with the same words and less
   memory. A 30 minute file took 11.7 seconds instead of 18.8 in our test.
 
