@@ -450,6 +450,7 @@ mod tests {
             spoken_punctuation: true,
             profile: "general".into(),
             selected_text: false,
+            language: String::new(),
         }
     }
 

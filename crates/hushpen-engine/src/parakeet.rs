@@ -27,6 +27,15 @@ use crate::windows::{self, SAMPLE_RATE, Window, Windows};
 /// The longest audio one native call decodes.
 const MAX_SPAN: usize = 20 * SAMPLE_RATE;
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+unsafe extern "C" {
+    fn hushpen_ane_start(
+        context: *mut ffi::parakeet_context,
+        path: *const std::ffi::c_char,
+    ) -> *mut ffi::parakeet_state;
+    fn hushpen_ane_end(context: *mut ffi::parakeet_context);
+}
+
 /// Audio decoded on each side of a cut inside speech, so that a word on the cut is heard whole.
 const CUT_CONTEXT: usize = SAMPLE_RATE;
 
@@ -62,6 +71,8 @@ unsafe impl Send for Decoder {}
 
 /// One Parakeet model held in memory, with the speech detector that picks what it decodes.
 pub struct ParakeetEngine {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    model_path: std::path::PathBuf,
     context: NonNull<ffi::parakeet_context>,
     decoders: Vec<Decoder>,
     gpu: bool,
@@ -122,6 +133,8 @@ impl ParakeetEngine {
         // On the CPU, a second state would only compete for the same cores.
         let count = if gpu { GPU_DECODERS } else { 1 };
         let mut engine = Self {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            model_path: model.to_owned(),
             context,
             decoders: Vec::with_capacity(count),
             gpu,
@@ -148,6 +161,7 @@ impl ParakeetEngine {
 
 /// The leveled audio of a window and the spans of it to decode, none without speech.
 fn find_speech(
+    max_span: usize,
     vad: &mut WhisperVadContext,
     pcm: &[f32],
 ) -> Result<(Vec<f32>, Vec<Span>), EngineError> {
@@ -164,7 +178,11 @@ fn find_speech(
             )
         })
         .collect();
-    let spans = spans(&found, vad.probabilities(), pcm.len(), MAX_SPAN);
+    let spans = if max_span < MAX_SPAN && !found.is_empty() {
+        energy_spans(&pcm, max_span)
+    } else {
+        spans(&found, vad.probabilities(), pcm.len(), max_span)
+    };
     Ok((pcm, spans))
 }
 
@@ -174,6 +192,58 @@ struct Task {
     window: usize,
     pcm: Arc<Vec<f32>>,
     span: Span,
+    preview: Option<mpsc::Sender<Decoded>>,
+}
+
+/// Work for the current live window only. Later audio can change the level,
+/// speech boundaries or overlap, so the final pass checks all three.
+#[derive(Default)]
+struct Prepared {
+    next: usize,
+    spans: Vec<(Span, Vec<f32>, Vec<Segment>)>,
+}
+
+impl Prepared {
+    fn prepare(
+        &mut self,
+        pcm: &[f32],
+        vad: &mut WhisperVadContext,
+        mut run: impl FnMut(Task) -> Option<Vec<Segment>>,
+    ) {
+        // The leveler's two centred filters need 15 s of future samples.
+        const CONTEXT: usize = 16 * SAMPLE_RATE;
+        if pcm.len() < self.next.max(MAX_SPAN + CONTEXT) || pcm.len() >= windows::WINDOW {
+            return;
+        }
+        self.next = pcm.len() + 10 * SAMPLE_RATE;
+        let Ok((pcm, spans)) = find_speech(MAX_SPAN, vad, pcm) else {
+            return;
+        };
+        let pcm = Arc::new(pcm);
+        for span in spans {
+            if span.decode.end + CONTEXT > pcm.len()
+                || self.spans.iter().any(|(old, _, _)| *old == span)
+            {
+                continue;
+            }
+            let task = Task {
+                window: 0,
+                pcm: pcm.clone(),
+                span: span.clone(),
+                preview: None,
+            };
+            let Some(words) = run(task) else { break };
+            self.spans
+                .push((span.clone(), pcm[span.decode].to_vec(), words));
+        }
+    }
+
+    fn take(&mut self, task: &Task) -> Option<Vec<Segment>> {
+        let i = self.spans.iter().position(|(span, audio, _)| {
+            span == &task.span && audio[..] == task.pcm[span.decode.clone()]
+        })?;
+        Some(self.spans.swap_remove(i).2)
+    }
 }
 
 /// The words of one span in window time, or the panic of its decoder.
@@ -215,11 +285,13 @@ impl Task {
 /// Transcribes `input`. This thread reads the audio and finds the speech of the next window while
 /// the decoders still work on the one before, so they do not wait between windows.
 fn run_windows(
+    max_span: usize,
     decoders: &mut [Decoder],
     vad: &mut WhisperVadContext,
     input: &mut Windows<'_>,
     cancel: &CancelFlag,
     progress: &mut dyn FnMut(f32),
+    mut live: Option<Prepared>,
 ) -> Result<Vec<Segment>, EngineError> {
     let (tasks, queue) = mpsc::channel::<Task>();
     let queue = Mutex::new(queue);
@@ -234,6 +306,10 @@ fn run_windows(
                     let task = queue.lock().unwrap_or_else(PoisonError::into_inner).recv();
                     let Ok(task) = task else { break };
                     let result = catch_unwind(AssertUnwindSafe(|| task.run(decoder, cancel)));
+                    if let Some(reply) = task.preview {
+                        let _ = reply.send(result);
+                        continue;
+                    }
                     let start = task.span.decode.start;
                     if done.send((task.window, start, result)).is_err() {
                         break;
@@ -246,8 +322,22 @@ fn run_windows(
         let mut finished = 0;
         let mut ended = false;
         while !ended || !pending.is_empty() {
-            if let Some((window, pcm)) = input.next(cancel)? {
-                let (pcm, spans) = find_speech(vad, pcm)?;
+            let next = input.next_with(cancel, &mut |pcm| {
+                if let Some(cache) = &mut live {
+                    cache.prepare(pcm, vad, |mut task| {
+                        let (reply, result) = mpsc::channel();
+                        task.preview = Some(reply);
+                        tasks.send(task).ok()?;
+                        result
+                            .recv()
+                            .ok()?
+                            .unwrap_or_else(|panic| resume_unwind(panic))
+                            .ok()
+                    });
+                }
+            })?;
+            if let Some((window, pcm)) = next {
+                let (pcm, spans) = find_speech(max_span, vad, pcm)?;
                 let last = window.keep_to == usize::MAX;
                 let index = finished + pending.len();
                 pending.push_back(Pending {
@@ -262,9 +352,17 @@ fn run_windows(
                         window: index,
                         pcm: Arc::clone(&pcm),
                         span,
+                        preview: None,
                     };
+                    if let Some(words) = live.as_mut().and_then(|cache| cache.take(&task)) {
+                        let _ = done.send((index, task.span.decode.start, Ok(Ok(words))));
+                        continue;
+                    }
                     // The queue lives as long as this function.
                     let _ = tasks.send(task);
+                }
+                if let Some(cache) = &mut live {
+                    *cache = Prepared::default();
                 }
                 ended = last;
             }
@@ -368,12 +466,64 @@ impl AsrEngine for ParakeetEngine {
         crate::pageout::page_out(&self.weights)
     }
 
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    fn transcribe_live(
+        &mut self,
+        source: &mut dyn PcmSource,
+        options: &TranscribeOptions,
+        cancel: &CancelFlag,
+        partial: &mut dyn FnMut(&str),
+    ) -> Result<Transcript, EngineError> {
+        let Some(mut detector) = crate::eager::silero(self.detector()) else {
+            return self.transcribe_stream(source, options, cancel, &mut |_| {});
+        };
+        let started = std::time::Instant::now();
+        // The reader invokes these callbacks serially. Never carry prepared
+        // words into another dictation or past the first natural pause.
+        let cache = self.gpu.then(Prepared::default);
+        let live = std::cell::RefCell::new((self, cache));
+        crate::eager::transcribe(
+            source,
+            options,
+            cancel,
+            partial,
+            detector.as_mut(),
+            &mut |part, options| {
+                let (engine, cache) = &mut *live.borrow_mut();
+                engine.transcribe_prepared(part, options, cancel, &mut |_| {}, cache.take())
+            },
+            &mut |pcm| {
+                let (engine, cache) = &mut *live.borrow_mut();
+                if let Some(cache) = cache {
+                    cache.prepare(pcm, &mut engine.vad, |task| {
+                        task.run(&mut engine.decoders[0], cancel).ok()
+                    });
+                }
+            },
+            crate::eager::MIN_PART,
+            &|| started.elapsed(),
+        )
+    }
+
     fn transcribe_stream(
         &mut self,
         source: &mut dyn PcmSource,
         options: &TranscribeOptions,
         cancel: &CancelFlag,
         progress: &mut dyn FnMut(f32),
+    ) -> Result<Transcript, EngineError> {
+        self.transcribe_prepared(source, options, cancel, progress, None)
+    }
+}
+
+impl ParakeetEngine {
+    fn transcribe_prepared(
+        &mut self,
+        source: &mut dyn PcmSource,
+        options: &TranscribeOptions,
+        cancel: &CancelFlag,
+        progress: &mut dyn FnMut(f32),
+        live: Option<Prepared>,
     ) -> Result<Transcript, EngineError> {
         if cancel.is_cancelled() {
             return Err(EngineError::Cancelled);
@@ -400,14 +550,45 @@ impl AsrEngine for ParakeetEngine {
                 }
             }
         }
+        // A third worker keeps Metal busy while the other two share Core ML.
+        // A live stream or file without a duration keeps the ordinary path.
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if self.gpu && source.duration_ms().is_some_and(|ms| ms >= 300_000)
+            && let Some(bundle) = hushpen_store::parakeet_encoder::installed(&self.model_path)
+            && let Ok(path) = CString::new(bundle.as_os_str().as_encoded_bytes())
+            // SAFETY: exclusive access before workers start. The loader copies the path.
+            && let Some(state) = NonNull::new(unsafe { hushpen_ane_start(self.context.as_ptr(), path.as_ptr()) })
+        {
+            self.decoders.push(Decoder {
+                context: self.context,
+                state,
+                threads: self.decoders[0].threads,
+            });
+        }
+        let max_span = if self.decoders.len() > GPU_DECODERS {
+            149 * SAMPLE_RATE / 10
+        } else {
+            MAX_SPAN
+        };
         let mut input = Windows::new(source);
         let segments = run_windows(
+            max_span,
             &mut self.decoders,
             &mut self.vad,
             &mut input,
             cancel,
             progress,
-        )?;
+            live,
+        );
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if self.decoders.len() > GPU_DECODERS {
+            // SAFETY: all scoped workers have joined, including on cancellation.
+            unsafe {
+                ffi::parakeet_free_state(self.decoders.pop().unwrap().state.as_ptr());
+                hushpen_ane_end(self.context.as_ptr());
+            }
+        }
+        let segments = segments?;
         if timings {
             // SAFETY: as above. The default logger prints the info lines the quiet one drops.
             unsafe {
@@ -435,6 +616,34 @@ impl AsrEngine for ParakeetEngine {
             segments,
         })
     }
+}
+
+fn energy_spans(pcm: &[f32], max: usize) -> Vec<Span> {
+    // Split at the center of the quietest 100 ms in the last six seconds.
+    let half = SAMPLE_RATE / 20;
+    let mut start = 0;
+    let mut parts = Vec::new();
+    while start < pcm.len() {
+        let limit = (start + max).min(pcm.len());
+        let end = if limit == pcm.len() {
+            limit
+        } else {
+            (limit - 6 * SAMPLE_RATE..=limit - 2 * half)
+                .step_by(half / 2)
+                .map(|i| {
+                    let power: f64 = pcm[i..i + 2 * half].iter().map(|&x| f64::from(x * x)).sum();
+                    (i + half, power)
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map_or(limit, |p| p.0)
+        };
+        parts.push(Span {
+            decode: start..end,
+            keep: 0..usize::MAX,
+        });
+        start = end;
+    }
+    parts
 }
 
 fn centiseconds_to_samples(value: f32) -> usize {
@@ -526,6 +735,44 @@ fn append_piece(words: &mut Vec<Segment>, piece: &str, word_start: bool, t0: i64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_words_require_the_same_samples_and_cut_and_are_used_once() {
+        let mut cache = Prepared::default();
+        cache
+            .spans
+            .push((whole(1..3), vec![0.5, 0.25], vec![word(0, 1, "kept")]));
+        let mut task = Task {
+            window: 0,
+            pcm: Arc::new(vec![0.0, 0.5, 0.0]),
+            span: whole(1..3),
+            preview: None,
+        };
+        assert!(cache.take(&task).is_none());
+        task.pcm = Arc::new(vec![1.0, 0.5, 0.25]);
+        task.span.keep = 1..2;
+        assert!(cache.take(&task).is_none());
+        task.span = whole(1..3);
+        assert_eq!(cache.take(&task).unwrap()[0].text, "kept");
+        assert!(cache.take(&task).is_none());
+    }
+
+    #[test]
+    fn short_encoder_cuts_at_quiet_audio_and_covers_each_sample_once() {
+        let max = 149 * SAMPLE_RATE / 10;
+        let mut pcm = vec![1.0; 3 * max + 1];
+        let quiet = 12 * SAMPLE_RATE;
+        pcm[quiet..quiet + SAMPLE_RATE / 10].fill(0.0);
+        let parts = energy_spans(&pcm, max);
+        assert_eq!(parts[0].decode.end, quiet + SAMPLE_RATE / 20);
+        let mut next = 0;
+        for part in parts {
+            assert_eq!(part.decode.start, next);
+            assert!((1..=max).contains(&part.decode.len()));
+            next = part.decode.end;
+        }
+        assert_eq!(next, pcm.len());
+    }
 
     fn word(start_ms: u64, end_ms: u64, text: &str) -> Segment {
         Segment {

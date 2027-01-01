@@ -51,7 +51,7 @@ struct ModelsScreen: View {
                         .accessibilityIdentifier("models.useCleanup")
                     ForEach(cleanup, id: \.id) { ModelCard(entry: $0, model: model, settings: settings) }
                     tooLarge(.cleanup)
-                    Text("Cleanup uses \(systemModelName) when this \(deviceKind) has one. If not, it uses the cleanup model you chose here.")
+                    Text("Cleanup uses \(systemModelName) when this \(deviceKind) has one. If not, it uses the cleanup model you chose here. Kirinki Edit goes first for English.")
                         .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
                 }
                 NavigationLink(value: Route.storage) { CardRow(title: "Storage", symbol: "internaldrive", detail: "Delete downloaded models") }

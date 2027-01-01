@@ -17,6 +17,38 @@ const WINDOW: usize = 40 * windows::SAMPLE_RATE;
 /// Each side keeps 3 s past the handover, so a word cut at a window edge is whole in one.
 const OVERLAP: usize = 6 * windows::SAMPLE_RATE;
 
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "requires a P Mini model and over 40 seconds of 16 kHz mono speech"]
+fn mini_live_uses_the_same_windows_as_a_file() {
+    let model = std::env::var("HUSHPEN_TEST_MINI_MODEL").unwrap();
+    let wav = std::env::var("HUSHPEN_TEST_MINI_WAV").unwrap();
+    let mut engine = Unified::load(
+        Path::new(&model),
+        LoadOptions {
+            gpu: true,
+            threads: 8,
+        },
+    )
+    .unwrap();
+    let pcm: Vec<_> = hound::WavReader::open(wav)
+        .unwrap()
+        .samples::<i16>()
+        .map(|s| f32::from(s.unwrap()) / 32768.0)
+        .collect();
+    assert!(pcm.len() > WINDOW);
+    let options = TranscribeOptions::default();
+    let cancel = CancelFlag::new();
+    let file = engine.transcribe(&pcm, &options, &cancel).unwrap();
+    let source = crate::asr::SliceSource::new(&pcm[..WINDOW + 1]);
+    let mut rest = crate::asr::SliceSource::new(&pcm[WINDOW + 1..]);
+    let live = engine
+        .transcribe_live(&mut source.then(&mut rest), &options, &cancel, &mut |_| {})
+        .unwrap();
+    assert!(!file.text.is_empty());
+    assert_eq!(file.text, live.text);
+}
+
 /// English Parakeet TDT GGUFs from the same converter, such as `tdt_ctc-110m-q8_0.gguf`.
 /// They run batch only, with no language prompt.
 pub(crate) fn is_tdt(model: &Path) -> bool {
@@ -146,6 +178,12 @@ impl AsrEngine for Unified {
         cancel: &CancelFlag,
         partial: &mut dyn FnMut(&str),
     ) -> Result<Transcript, EngineError> {
+        // P Mini has no streaming preset. Read its regular overlapping windows
+        // as the mic fills them, retaining the same decoder state as a file.
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if self.english_only {
+            return self.transcribe_stream(source, options, cancel, &mut |_| {});
+        }
         let lang = language(options, self.english_only)?;
         // SAFETY: the exclusive model outlives the stream and the native call copies its language.
         let stream = unsafe { ffi::hushpen_unified_begin(self.model.as_ptr(), lang.as_ptr()) };

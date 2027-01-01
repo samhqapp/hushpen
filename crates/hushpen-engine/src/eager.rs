@@ -256,6 +256,7 @@ pub(crate) fn transcribe(
     partial: &mut dyn FnMut(&str),
     detect: &mut Detector,
     decode: &mut Decode,
+    prepare: &mut dyn FnMut(&[f32]),
     min_part: usize,
     clock: &dyn Fn() -> Duration,
 ) -> Result<Transcript, EngineError> {
@@ -331,6 +332,9 @@ pub(crate) fn transcribe(
         }
         if !more {
             break;
+        }
+        if parts.is_empty() && !slow {
+            prepare(&pcm);
         }
         // Do not force a cut through speech when pauses are absent or the detector failed.
         let tail = if parts.is_empty() { 0 } else { start };

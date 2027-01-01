@@ -62,6 +62,13 @@ fn the_list_is_newest_first_and_the_search_finds_words_and_tags() {
     assert_eq!(titles(&db, "malaga"), all[2..]);
     assert_eq!(titles(&db, "fe"), all[2..]);
     assert_eq!(titles(&db, "Á"), all);
+    // Marks written after their letter do not make a query long enough for the trigram index.
+    assert_eq!(titles(&db, "fe\u{301}"), all[2..]);
+    assert_eq!(titles(&db, "a\u{302}\u{323}"), all);
+    // A mark that stays on its letter does not make one either.
+    assert_eq!(titles(&db, "е\u{308}л"), [""; 0]);
+    add(&db, Kind::Note, "е\u{308}лка", 0);
+    assert_eq!(titles(&db, "е\u{308}л"), ["е\u{308}лка"]);
     assert_eq!(titles(&db, "OAT MILK"), all[1..2]);
     // Two characters go through LIKE, where % and _ are plain characters.
     assert_eq!(titles(&db, "0%"), all[1..2]);
@@ -187,5 +194,20 @@ fn segment(idx: i64, text: &str) -> Segment {
         start_ms: idx * 1_000,
         end_ms: idx * 1_000 + 900,
         text: text.into(),
+    }
+}
+
+#[test]
+fn a_short_search_finds_a_note_written_with_the_other_kind_of_letters() {
+    for (text, query) in [
+        ("ёлка", "е\u{308}л"),
+        ("άβγ", "α\u{301}β"),
+        ("е\u{308}лка", "ёл"),
+        ("か\u{3099}っこう", "がっ"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = open(tmp.path());
+        add(&db, Kind::Note, text, 1);
+        assert_eq!(titles(&db, query).len(), 1, "{query}");
     }
 }

@@ -51,6 +51,21 @@
   stayed unused until you tapped it.
 - **History shows its search field on iPhone and iPad.** It was hidden until you
   pulled the list down.
+- **Kirinki Edit cleans English from Parakeet v3, Cohere and Nemotron Unified**
+  on computers when the language is Auto. It failed unless a larger cleanup
+  model was there.
+- **Kirinki Edit and S1-mini check the language before cleanup** on computers
+  and phones. Short English messages such as "Call me back." and selections
+  with a typo can now be cleaned. If the language is unclear, Hushpen uses a
+  multilingual model when available or skips AI cleanup.
+- **Android frees the speech model before Kirinki Edit runs,** also on a phone
+  with a built-in model, and the Models screen says which model comes first.
+- **Searching with 1 or 2 accented letters works however the letters were
+  typed.**
+- **A skipped microphone check no longer finishes the next one** during setup on
+  a computer.
+- **Cancel during the system model check now reads as a cancel** on phones, not
+  as a model that could not run.
 - **Stop works while Read Aloud still gets ready on Android.** A tap on Stop
   right after Read Aloud was lost, and the text was read anyway.
 - **Cancel no longer blocks the next cleanup with Gemini Nano.** A cancel while

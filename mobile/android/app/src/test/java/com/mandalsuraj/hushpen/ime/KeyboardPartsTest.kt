@@ -281,6 +281,7 @@ class KeyboardPartsTest {
         assertEquals("The notice has a button to the models.", DownloadService.OPEN_MODELS, pageFor(missing))
         assertNull("Another computer has its own models.", pageFor(selectionProblem("unavailable", here = false, installed = true)!!))
         for (outcome in listOf("unavailable", "guard_rejected", "timeout", "error")) assertTrue(outcome, selectionProblem(outcome, here = true, installed = true)!!.endsWith("so the text was kept."))
+        assertEquals("This cleanup model reads English only, so the text was kept", barNotice(selectionProblem("unavailable", here = true, installed = true, otherLanguage = true)!!))
     }
 
     @Test fun theSearchTypesIntoItsFieldAndNeverIntoTheApp() {

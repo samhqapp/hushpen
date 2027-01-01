@@ -202,6 +202,7 @@ class KeyboardViewModel(
         val started = SystemClock.elapsedRealtime()
         var stopped = 0L
         var raw = ""
+        var language = ""
     }
 
     init {
@@ -746,9 +747,10 @@ class KeyboardViewModel(
                 jobs[effect.session] = viewModelScope.launch {
                     try {
                         val live = lives.remove(effect.session)?.await()
-                        val text = (if (live != null) runCatching { repository.finishLive(live) }.getOrNull() else null)
-                            ?: repository.transcribe(file)
-                        events.send(owner to DictationEvent.Transcribed(effect.session, text))
+                        val transcript = (if (live != null) runCatching { repository.finishLive(live) }.getOrNull() else null)
+                            ?: repository.transcript(file)
+                        takes[effect.session]?.language = transcript.language
+                        events.send(owner to DictationEvent.Transcribed(effect.session, transcript.text))
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
@@ -768,7 +770,8 @@ class KeyboardViewModel(
                         val take = takes[effect.session]
                         take?.raw = effect.raw
                         val edit = take?.edit
-                        val text = if (edit != null) repository.rewrite(edit, effect.raw) else repository.cleanup(effect.raw)
+                        val text = if (edit != null) repository.rewrite(edit, effect.raw)
+                            else repository.cleanup(effect.raw, take?.language.orEmpty())
                         events.send(owner to DictationEvent.Cleaned(effect.session, text))
                     } catch (error: CancellationException) {
                         throw error

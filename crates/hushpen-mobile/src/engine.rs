@@ -27,7 +27,8 @@ pub trait LivePartial: Send + Sync {
 }
 
 enum Job {
-    Live(JobHandle),
+    /// The flag says that the language of the result was only guessed, so nobody heard it.
+    Live(JobHandle, bool),
     Active(u64),
 }
 
@@ -164,12 +165,14 @@ impl Engine {
             language: self.language(language.as_deref(), true),
             prompt,
         };
+        let (model, setting) = self.model_and_setting(language.as_deref());
+        let guessed = hushpen_engine::live_language_is_a_guess(&model, setting);
         let mut current = lock(&self.job);
         let job = self
             .client
             .transcribe_live(spec, Arc::new(move |text| partial.text(text)));
         let id = job.id();
-        *current = Some(Job::Live(job));
+        *current = Some(Job::Live(job, guessed));
         Ok(id)
     }
 
@@ -177,16 +180,19 @@ impl Engine {
         let _operation = lock(&self.operation);
         // Keep the same job visible to cancel throughout the handoff.
         let mut current = lock(&self.job);
-        let Some(Job::Live(job)) =
-            current.take_if(|state| matches!(state, Job::Live(live) if live.id() == job))
+        let Some(Job::Live(job, guessed)) =
+            current.take_if(|state| matches!(state, Job::Live(live, _) if live.id() == job))
         else {
             return Err(MobileError::failed("dictation cancelled"));
         };
         *current = Some(Job::Active(job.id()));
         drop(current);
         job.finish_live();
-        let outcome = outcome(&job);
+        let mut outcome = outcome(&job);
         *lock(&self.job) = None;
+        if guessed && let Ok(transcript) = &mut outcome {
+            transcript.language = "und".into();
+        }
         outcome
     }
 
@@ -194,7 +200,7 @@ impl Engine {
         let current = lock(&self.job).take();
         match current {
             Some(Job::Active(id)) => self.client.cancel(id),
-            Some(Job::Live(job)) => job.cancel(),
+            Some(Job::Live(job, _)) => job.cancel(),
             None => {}
         }
         // A model that waits for its next step sees the cancel only after the wait.
@@ -229,7 +235,8 @@ impl Engine {
         job
     }
 
-    fn language(&self, setting: Option<&str>, live: bool) -> Option<String> {
+    /// The loaded model, and `setting` when that model knows the language, else Auto.
+    fn model_and_setting<'a>(&self, setting: Option<&'a str>) -> (String, &'a str) {
         let model = lock(&self.model).clone().unwrap_or_default();
         let setting = setting
             .filter(|code| {
@@ -238,6 +245,11 @@ impl Engine {
                     .is_some_and(|entry| entry.supports_language(code))
             })
             .unwrap_or(AUTO);
+        (model, setting)
+    }
+
+    fn language(&self, setting: Option<&str>, live: bool) -> Option<String> {
+        let (model, setting) = self.model_and_setting(setting);
         if live && model == catalog::SPEECH_UNIFIED {
             hushpen_engine::live_language(setting)
         } else {
@@ -400,7 +412,7 @@ mod tests {
                 .is_err()
         );
         assert!(engine.finish_live(job + 1).is_err());
-        assert!(matches!(&*lock(&engine.job), Some(Job::Live(live)) if live.id() == job));
+        assert!(matches!(&*lock(&engine.job), Some(Job::Live(live, _)) if live.id() == job));
         let failure = engine.finish_live(job).unwrap_err();
         assert_eq!(failure.to_string(), "ENGINE_NO_MODEL: no model is loaded");
         assert!(engine.unload().is_ok());

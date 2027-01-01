@@ -14,6 +14,7 @@ import com.mandalsuraj.hushpen.core.Dictionary
 import com.mandalsuraj.hushpen.core.DictionaryEntry
 import com.mandalsuraj.hushpen.core.DownloadProgress
 import com.mandalsuraj.hushpen.core.Engine
+import com.mandalsuraj.hushpen.core.Transcript
 import com.mandalsuraj.hushpen.core.History
 import com.mandalsuraj.hushpen.core.HistoryEntry
 import com.mandalsuraj.hushpen.core.LargeModel
@@ -484,7 +485,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
-    suspend fun transcribe(wav: File): String = withContext(Dispatchers.IO) {
+    suspend fun transcribe(wav: File): String = transcript(wav).text
+
+    suspend fun transcript(wav: File): Transcript = withContext(Dispatchers.IO) {
         initialize()
         val model = mutableSelected.value
         val prompt = dictionary.prompt(model)
@@ -492,18 +495,18 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         val endpoint = mutableOnline.value.speechEndpoint()
         if (desktop != null) {
             lastModel = model
-            return@withContext turns.first { remoteClient.transcribe(desktop, wav.absolutePath, model, language(), prompt).text }
+            return@withContext turns.first { remoteClient.transcribe(desktop, wav.absolutePath, model, language(), prompt) }
         }
         if (endpoint != null) {
             lastModel = endpoint.model
-            return@withContext onlineTranscribe(endpoint, wav.absolutePath, language(), prompt).text
+            return@withContext onlineTranscribe(endpoint, wav.absolutePath, language(), prompt)
         }
         turns.use {
             currentCoroutineContext().ensureActive()
             loadSpeech(model)
             lastModel = model
             currentCoroutineContext().ensureActive()
-            engine.transcribeWith(wav.absolutePath, language(), prompt).text
+            engine.transcribeWith(wav.absolutePath, language(), prompt)
         }
     }
 
@@ -556,15 +559,15 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
     }
 
-    suspend fun finishLive(job: ULong): String = withContext(Dispatchers.IO) {
+    suspend fun finishLive(job: ULong): Transcript = withContext(Dispatchers.IO) {
         try {
-            engine.finishLive(job).text
+            engine.finishLive(job)
         } finally {
             turns.live(false)
         }
     }
 
-    suspend fun cleanup(raw: String): String = withContext(Dispatchers.IO) {
+    suspend fun cleanup(raw: String, heard: String = ""): String = withContext(Dispatchers.IO) {
         initialize()
         dictionary.snippet(raw)?.let {
             lastOutcome = "off"
@@ -572,7 +575,9 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
         }
         val prefs = mutableDictation.value
         val plan = presetStore.plan(prefs.profile)
-        val options = CleanupOptions(prefs.rules, prefs.spokenPunctuation, plan.profile)
+        val code = heard.takeUnless { it.isBlank() || it == "und" || it == DictationPrefs.AUTO }
+            ?: prefs.language
+        val options = CleanupOptions(prefs.rules, prefs.spokenPunctuation, plan.profile, language = code)
         val rules = { cleanTextPrompted(raw, null, options, "") }
         val desktop = mutableRemote.value.cleanupDesktop()
         val endpoint = mutableOnline.value.cleanupEndpoint()
@@ -581,7 +586,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
                 !mutableCleanup.value -> rules()
                 desktop != null -> orRules(rules) { remoteClient.cleanup(desktop, raw, options, plan.prompt) }
                 endpoint != null -> orRules(rules) { onlineCleanup(endpoint, raw, options, plan.prompt, dictionary.cleanupWords()) }
-                else -> onDevice { cleanTextPrompted(raw, system, options, plan.prompt) }
+                else -> onDevice(options, plan.prompt) { cleanTextPrompted(raw, system, options, plan.prompt) }
             }
         }
         lastOutcome = cleaned.outcome
@@ -624,10 +629,10 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             (!speech.startsWith(TINY_ASR) || speech == "${TINY_ASR}en")
     }
 
-    private suspend fun onDevice(work: () -> CleanupResult): CleanupResult {
+    private suspend fun onDevice(options: CleanupOptions, prompt: String, work: () -> CleanupResult): CleanupResult {
         local.setEnglish(dictatesEnglish())
         system.setLocal(local)
-        return beside(!nativeSystem.available() && local.ready(), work)
+        return beside(local.ready() && (local.goesFirst(options, prompt) || !nativeSystem.available()), work)
     }
 
     /**
@@ -669,11 +674,12 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
                     local.setEnglish(dictatesEnglish())
                     val here = local.ready()
                     editSystem.setLocal(if (here) local else null)
-                    beside(here && !editNative.available()) { editSystem.cleanParts(text, options, plan.prompt, follow) }
+                    beside(here && (local.goesFirst(options, plan.prompt) || !editNative.available())) { editSystem.cleanParts(text, options, plan.prompt, follow) }
                 }
             }
             val here = desktop == null && endpoint == null
-            send(CleanStep.End(selectionProblem(done.outcome, here, installed = !here || local.ready() || editNative.available())))
+            val otherLanguage = here && !editNative.available() && local.otherLanguage(text)
+            send(CleanStep.End(selectionProblem(done.outcome, here, installed = !here || local.ready() || editNative.available(), otherLanguage = otherLanguage)))
         }
     }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
 
@@ -1276,11 +1282,13 @@ internal const val NO_CLEANUP_MODEL = "CLEANUP_NO_MODEL"
 
 /**
  * Why a cleanup may not replace the selected text, or null for a finished one. [here] is false for a paired computer or
- * an online model, and [installed] is false when this device has no model for it.
+ * an online model, and [installed] is false when this device has no model for it. [otherLanguage] is true when the
+ * model here reads English only and the text is in another language.
  */
-internal fun selectionProblem(outcome: String, here: Boolean, installed: Boolean): String? = when (outcome) {
+internal fun selectionProblem(outcome: String, here: Boolean, installed: Boolean, otherLanguage: Boolean = false): String? = when (outcome) {
     "used" -> null
     in setOf("unavailable", "off") if here && !installed -> NO_CLEANUP_MODEL
+    "unavailable" if otherLanguage -> "This cleanup model reads English only, so the text was kept."
     "unavailable" -> if (here) "The cleanup model is busy or needs more free memory, so the text was kept." else "The cleanup model did not answer, so the text was kept."
     "guard_rejected" -> "The cleanup changed too much, so the text was kept."
     "off" -> "There was nothing to clean up."
