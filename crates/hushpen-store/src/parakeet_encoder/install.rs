@@ -162,7 +162,7 @@ fn run(
                     partial: partial(data, file),
                     dest,
                 };
-                if downloader.run(&spec, &job.cancel, &mut |event| {
+                if downloader.run_retaining_partial_on_cancel(&spec, &job.cancel, &mut |event| {
                     if let Progress::Bytes { done, .. } = event {
                         progress(Progress::Bytes {
                             done: before + done,
