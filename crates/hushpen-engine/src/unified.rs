@@ -173,6 +173,10 @@ fn transcript(json: &str, options: &TranscribeOptions) -> Result<Transcript, Eng
 impl AsrEngine for Unified {
     #[cfg(target_os = "macos")]
     fn release_scratch(&mut self) {
+        // Only Mini can rebuild its workspace without delaying live results.
+        if !self.english_only {
+            return;
+        }
         // SAFETY: all sessions have finished and the model is exclusively held.
         unsafe { ffi::hushpen_unified_release_scratch(self.model.as_ptr()) };
     }

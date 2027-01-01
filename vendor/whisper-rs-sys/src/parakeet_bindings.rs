@@ -85,7 +85,6 @@ unsafe extern "C" {
         params: parakeet_context_params,
     ) -> *mut parakeet_context;
     pub fn parakeet_free(ctx: *mut parakeet_context);
-    pub fn parakeet_release_scratch(state: *mut parakeet_state);
     pub fn parakeet_full(
         ctx: *mut parakeet_context,
         params: parakeet_full_params,

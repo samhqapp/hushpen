@@ -155,6 +155,20 @@ pub struct WhisperEngine {
 }
 
 impl WhisperEngine {
+    fn primary_state<'a>(
+        context: &WhisperContext,
+        slot: &'a mut Option<WhisperState>,
+    ) -> Result<&'a mut WhisperState, EngineError> {
+        match slot {
+            Some(state) => Ok(state),
+            slot @ None => Ok(slot.insert(
+                context
+                    .create_state()
+                    .map_err(|err| EngineError::Failed(err.to_string()))?,
+            )),
+        }
+    }
+
     pub fn load(model: &Path, options: LoadOptions) -> Result<Self, EngineError> {
         Self::load_using_detector(model, options, None)
     }
@@ -208,6 +222,11 @@ impl AsrEngine for WhisperEngine {
     #[cfg(target_os = "macos")]
     fn release_scratch(&mut self) {
         self.state = None;
+    }
+
+    #[cfg(target_os = "macos")]
+    fn prepare_live(&mut self) -> Result<(), EngineError> {
+        Self::primary_state(&self._context, &mut self.state).map(|_| ())
     }
 
     fn gpu_in_use(&self) -> bool {
@@ -265,14 +284,7 @@ impl AsrEngine for WhisperEngine {
             .filter_map(get_lang_id)
             .collect();
 
-        let primary = match &mut self.state {
-            Some(state) => state,
-            slot @ None => slot.insert(
-                self._context
-                    .create_state()
-                    .map_err(|err| EngineError::Failed(err.to_string()))?,
-            ),
-        };
+        let primary = Self::primary_state(&self._context, &mut self.state)?;
         let mut segments = windows::Join::default();
         let mut detected = language.map(str::to_owned);
         let mut input = Windows::new(source);
@@ -499,6 +511,45 @@ fn centiseconds_to_ms(value: i64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires HUSHPEN_MEM_MODELS with a Whisper Base model"]
+    fn live_restores_released_state_before_the_first_samples() {
+        struct ClosedMic;
+        impl PcmSource for ClosedMic {
+            fn read(&mut self, _: &mut Vec<f32>) -> Result<bool, EngineError> {
+                Err(EngineError::Cancelled)
+            }
+            fn fraction_read(&self) -> f32 {
+                0.0
+            }
+        }
+
+        let root = std::path::PathBuf::from(std::env::var_os("HUSHPEN_MEM_MODELS").unwrap());
+        let mut engine = WhisperEngine::load_with_detector(
+            &root.join("ggml-base-q5_1.bin"),
+            LoadOptions {
+                gpu: true,
+                threads: 8,
+            },
+            &root.join("ggml-silero-v5.1.2.bin"),
+        )
+        .unwrap();
+        engine.release_scratch();
+        assert!(engine.state.is_none());
+        let result = engine.transcribe_live(
+            &mut ClosedMic,
+            &Default::default(),
+            &CancelFlag::new(),
+            &mut |_| {},
+        );
+        assert!(matches!(result, Err(EngineError::Cancelled)));
+        assert!(
+            engine.state.is_some(),
+            "restore state before waiting for speech"
+        );
+    }
 
     #[cfg(all(target_arch = "aarch64", target_os = "linux"))]
     #[test]

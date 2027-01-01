@@ -136,7 +136,6 @@ extern "C" {
     // Frees all allocated memory
     PARAKEET_API void parakeet_free      (struct parakeet_context * ctx);
     PARAKEET_API void parakeet_free_state(struct parakeet_state * state);
-    PARAKEET_API void parakeet_release_scratch(struct parakeet_state * state);
     PARAKEET_API void parakeet_free_params(struct parakeet_full_params * params);
     PARAKEET_API void parakeet_free_context_params(struct parakeet_context_params * params);
 

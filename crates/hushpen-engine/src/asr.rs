@@ -258,6 +258,12 @@ pub trait AsrEngine {
     #[cfg(target_os = "macos")]
     fn release_scratch(&mut self) {}
 
+    /// Restore any released decoder state before waiting for the first samples.
+    #[cfg(target_os = "macos")]
+    fn prepare_live(&mut self) -> Result<(), EngineError> {
+        Ok(())
+    }
+
     /// Called only as new samples arrive from an open microphone.
     fn microphone_tick(&self) -> Option<Box<dyn FnMut()>> {
         None
@@ -276,6 +282,10 @@ pub trait AsrEngine {
         cancel: &CancelFlag,
         partial: &mut dyn FnMut(&str),
     ) -> Result<Transcript, EngineError> {
+        #[cfg(target_os = "macos")]
+        if !cancel.is_cancelled() {
+            self.prepare_live()?;
+        }
         let (min_part, started) = (self.eager_min_part(), std::time::Instant::now());
         let Some(mut detector) = crate::eager::silero(self.detector()) else {
             return self.transcribe_stream(source, options, cancel, &mut |_| {});

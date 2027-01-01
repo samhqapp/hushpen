@@ -3033,12 +3033,6 @@ static std::vector<parakeet_vocab::id> tokenize(const parakeet_vocab & vocab, co
 // interface implementation
 //
 
-void parakeet_release_scratch(parakeet_state * state) {
-    parakeet_sched_free(state->sched_encode);
-    state->sched_encode.meta.shrink_to_fit();
-    state->sched_encode_n_audio_ctx = 0;
-}
-
 struct parakeet_state * parakeet_init_state(parakeet_context * ctx) {
     parakeet_state * state = new parakeet_state;
 

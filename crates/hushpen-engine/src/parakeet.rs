@@ -458,14 +458,6 @@ impl Drop for ParakeetEngine {
 }
 
 impl AsrEngine for ParakeetEngine {
-    #[cfg(target_os = "macos")]
-    fn release_scratch(&mut self) {
-        for decoder in &mut self.decoders {
-            // SAFETY: decoder threads have joined and this state has one owner.
-            unsafe { ffi::parakeet_release_scratch(decoder.state.as_ptr()) };
-        }
-    }
-
     fn gpu_in_use(&self) -> bool {
         self.gpu
     }
