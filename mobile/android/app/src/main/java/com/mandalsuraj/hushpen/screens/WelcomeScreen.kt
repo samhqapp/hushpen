@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mandalsuraj.hushpen.DownloadState
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
@@ -91,7 +92,7 @@ fun WelcomeScreen(onboarding: OnboardingViewModel, models: ModelsViewModel, acti
                         model?.let { "Download ${sizeLabel(it.bytes)}" } ?: "Loading", { model?.let { actions.beforeDownload(); models.download(it.id) } }, skip, enabled = model != null,
                         problem = model?.let { status.failureFor(it.id) }?.let { readable(it.message) },
                     )
-                    SetupStep.TryIt -> Try(words, { words = it }, setup, ready, if (loading) modelState(model, download[model?.id] ?: com.mandalsuraj.hushpen.DownloadState(), status) else null, actions.pickKeyboard, onDone)
+                    SetupStep.TryIt -> Try(words, { words = it }, setup, ready, if (loading) modelState(model, download[model.id] ?: DownloadState(), status) else null, actions.pickKeyboard, onDone)
                 }
             }
         }
