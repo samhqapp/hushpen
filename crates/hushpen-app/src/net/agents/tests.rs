@@ -162,7 +162,7 @@ fn agents_listener_permissions_rotation_and_shutdown() {
     assert_eq!(run("clean"), Err(CANCEL));
     test().unwrap();
     for _ in 0..51 {
-        assert!(test_part("history").is_err())
+        assert!(test_part("history").err().unwrap().contains("disabled"))
     }
     let rows = recent();
     assert_eq!(rows.len(), 50);

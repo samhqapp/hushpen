@@ -238,7 +238,19 @@ impl Server {
                             let _ = socket.set_read_timeout(Some(Duration::from_secs(10)));
                             let _ = socket.set_write_timeout(Some(Duration::from_secs(10)));
                             let answer = serve(&mut socket, &tx, &closed);
-                            let _ = send(&mut socket, answer);
+                            let refused = answer.is_err();
+                            if send(&mut socket, answer).is_ok() && refused {
+                                // Closing with unread bytes can reset TCP before the
+                                // caller receives its refusal. Finish the response
+                                // first and discard a bounded in-flight body.
+                                let _ = socket.shutdown(std::net::Shutdown::Write);
+                                let mut tail = Timed {
+                                    socket: &socket,
+                                    end: Instant::now() + Duration::from_secs(1),
+                                }
+                                .take(MAX_AUDIO as u64);
+                                let _ = io::copy(&mut tail, &mut io::sink());
+                            }
                             used.fetch_sub(1, Ordering::AcqRel);
                         })
                         .is_err()
