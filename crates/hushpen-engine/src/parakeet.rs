@@ -121,6 +121,11 @@ impl ParakeetEngine {
         // SAFETY: the library returns a fully initialized value.
         let mut params = unsafe { ffi::parakeet_context_default_params() };
         params.use_gpu = options.gpu;
+        let gpu = options.gpu && crate::whisper::gpu_backend_present();
+        // Each decoder step is a round trip to the GPU, 6 to 13 ms on Windows (RX 570), and the CPU
+        // is quicker. Its weights stay F32, see hushpen-parakeet-decoder.h. Not measured with
+        // Vulkan on Linux.
+        params.decode_on_cpu = gpu && cfg!(all(windows, feature = "vulkan"));
         // The state holds compute buffers sized for the whole audio context, more than the
         // weights. It is made outside `track`, or the page-out finds too much and advises nothing.
         let (context, weights) = crate::pageout::track(model, || {
@@ -129,7 +134,6 @@ impl ParakeetEngine {
         });
         let context = NonNull::new(context)
             .ok_or_else(|| EngineError::LoadFailed("could not load the Parakeet model".into()))?;
-        let gpu = options.gpu && crate::whisper::gpu_backend_present();
         // On the CPU, a second state would only compete for the same cores.
         let count = if gpu { GPU_DECODERS } else { 1 };
         let mut engine = Self {
@@ -460,6 +464,15 @@ impl AsrEngine for ParakeetEngine {
 
     fn detector(&self) -> Option<&str> {
         Some(&self.detector)
+    }
+
+    /// Past the speech detector, which finds no words in the sound, and on each decoder.
+    fn warm_up(&mut self) -> Result<(), EngineError> {
+        let sound = crate::asr::warm_up_sound();
+        for decoder in &mut self.decoders {
+            decoder.decode(&sound, &CancelFlag::new())?;
+        }
+        Ok(())
     }
 
     fn page_out(&mut self) -> std::io::Result<u64> {

@@ -73,6 +73,7 @@ whisper-rs-sys = "=0.15.0"
 # The TinyASR speech models: a Rust runtime with no dependencies (see its Cargo.toml).
 tinyasr = { path = "vendor/tinyasr" }
 llama-cpp-2 = { version = "=0.1.158", default-features = false }
+llama-cpp-sys-2 = { version = "=0.1.158", default-features = false }
 # Builds the run-time Vulkan loader shim of the model workers (version already locked).
 cc = "=1.6.0"
 # The voice worker opens the sherpa-onnx C library at run time (version already locked).

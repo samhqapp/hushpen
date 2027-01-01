@@ -33,6 +33,9 @@
 
 - **Scrolling takes less work in the phone apps.** The soft fade at the edges
   no longer redraws the whole page, and a download no longer redraws every model.
+- **Hushpen on Windows can use your graphics card for transcription and AI
+  cleanup.** Hushpen checks which device is faster. You can turn off **Use
+  the GPU** in Settings.
 - **Hushpen N transcribes files faster on Apple silicon.** A 30 minute
   recording took 25.5 seconds instead of 35.9 in our test, with the same
   number of word errors.
