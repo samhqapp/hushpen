@@ -1,6 +1,7 @@
 //! The app window: sidebar, toolbar, window controls (drawn on Linux only), and the active view.
 
 use crate::about::{self, About};
+use crate::agents_page::{self, AgentsPage};
 use crate::controller::Phase;
 use crate::devices::Devices;
 use crate::dictation::{self, Dictation};
@@ -59,6 +60,7 @@ pub struct Shell {
     /// without this handle the bar would be released at the end of start-up.
     flow_bar: Option<Entity<FlowBar>>,
     dictionary: Option<Entity<Dictionary>>,
+    agents: Option<Entity<AgentsPage>>,
     notes: Option<Entity<Notes>>,
     /// The open meeting came from History, so closing it goes back there.
     meeting_from_history: bool,
@@ -103,6 +105,7 @@ impl Shell {
             dictation: None,
             flow_bar: None,
             dictionary: None,
+            agents: None,
             notes: None,
             meeting_from_history: false,
             history: None,
@@ -150,11 +153,12 @@ impl Shell {
             .and_then(|value| value.as_str().and_then(View::from_key))
             // Notes has no list to show and no open meeting after a start.
             .filter(|view| *view != View::Notes);
+        // First, because Agents opens only while its switch is on.
+        self.storage = Some(Rc::clone(&storage));
         if let Some(view) = saved {
             let settings = view.in_settings();
             self.select(if settings { View::Settings } else { view }, cx);
         }
-        self.storage = Some(storage);
     }
 
     /// The appearance the window was last drawn with.
@@ -206,6 +210,21 @@ impl Shell {
         cx.observe(&onboarding, |_, _, cx| cx.notify()).detach();
         self.onboarding = Some(onboarding);
         cx.notify();
+    }
+
+    /// Shows the Agents page and repaints when it changes.
+    pub fn attach_agents(&mut self, agents: Entity<AgentsPage>, cx: &mut Context<Self>) {
+        cx.observe(&agents, |_, _, cx| cx.notify()).detach();
+        self.agents = Some(agents);
+        cx.notify();
+    }
+
+    /// The rows of the sidebar now. Agents is one of them only while its switch is on.
+    fn rows(&self) -> Vec<View> {
+        let agents = self.storage.as_deref().is_some_and(agents_page::enabled);
+        let rows = View::SIDEBAR.into_iter();
+        rows.filter(|view| *view != View::Agents || agents)
+            .collect()
     }
 
     /// Shows the personal dictionary in the Dictionary view and repaints when it changes.
@@ -522,6 +541,12 @@ impl Shell {
     }
 
     pub fn select(&mut self, view: View, cx: &mut Context<Self>) {
+        // Its row is away while the switch is off, and so is the page.
+        let view = if view == View::Agents && !self.rows().contains(&view) {
+            View::Home
+        } else {
+            view
+        };
         if self.active != view {
             let left = std::mem::replace(&mut self.active, view);
             self.content_scroll.set_offset(Point::default());
@@ -592,6 +617,11 @@ impl Shell {
                     }
                 });
             }
+            if left == View::Agents
+                && let Some(agents) = &self.agents
+            {
+                agents.update(cx, |agents, cx| agents.leave(cx));
+            }
             if let Some(dictionary) = &self.dictionary {
                 dictionary.update(cx, |dictionary, cx| dictionary.dismiss_preview(cx));
             }
@@ -659,9 +689,9 @@ impl Shell {
         }
     }
 
-    /// Focuses the sidebar row at `at`, counted in [`View::SIDEBAR`].
+    /// Focuses the sidebar row at `at`, counted in [`Shell::rows`].
     fn focus_nav(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = View::SIDEBAR.get(at) {
+        if let Some(view) = self.rows().get(at) {
             window.focus(&self.nav_focus[view.index()], cx);
         }
     }
@@ -673,8 +703,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let index = View::SIDEBAR.iter().position(|v| *v == view).unwrap_or(0);
-        let last = View::SIDEBAR.len() - 1;
+        let rows = self.rows();
+        let index = rows.iter().position(|v| *v == view).unwrap_or(0);
+        let last = rows.len() - 1;
         match event.keystroke.key.as_str() {
             "enter" | "space" => self.open(view, cx),
             "down" => self.focus_nav((index + 1).min(last), window, cx),
@@ -813,7 +844,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut items: Vec<AnyElement> = View::SIDEBAR
+        let mut items: Vec<AnyElement> = self
+            .rows()
             .into_iter()
             .map(|view| self.nav_item(view, palette, window, cx).into_any_element())
             .collect();
@@ -1289,6 +1321,13 @@ impl Shell {
                 Some(files) => files::panel::render(files, cx).into_any_element(),
                 None => placeholder(view, palette).into_any_element(),
             },
+            (_, _, _, _, View::Agents) => match &self.agents {
+                Some(agents) => {
+                    let read = self.read_aloud(cx);
+                    agents_page::panel::render(agents, read.as_ref(), shell, window, cx)
+                }
+                None => placeholder(view, palette).into_any_element(),
+            },
             (_, _, _, _, View::TalkBack) => match self.read_aloud(cx) {
                 Some(read) => {
                     let (settings, keys) = (self.settings.as_ref(), self.shortcuts.as_ref());
@@ -1579,6 +1618,13 @@ impl Render for Shell {
                                 .as_ref()
                                 .filter(|_| self.active == View::Dictionary)?;
                             dictionary::panel::preview_sheet(dictionary, window, cx)
+                        })
+                        .or_else(|| {
+                            let agents = self
+                                .agents
+                                .as_ref()
+                                .filter(|_| self.active == View::Agents)?;
+                            agents_page::panel::sheet(agents, window, cx)
                         })
                         .or_else(|| {
                             let history = self
@@ -1884,6 +1930,10 @@ mod tests {
         let (_, shell) = open(cx);
         let storage = storage_at(&folder.path().join("data"));
         attach_storage(cx, &shell, Rc::clone(&storage));
+        storage
+            .settings
+            .set(agents_page::ENABLED, json!(true))
+            .unwrap();
         for view in View::ALL.into_iter().rev() {
             shell.update(cx, |shell, cx| shell.select(view, cx));
             assert_eq!(
@@ -1905,7 +1955,9 @@ mod tests {
         for id in ["sidebar.models", "sidebar.devices", "sidebar.about"] {
             assert!(!present(cx, handle, id), "{id} opens from Settings");
         }
-        for (view, id) in View::SIDEBAR.into_iter().zip([
+        assert!(!present(cx, handle, "sidebar.agents"), "off at first");
+        let rows = View::SIDEBAR.into_iter();
+        for (view, id) in rows.filter(|view| *view != View::Agents).zip([
             "sidebar.home",
             "sidebar.history",
             "sidebar.talkback",
@@ -2105,7 +2157,10 @@ mod tests {
     ) {
         let (handle, _) = open(cx);
         let mut last_bottom = None;
-        for view in View::SIDEBAR {
+        for view in View::SIDEBAR
+            .into_iter()
+            .filter(|view| *view != View::Agents)
+        {
             let id: &'static str = Box::leak(format!("sidebar.{}", view.key()).into_boxed_str());
             let (x, y, width, height) = rect(cx, handle, id);
             assert_eq!(height, size::NAV_ITEM_HEIGHT, "{id}");
