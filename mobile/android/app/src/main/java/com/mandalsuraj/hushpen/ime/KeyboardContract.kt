@@ -300,6 +300,8 @@ class KeyboardActions(
     /** A tapped suggestion takes the place of the word at the cursor. */
     val pickWord: (String) -> Unit = {},
     val moveLines: (Int) -> Unit = {},
+    /** Leaves the keyboard too, for the whole Settings page of the app. */
+    val openAllSettings: () -> Unit = {},
 ) {
     /** The same keys, typing into a search field of the keyboard. The editor stays as it is. */
     fun into(field: () -> String, change: (String) -> Unit, done: () -> Unit) = KeyboardActions(
@@ -317,5 +319,6 @@ class KeyboardActions(
         openApp = openApp,
         hide = hide,
         openModels = openModels,
+        openAllSettings = openAllSettings,
     )
 }

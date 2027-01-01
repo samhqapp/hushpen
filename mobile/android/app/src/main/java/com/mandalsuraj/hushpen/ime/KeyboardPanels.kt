@@ -127,16 +127,16 @@ private fun PanelHeader(board: Board, title: String, back: (() -> Unit)?, close:
             overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.Center).padding(horizontal = if (action == null) 48.dp else 92.dp),
         )
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            if (back != null) RoundAction(board, "Back", R.drawable.f7_chevron_left, Modifier.offset(x = -Outward), back)
+            if (back != null) BarButton(board, R.drawable.f7_chevron_left, "Back", Modifier.offset(x = -Outward), onClick = back)
             Spacer(Modifier.weight(1f))
             action?.invoke(this)
-            RoundAction(board, "Show the Keyboard", R.drawable.f7_keyboard, Modifier.offset(x = Outward), close)
+            BarButton(board, R.drawable.f7_keyboard, "Show the Keyboard", Modifier.offset(x = Outward), onClick = close)
         }
     }
 }
 
-/** The room for a finger beside the circle of a round button. Out by this much the circle itself ends on the panel's edge. */
-private val Outward = 8.dp
+/** The room for a finger beside an icon. Out by this much the icon itself ends on the panel's edge. */
+private val Outward = 10.dp
 
 @Composable
 internal fun Group(board: Board, content: @Composable ColumnScope.() -> Unit) {
@@ -145,7 +145,7 @@ internal fun Group(board: Board, content: @Composable ColumnScope.() -> Unit) {
 
 /** A row of a group. The keyboard's window needs its semantics spelled out, or a screen reader cannot press it. */
 @Composable
-private fun PressRow(board: Board, title: String, state: String?, kind: Role, note: String? = null, enabled: Boolean = true, onClick: () -> Unit, end: @Composable RowScope.() -> Unit) {
+private fun PressRow(board: Board, title: String, state: String?, kind: Role, note: String? = null, enabled: Boolean = true, onClick: () -> Unit, short: Boolean = false, end: @Composable RowScope.() -> Unit) {
     val colors = board.style.controls
     Row(
         Modifier
@@ -164,7 +164,7 @@ private fun PressRow(board: Board, title: String, state: String?, kind: Role, no
             .padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+        Column((if (short) Modifier else Modifier.weight(1f)).padding(end = 12.dp)) {
             Text(title, color = colors.label, fontSize = 16.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (note != null) Text(note, color = colors.secondary, fontSize = 12.sp, lineHeight = 15.sp)
         }
@@ -176,9 +176,10 @@ private fun PressRow(board: Board, title: String, state: String?, kind: Role, no
 internal fun SwitchRow(board: Board, title: String, on: Boolean, note: String? = null, enabled: Boolean = true, change: (Boolean) -> Unit) =
     PressRow(board, title, if (on) "On" else "Off", Role.Switch, note, enabled, { change(!on) }) { IosSwitch(on, enabled = enabled) }
 
+/** The value has all the room beside the title and stays on one line. */
 @Composable
-private fun ValueRow(board: Board, title: String, value: String, onClick: () -> Unit) = PressRow(board, title, value, Role.Button, onClick = onClick) {
-    Text(value, color = board.style.controls.secondary, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun ValueRow(board: Board, title: String, value: String, onClick: () -> Unit) = PressRow(board, title, value, Role.Button, onClick = onClick, short = true) {
+    Text(value, Modifier.weight(1f), color = board.style.controls.secondary, fontSize = 16.sp, textAlign = TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis)
     Spacer(Modifier.width(8.dp))
     Chevron()
 }
@@ -260,27 +261,27 @@ private fun QuickPanel(
             AppRow(board, "Speech Model", models.firstOrNull { it.id == chosen && it.status == ModelStatus.READY }?.name ?: "None", board.actions.openModels)
         }
     }
-    Column(
-        Modifier.fillMaxSize().edgeFade(scroll).verticalScroll(scroll, enabled = drag.item == null, flingBehavior = appleFling()).padding(top = 2.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (!wide) speech()
-        ToolTray(state, model, board, drag, prefs.pins, wide, run)
-        if (wide) {
-            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1.2f)) { speech() }
-                Box(Modifier.weight(1f)) { keys() }
-                Box(Modifier.weight(1.6f)) { look() }
+    Column(Modifier.fillMaxSize().padding(bottom = 8.dp)) {
+        Column(
+            Modifier.fillMaxWidth().weight(1f).edgeFade(scroll).verticalScroll(scroll, enabled = drag.item == null, flingBehavior = appleFling()).padding(top = 2.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (!wide) speech()
+            ToolTray(state, model, board, drag, prefs.pins, wide, run)
+            if (wide) {
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.weight(1.2f)) { speech() }
+                    Box(Modifier.weight(1f)) { keys() }
+                    Box(Modifier.weight(1.6f)) { look() }
+                }
+            } else {
+                keys()
+                look()
             }
-        } else {
-            keys()
-            look()
+            Group(board) { SwitchRow(board, "Key Preview", prefs.popups) { on -> model.update { it.copy(popups = on) } } }
         }
-        Group(board) {
-            SwitchRow(board, "Key Preview", prefs.popups) { on -> model.update { it.copy(popups = on) } }
-            RowLine()
-            AppRow(board, "All Keyboard Settings", open = board.actions.openSettings)
-        }
+        // Under the list and not in it, so it is always in sight.
+        Group(board) { AppRow(board, "Open all settings", open = board.actions.openAllSettings) }
     }
 }
 
@@ -372,7 +373,7 @@ private fun ClipboardPanel(board: Board, model: KeyboardViewModel, prefs: Keyboa
         }.distinctUntilChanged().filter { it }.collect { hub.more() }
     }
     PanelHeader(board, "Clipboard", back, close) {
-        if (clips.any { !it.pinned }) RoundAction(board, "Delete every clip that is not pinned", R.drawable.f7_trash, Modifier.offset(x = Outward), hub::clear)
+        if (clips.any { !it.pinned }) BarButton(board, R.drawable.f7_trash, "Delete every clip that is not pinned", Modifier.offset(x = Outward), onClick = hub::clear)
     }
     if (!prefs.clipboard) {
         Group(board) {

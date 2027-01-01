@@ -201,15 +201,8 @@ private struct Strip: View {
                 even { tool("gearshape", label: "Keyboard settings", id: "keyboard.settings") { model.open(.settings) } }
                 if model.fullAccess && !model.hasSelection {
                     even {
-                        // Apple's own button, because a plain icon that reads the clipboard would make iOS ask each time.
-                        PasteButton(payloadType: String.self) { strings in
-                            if let text = strings.first { model.controller?.insertVerbatim(text) }
-                        }
-                        .labelStyle(.iconOnly)
-                        .buttonBorderShape(.circle)
-                        .controlSize(.small)
-                        .frame(width: 44, height: model.metrics.tool)
-                        .accessibilityIdentifier("keyboard.paste")
+                        PasteTool { model.controller?.insertVerbatim($0) }
+                            .frame(width: 44, height: model.metrics.tool)
                     }
                 }
                 even { tool("arrow.uturn.backward", label: "Undo typing", id: "keyboard.edit.undo", enabled: model.canUndoEdit, action: model.undoEdit) }
@@ -498,7 +491,7 @@ private struct QuickSettings: View {
     @State private var snippets: [KeyboardSnippet] = []
     @State private var presets: [[String: String]] = []
 
-    var body: some View {
+    private var list: some View {
         ScrollView {
             VStack(spacing: 0) {
                 if !model.fullAccess {
@@ -516,48 +509,23 @@ private struct QuickSettings: View {
                     toggle("Left-handed keyboard", "hand.point.left", on: model.leftHanded, key: KeyboardSetting.leftHandedKey)
                 }
                 .disabled(!model.fullAccess)
-                Link(destination: KeyboardSetting.page) {
-                    HStack(spacing: 12) {
-                        icon("gearshape")
-                        Text("All Settings").foregroundStyle(Palette.label)
-                        Spacer()
-                        Image(systemName: "arrow.up.forward").font(.system(size: 14, weight: .semibold)).foregroundStyle(.tertiary)
-                    }
-                    .frame(height: Self.row)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(TapStyle(onPress: model.keyFeedback))
-                .accessibilityIdentifier("keyboard.settings.all")
-                HStack {
-                    icon("globe")
-                    Text("Spelling")
-                    Spacer()
+                choice("Spelling", "globe", shows: Self.name(of: model.language), id: "language") {
                     Picker("Spelling", selection: Binding(get: { model.language }, set: { model.language = $0 })) {
-                        ForEach(KeyboardModel.languages, id: \.self) { language in
-                            Text(Locale.current.localizedString(forIdentifier: language) ?? language).tag(language)
-                        }
+                        ForEach(KeyboardModel.languages, id: \.self) { Text(Self.name(of: $0)).tag($0) }
                     }
-                    .labelsHidden()
-                    .accessibilityIdentifier("keyboard.settings.language")
                 }
-                .frame(minHeight: Self.row)
                 if model.fullAccess {
                     if !presets.isEmpty {
-                        HStack {
-                            icon("text.quote")
-                            Text("Cleanup Preset")
-                            Spacer()
+                        choice("Cleanup Preset", "text.quote", shows: presets.first { $0["id"] == preset }?["name"] ?? "App default", id: "preset") {
                             Picker("Cleanup Preset", selection: $preset) {
                                 Text("App default").tag("")
                                 ForEach(presets, id: \.self) { item in
                                     if let id = item["id"], let name = item["name"] { Text(name).tag(id) }
                                 }
                             }
-                            .labelsHidden()
-                            .accessibilityIdentifier("keyboard.settings.preset")
                         }
-                        .frame(minHeight: Self.row)
                         .disabled(!model.cleanup)
+                        .overlay(alignment: .top) { Divider().padding(.leading, 38) }
                     }
                     ForEach(snippets) { snippet in
                         Button { model.controller?.insertVerbatim(snippet.text) } label: {
@@ -574,17 +542,19 @@ private struct QuickSettings: View {
                     }
                 }
             }
-            .font(.system(size: 17))
-            .padding(.horizontal, 16)
-            .background(Palette.group, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .frame(maxWidth: 560)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity)
+            .modifier(SettingsCard())
         }
         .scrollIndicators(.hidden)
         .scrollEdgeEffectHidden(true, for: .all)
         .scrollEdgeFade()
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            list
+            // Under the list and not in it, so it is always in sight.
+            allSettings
+        }
         .onAppear {
             guard model.fullAccess else { return }
             snippets = KeyboardSnippet.read(root: KeyboardStatus.groupRoot)
@@ -597,6 +567,38 @@ private struct QuickSettings: View {
 
     private func icon(_ name: String) -> some View {
         Image(systemName: name).font(.system(size: 17)).foregroundStyle(Palette.blue).frame(width: 26).accessibilityHidden(true)
+    }
+
+    private var allSettings: some View {
+        Link(destination: KeyboardSetting.page) {
+            HStack(spacing: 12) {
+                icon("gearshape")
+                Text("Open all settings").foregroundStyle(Palette.label)
+                Spacer()
+                Image(systemName: "arrow.up.forward").font(.system(size: 14, weight: .semibold)).foregroundStyle(.tertiary)
+            }
+            .frame(height: Self.row)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(TapStyle(onPress: model.keyFeedback))
+        .accessibilityIdentifier("keyboard.settings.all")
+        .modifier(SettingsCard())
+    }
+
+    private static func name(of language: String) -> String { Locale.current.localizedString(forIdentifier: language) ?? language }
+
+    /// A row that opens a menu. What is chosen takes all the room beside the title and stays on one line, which the
+    /// label of a plain picker does not.
+    private func choice(_ title: String, _ symbol: String, shows value: String, id: String, @ViewBuilder menu: () -> some View) -> some View {
+        HStack(spacing: 12) {
+            icon(symbol)
+            Text(title).foregroundStyle(Palette.label).lineLimit(1).fixedSize()
+            Menu { menu() } label: { ChoiceValue(text: value) }
+                .accessibilityLabel(title)
+                .accessibilityValue(value)
+                .accessibilityIdentifier("keyboard.settings.\(id)")
+        }
+        .frame(height: Self.row)
     }
 
     private var vibration: some View {
@@ -626,5 +628,35 @@ private struct QuickSettings: View {
         .frame(height: Self.row)
         .overlay(alignment: .bottom) { Divider().padding(.leading, 38) }
         .accessibilityIdentifier("keyboard.settings.\(key)")
+    }
+}
+
+/// The chosen value at the end of a row, on one line, with three dots when the rest of the row is too short for it.
+private struct ChoiceValue: View {
+    let text: String
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(text).font(.system(size: 17)).lineLimit(1).truncationMode(.tail)
+            Image(systemName: "chevron.up.chevron.down").font(.system(size: 13))
+        }
+        .foregroundStyle(enabled ? Palette.blue : Palette.dimInk)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        .contentShape(Rectangle())
+    }
+}
+
+/// The card of the keyboard's settings, as wide as a phone also on a tablet.
+private struct SettingsCard: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: 17))
+            .padding(.horizontal, 16)
+            .background(Palette.group, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .frame(maxWidth: 560)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
     }
 }

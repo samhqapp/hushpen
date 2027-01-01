@@ -370,7 +370,7 @@ final class FlowUITests: XCTestCase {
         flip("keyboard.settings.textCleanup", in: editor)
         element("keyboard.settings.all", in: editor).tap()
         let cleanup = phone.switches["settings.cleanup"]
-        XCTAssertTrue(phone.navigationBars["Settings"].waitForExistence(timeout: 20), "All Settings opens the app's Settings page")
+        XCTAssertTrue(phone.navigationBars["Settings"].waitForExistence(timeout: 20), "Open all settings opens the app's Settings page")
         scroll(to: cleanup)
         attach(phone, name: "Settings from the keyboard", keep: true)
         for _ in 0..<10 where cleanup.value as? String != "1" { sleep(1) }

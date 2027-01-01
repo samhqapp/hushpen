@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -172,25 +171,25 @@ internal fun BoardBar(
                     Strip.Working -> Centered {
                         BarText(workingName(state), style.hint, Modifier.rise(0))
                         // A long text can take minutes.
-                        if (state.cleaning) RoundAction(board, "Cancel", R.drawable.f7_xmark, Modifier.rise(1), model::cancelCleaning)
+                        if (state.cleaning) BarButton(board, R.drawable.f7_xmark, "Cancel", Modifier.rise(1), onClick = model::cancelCleaning)
                     }
                     Strip.Cancelled -> Centered {
                         BarText("Cancelled", style.hint, Modifier.rise(0))
-                        RoundAction(board, "Restore the Cancelled Dictation", R.drawable.f7_arrow_counterclockwise, Modifier.rise(1), model::recover)
+                        BarButton(board, R.drawable.f7_arrow_counterclockwise, "Restore the Cancelled Dictation", Modifier.rise(1), onClick = model::recover)
                     }
                     Strip.Inserted -> Centered {
                         Icon(painterResource(R.drawable.f7_checkmark_circle_fill), contentDescription = null, tint = style.tint, modifier = Modifier.rise(0).size(19.dp))
                         BarText("Inserted", style.label, Modifier.rise(1))
-                        if (state.canUndo) RoundAction(board, "Undo", R.drawable.f7_arrow_uturn_left, Modifier.rise(2), board.actions.undo)
+                        if (state.canUndo) BarButton(board, R.drawable.f7_arrow_uturn_left, "Undo", Modifier.rise(2), onClick = board.actions.undo)
                     }
                     Strip.Notice -> Centered(8.dp) {
                         BarText(barNotice(state.notice) ?: "Dictation failed", style.label, Modifier.rise(0).weight(1f, fill = false))
                         if (state.notice.startsWith(CLEANED)) {
-                            if (state.canUndo) RoundAction(board, "Undo", R.drawable.f7_arrow_uturn_left, Modifier.rise(1), board.actions.undo)
+                            if (state.canUndo) BarButton(board, R.drawable.f7_arrow_uturn_left, "Undo", Modifier.rise(1), onClick = board.actions.undo)
                         } else if (pageFor(state.notice) != null) {
-                            RoundAction(board, "Open Hushpen", R.drawable.f7_arrow_up_right, Modifier.rise(1), board.actions.openApp)
+                            BarButton(board, R.drawable.f7_arrow_up_right, "Open Hushpen", Modifier.rise(1), onClick = board.actions.openApp)
                         } else if (state.offersRetry && state.retrySession != null) {
-                            RoundAction(board, "Retry transcription", R.drawable.f7_arrow_counterclockwise, Modifier.rise(1)) {
+                            BarButton(board, R.drawable.f7_arrow_counterclockwise, "Retry transcription", Modifier.rise(1)) {
                                 model.retry(state.retrySession)
                             }
                         }
@@ -263,27 +262,6 @@ internal fun BarButton(board: Board, icon: Int, description: String, modifier: M
         contentAlignment = Alignment.Center,
     ) {
         Icon(painterResource(icon), contentDescription = null, tint = (if (on) style.tint else style.icon).copy(alpha = if (enabled) 1f else .3f), modifier = Modifier.size(23.dp))
-    }
-}
-
-/** A small gray circle with a glyph, 44 to the finger. */
-@Composable
-internal fun RoundAction(board: Board, description: String, icon: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val style = board.style
-    Box(
-        modifier
-            .size(44.dp, 40.dp)
-            .actionSemantics(description, true, onClick)
-            .clip(CircleShape)
-            .clickable(role = Role.Button) {
-                board.feedback.key()
-                onClick()
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(Modifier.size(28.dp).background(style.hint.copy(alpha = .18f), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(painterResource(icon), contentDescription = null, tint = style.label, modifier = Modifier.size(15.dp))
-        }
     }
 }
 

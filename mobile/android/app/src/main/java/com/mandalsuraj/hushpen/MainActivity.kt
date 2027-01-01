@@ -159,7 +159,8 @@ class MainActivity : ComponentActivity() {
             val asked = pending
             if (entry == null || asked == null) return@LaunchedEffect
             if (tab != Tab.Settings) nav.choose(Tab.Settings)
-            nav.open(Tab.Settings, asked)
+            // The tab's own page is at the bottom of its stack already.
+            if (asked == Screen.Settings) nav.popBackStack(route(Tab.Settings, asked), inclusive = false) else nav.open(Tab.Settings, asked)
             pending = null
         }
         AppFrame(Tab.entries.map { TabItem(it.root.title, it.icon, it == tab) { nav.choose(it) } }, tabBar = !screen.hidesTabs) {
@@ -342,6 +343,7 @@ class MainActivity : ComponentActivity() {
         }
         when (intent?.action) {
             DownloadService.OPEN_MODELS -> pending = Screen.Models
+            OPEN_SETTINGS -> pending = Screen.Settings
             OPEN_KEYBOARD_SETTINGS -> pending = Screen.Keyboard
             OPEN_READ_ALOUD -> pending = Screen.ReadAloud
         }
@@ -387,6 +389,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val WELCOME = "welcome"
+        const val OPEN_SETTINGS = "com.mandalsuraj.hushpen.OPEN_SETTINGS"
         const val OPEN_KEYBOARD_SETTINGS = "com.mandalsuraj.hushpen.OPEN_KEYBOARD_SETTINGS"
         private const val VOICE_SETTINGS = "com.mandalsuraj.hushpen.speak.VoiceSettings"
         const val OPEN_READ_ALOUD = "com.mandalsuraj.hushpen.OPEN_READ_ALOUD"
