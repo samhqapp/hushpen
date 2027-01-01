@@ -175,6 +175,12 @@ macro_rules! spec {
 }
 
 pub(super) static REGISTRY: &[Spec] = &[
+    spec!("agents.enabled", Kind::Bool, |_| json!(false)),
+    spec!("agents.transcribe", Kind::Bool, |_| json!(true)),
+    spec!("agents.speak", Kind::Bool, |_| json!(true)),
+    spec!("agents.clean", Kind::Bool, |_| json!(true)),
+    spec!("agents.ask", Kind::Bool, |_| json!(false)),
+    spec!("agents.history", Kind::Bool, |_| json!(false)),
     spec!("remote.enabled", Kind::Bool, |_| json!(false)),
     spec!("remote.noLocalModels", Kind::Bool, |_| json!(false)),
     spec!("remote.devices", Kind::RemoteDevices, |_| json!([])),

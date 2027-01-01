@@ -83,7 +83,10 @@ pub fn range(key: &str) -> Option<RangeInclusive<f64>> {
     registry::find(key)?.range()
 }
 
+type AgentChange = Box<dyn Fn(&Map<String, Value>) + Send + Sync>;
+
 pub struct SettingsStore {
+    agent_change: std::sync::OnceLock<AgentChange>,
     path: PathBuf,
     state: Mutex<State>,
     /// The state holds a [`SettingsStore::set_internal_later`] value that the file does not.
@@ -148,6 +151,7 @@ impl SettingsStore {
             }
         };
         let store = Self {
+            agent_change: Default::default(),
             path,
             state: Mutex::new(state),
             unsaved: AtomicBool::new(false),
@@ -157,6 +161,12 @@ impl SettingsStore {
             store.persist(&store.lock())?;
         }
         Ok(store)
+    }
+
+    /// Install the desktop listener once and apply the saved permissions immediately.
+    pub fn watch_agents(&self, apply: impl Fn(&Map<String, Value>) + Send + Sync + 'static) {
+        let state = self.lock();
+        self.agent_change.get_or_init(|| Box::new(apply))(&state.values);
     }
 
     pub fn get(&self, key: &str) -> Option<Value> {
@@ -248,6 +258,11 @@ impl SettingsStore {
         }
         save(&next)?;
         *state = next;
+        if key.starts_with("agents.")
+            && let Some(apply) = self.agent_change.get()
+        {
+            apply(&state.values);
+        }
         Ok(())
     }
 

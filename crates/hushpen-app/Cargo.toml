@@ -36,6 +36,7 @@ pixel-tests = [
 update-test-feed = ["hushpen-store/update-test-feed"]
 
 [dependencies]
+getrandom.workspace = true
 tempfile.workspace = true
 hushpen-audio.workspace = true
 hushpen-core.workspace = true

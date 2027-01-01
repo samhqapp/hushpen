@@ -12,6 +12,7 @@ pub enum Command {
         show_window: bool,
     },
     Version,
+    Agent(String, Vec<String>),
     #[cfg(all(target_os = "macos", feature = "test-automation"))]
     LiveTestCheckAccessibility,
     /// The speech engine, with the arguments after `engine`. The app starts `hushpen-asr`
@@ -42,6 +43,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Command {
             Some("--version" | "-V") => return Command::Version,
             #[cfg(all(target_os = "macos", feature = "test-automation"))]
             Some("--live-test-check-accessibility") => return Command::LiveTestCheckAccessibility,
+            Some(name @ ("transcribe" | "speak" | "clean" | "ask" | "history")) => {
+                return Command::Agent(name.into(), args.collect());
+            }
             Some("engine") => return Command::Engine(args.collect()),
             Some("update-apply") => return Command::UpdateApply(args.collect()),
             Some(hushpen_platform::restart::HELPER_ARG) => return Command::Restart(args.collect()),

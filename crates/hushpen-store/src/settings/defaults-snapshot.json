@@ -1,6 +1,12 @@
 {
   "schemaVersion": 12,
   "mac": {
+    "agents.enabled": false,
+    "agents.transcribe": true,
+    "agents.speak": true,
+    "agents.clean": true,
+    "agents.ask": false,
+    "agents.history": false,
     "remote.enabled": false,
     "remote.noLocalModels": false,
     "remote.devices": [],
@@ -108,6 +114,12 @@
     "ui.aboutWindowPos": null
   },
   "linux": {
+    "agents.enabled": false,
+    "agents.transcribe": true,
+    "agents.speak": true,
+    "agents.clean": true,
+    "agents.ask": false,
+    "agents.history": false,
     "remote.enabled": false,
     "remote.noLocalModels": false,
     "remote.devices": [],
@@ -215,6 +227,12 @@
     "ui.aboutWindowPos": null
   },
   "windows": {
+    "agents.enabled": false,
+    "agents.transcribe": true,
+    "agents.speak": true,
+    "agents.clean": true,
+    "agents.ask": false,
+    "agents.history": false,
     "remote.enabled": false,
     "remote.noLocalModels": false,
     "remote.devices": [],

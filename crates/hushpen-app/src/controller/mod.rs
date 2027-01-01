@@ -409,6 +409,9 @@ pub struct Controller {
     gate: KeyGate,
     /// Words that a practice dictation delivered, until onboarding takes them.
     practice: Option<String>,
+    pub(crate) agent_session: Option<u64>,
+    pub(crate) agent_answer: Option<String>,
+    pub(crate) agent_start: bool,
 }
 
 impl Controller {
@@ -590,6 +593,9 @@ impl Controller {
             reprocess: None,
             gate: KeyGate::Open,
             practice: None,
+            agent_session: None,
+            agent_answer: None,
+            agent_start: false,
         }
     }
 
@@ -688,6 +694,10 @@ impl Controller {
     pub fn attach_keys(&mut self, status: KeysStatus, session_active: Rc<dyn Fn(bool)>) {
         self.keys = Some(status);
         self.session_active = Some(session_active);
+    }
+
+    pub(crate) fn agent_listening(&self) -> bool {
+        self.agent_session == Some(self.machine.session())
     }
 
     pub fn state(&self) -> State {
@@ -876,6 +886,22 @@ impl Controller {
             return Ok(());
         }
         let now = at.unwrap_or_else(|| (self.clock)());
+        // Only the pill's stop button submits an answer. A personal shortcut
+        // cancels it before entering the normal shortcut path.
+        if self.agent_listening()
+            && self.phase().busy()
+            && matches!(
+                event,
+                AppEvent::HoldArm
+                    | AppEvent::HoldDown
+                    | AppEvent::CommandDown
+                    | AppEvent::HandsFreeToggle
+                    | AppEvent::HomeToggle
+            )
+        {
+            self.dispatch_at(AppEvent::Esc, Some(now), cx)?;
+            self.agent_answer = None;
+        }
         if self.while_selecting(&event, now, cx) {
             return Ok(());
         }
@@ -1017,7 +1043,7 @@ impl Controller {
                 code,
             } => self.save_row(session, status, text, code, cx),
             Effect::UpdatePasteLast { text } => {
-                if self.gate != KeyGate::Practice {
+                if self.gate != KeyGate::Practice && !self.agent_listening() {
                     self.last_text = Some(text);
                 }
             }
