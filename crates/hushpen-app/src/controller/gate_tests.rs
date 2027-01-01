@@ -33,6 +33,24 @@ fn agents_answer_is_private_and_does_not_capture_the_next_dictation(cx: &mut Tes
     assert!(rig.controller.update(cx, |c, _| c.agent_answer.is_none()));
 }
 
+/// Nobody can recover an answer, so the next request does not wait the seconds of Recover.
+#[gpui_kit::test]
+fn agents_stopped_ask_is_over_at_once(cx: &mut TestAppContext) {
+    let rig = rig(cx, &["base"], "base");
+    let in_flight = |cx: &mut TestAppContext| rig.controller.read_with(cx, |c, _| c.in_flight());
+    rig.controller.update(cx, |c, _| c.agent_start = true);
+    send_at(cx, &rig, 1_000, AppEvent::FlowBarClick).unwrap();
+    rig.controller.update(cx, |c, _| c.agent_start = false);
+    send_at(cx, &rig, 2_000, AppEvent::Esc).unwrap();
+    assert!(!in_flight(cx));
+    settle(cx, &rig);
+    assert_eq!(history_rows(&rig), 0);
+    // A dictation of the user still waits for Recover.
+    send_at(cx, &rig, 3_000, AppEvent::HoldDown).unwrap();
+    send_at(cx, &rig, 5_000, AppEvent::Esc).unwrap();
+    assert!(in_flight(cx));
+}
+
 #[gpui_kit::test]
 fn agents_personal_key_interrupts_ask_and_starts_user_dictation(cx: &mut TestAppContext) {
     let rig = rig(cx, &["base"], "base");
