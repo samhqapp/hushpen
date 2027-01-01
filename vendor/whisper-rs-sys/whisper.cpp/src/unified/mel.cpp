@@ -8,6 +8,9 @@
 #include <algorithm>
 #include <stdexcept>
 #include <vector>
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)
+#include <dispatch/dispatch.h>
+#endif
 
 namespace pk {
 
@@ -106,7 +109,7 @@ void MelKernel::frame_logmel(const double* frame_in, float* out_col, int out_str
     }
 }
 
-MelFrontend::MelFrontend(const ModelLoader& ml) : k_(ml) {}
+MelFrontend::MelFrontend(const ModelLoader& ml) : k_(ml), unified_(ml.config().unified.present) {}
 
 void trim_mel_frames(std::vector<float>& feats, int n_mels, int& T, int keep) {
     if (keep >= T) return;
@@ -164,15 +167,28 @@ void MelFrontend::compute(const std::vector<float>& samples,
     // We store frame-major scratch; mel is computed directly into feats.
     feats.assign((size_t)n_mels_ * T, 0.0f);
 
-    std::vector<float> frame, re, im;
-    std::vector<double> power;
-
-    // Each frame's mel column shares the exact per-frame math with the streaming
-    // front end via MelKernel::frame_logmel (one source of truth). out stride T
-    // writes feats[m*T + t] (feat-major, inner = time).
-    for (int t = 0; t < T; ++t) {
-        const int start = t * hop_;
-        k_.frame_logmel(&padded[start], &feats[t], T, frame, re, im, power);
+    // Each range writes disjoint columns. Keep FFT scratch local and finish
+    // every column before normalizing each row in its original order.
+    auto frames = [&](int begin, int end) {
+        std::vector<float> frame, re, im;
+        std::vector<double> power;
+        for (int t = begin; t < end; ++t) {
+            k_.frame_logmel(&padded[t * hop_], &feats[t], T, frame, re, im, power);
+        }
+    };
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)
+    if (unified_ && T >= 256) {
+        constexpr int parts = 4;
+        auto process = [&](size_t i) {
+            frames(int(i * T / parts), int((i + 1) * T / parts));
+        };
+        dispatch_apply_f(parts, DISPATCH_APPLY_AUTO, &process, [](void * context, size_t i) {
+            (*static_cast<decltype(process) *>(context))(i);
+        });
+    } else
+#endif
+    {
+        frames(0, T);
     }
 
     // ----- Step 7: per-feature normalization (normalize_batch, per_feature) -----
