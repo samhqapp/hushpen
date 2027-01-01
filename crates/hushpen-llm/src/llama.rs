@@ -47,6 +47,22 @@ fn gpu_disabled() -> bool {
     std::env::var_os("HUSHPEN_DISABLE_GPU").is_some_and(|value| !value.is_empty() && value != "0")
 }
 
+// S1-mini needs about 220 MiB beyond its file size on the RX 570. Leave room
+// for the context and scratch buffers. An undersized Vulkan buffer can abort
+// ggml on the first decode even after the model and context both loaded.
+#[cfg(all(windows, feature = "vulkan"))]
+fn cleanup_fits(spec: &LoadSpec) -> bool {
+    if spec.family != PromptFamily::S1Mini {
+        return true;
+    }
+    let Ok(file) = spec.path.metadata() else {
+        return false;
+    };
+    let (free, block) = pageout::gpu_capacity();
+    let weights = file.len();
+    block as u64 >= weights && free as u64 >= weights.saturating_add(256 * 1024 * 1024)
+}
+
 /// The process-wide llama.cpp backend. Create it once.
 pub struct LlamaRuntime {
     backend: LlamaBackend,
@@ -98,6 +114,10 @@ impl Backend for LlamaRuntime {
         } else {
             0
         };
+        #[cfg(all(windows, feature = "vulkan"))]
+        if layers > 0 && !cleanup_fits(spec) {
+            layers = 0;
+        }
         let load = |layers: u32| {
             pageout::track(&spec.path, || {
                 LlamaModel::load_from_file(
@@ -119,7 +139,7 @@ impl Backend for LlamaRuntime {
         }
         let model = model.map_err(|failure| load_error(failure.to_string()))?;
         let threads = i32::try_from(spec.threads).unwrap_or(i32::MAX);
-        let context = model
+        let made = model
             .new_context(
                 &self.backend,
                 LlamaContextParams::default()
@@ -127,7 +147,18 @@ impl Backend for LlamaRuntime {
                     .with_n_threads(threads)
                     .with_n_threads_batch(threads),
             )
-            .map_err(|failure| load_error(failure.to_string()))?;
+            .map_err(|failure| load_error(failure.to_string()));
+        if made.is_err() && layers > 0 {
+            // The weights fit in the GPU memory and the working memory did not.
+            drop(made);
+            drop(model);
+            let spec = LoadSpec {
+                gpu: false,
+                ..spec.clone()
+            };
+            return self.with_session(&spec, body);
+        }
+        let context = made?;
         let mut session = LlamaSession {
             context,
             model: &model,
@@ -333,8 +364,16 @@ impl Session for LlamaSession<'_> {
 /// The characters of the reply so far, as [`clean_output`] leaves it: no think block and no space
 /// around it. A character that is still being written does not count.
 fn reply_chars(bytes: &[u8]) -> usize {
-    let whole = bytes.utf8_chunks().next().map_or("", |chunk| chunk.valid());
-    clean_output(whole).chars().count()
+    // Bytes that are no text at all count as they will show in the reply. Only a last character
+    // that can still be finished waits.
+    let unfinished = bytes
+        .utf8_chunks()
+        .last()
+        .map(|chunk| chunk.invalid())
+        .filter(|tail| std::str::from_utf8(tail).is_err_and(|error| error.error_len().is_none()))
+        .map_or(0, <[u8]>::len);
+    let whole = String::from_utf8_lossy(&bytes[..bytes.len() - unfinished]);
+    clean_output(&whole).chars().count()
 }
 
 /// The size of the next prompt chunk, from how long the last one took. It doubles while chunks
@@ -374,6 +413,16 @@ mod tests {
         // The second letter is half written.
         assert_eq!(reply_chars(&"né".as_bytes()[..2]), 1);
         assert_eq!(reply_chars(b""), 0);
+    }
+
+    #[test]
+    fn a_broken_byte_does_not_stop_the_count() {
+        let mut bytes = b"ok\xff".to_vec();
+        bytes.extend_from_slice(&[b'a'; 100]);
+        assert_eq!(reply_chars(&bytes), 103);
+        // And a half written last character still waits.
+        bytes.push(0xc3);
+        assert_eq!(reply_chars(&bytes), 103);
     }
 
     #[test]

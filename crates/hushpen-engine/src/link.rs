@@ -1,6 +1,7 @@
 //! The byte stream between a supervisor and its worker.
 
 use crate::ChildSpec;
+use crate::gpu_pick::Start;
 use hushpen_core::dictation::{PAIRED_CAPTURE_TIMEOUT, PAIRED_WAV_BYTES};
 use hushpen_core::protocol::{FrameKind, MAX_FRAME, Request, write_frame, write_json};
 use hushpen_core::remote::UnloadRule;
@@ -122,6 +123,7 @@ pub(crate) struct Connection {
     pub stdin: Box<dyn Write + Send>,
     pub stdout: Box<dyn Read + Send>,
     pub stderr: Option<ChildStderr>,
+    pub start: Start,
 }
 
 struct RemoteOutput(RemoteWriter);
@@ -147,7 +149,8 @@ impl Link {
         }
     }
 
-    pub(crate) fn open(&mut self) -> io::Result<Connection> {
+    /// `cpu` keeps a child process off the GPU.
+    pub(crate) fn open(&mut self, cpu: bool) -> io::Result<Connection> {
         match self {
             Self::InProcess(server) => server.open(),
             Self::Child(spec) => {
@@ -158,9 +161,10 @@ impl Link {
                     use std::os::windows::process::CommandExt;
                     command.creation_flags(0x0800_0000);
                 }
+                let (vars, start) = crate::gpu_pick::worker_env(cpu);
                 let mut child = command
                     .args(&spec.args)
-                    .envs(crate::gpu_pick::worker_env())
+                    .envs(vars)
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
@@ -172,6 +176,7 @@ impl Link {
                         stdin: Box::new(stdin),
                         stdout: Box::new(stdout),
                         stderr: Some(stderr),
+                        start,
                     }),
                     _ => {
                         let _ = child.kill();
@@ -195,6 +200,7 @@ impl Link {
                     stdin: Box::new(RemoteOutput(writer)),
                     stdout: Box::new(reader),
                     stderr: None,
+                    start: Start::Fixed,
                 })
             }
         }

@@ -35,6 +35,7 @@ pub(crate) fn auto_threads() -> usize {
 /// With nothing to draw it took 8.0 s and 7.7 s.
 pub(crate) fn cleanup_threads() -> usize {
     beside_the_screen(
+        cfg!(target_os = "ios"),
         auto_threads(),
         std::thread::available_parallelism().map_or(2, usize::from),
     )
@@ -45,8 +46,8 @@ pub(crate) fn cleanup_threads() -> usize {
 /// Galaxy Tab S9 FE, with four fast and four slow cores, cleaned five paragraphs in 17 s on four
 /// threads and 15 s on three. With the keyboard closed it took 12 s on either. iOS has a graphics
 /// chip for both.
-fn beside_the_screen(threads: usize, cpus: usize) -> usize {
-    if cfg!(target_os = "ios") {
+fn beside_the_screen(ios: bool, threads: usize, cpus: usize) -> usize {
+    if ios {
         return threads;
     }
     threads.min(MOST - 1).min(cpus.saturating_sub(2).max(2))
@@ -116,12 +117,19 @@ mod tests {
 
     #[test]
     fn a_cleanup_leaves_room_for_the_screen() {
-        assert_eq!(beside_the_screen(3, 4), 2);
-        assert_eq!(beside_the_screen(4, 5), 3);
-        assert_eq!(beside_the_screen(4, 8), 3);
-        assert_eq!(beside_the_screen(3, 8), 3);
-        assert_eq!(beside_the_screen(2, 2), 2);
-        assert_eq!(beside_the_screen(1, 8), 1);
+        let android = |threads, cpus| beside_the_screen(false, threads, cpus);
+        assert_eq!(android(3, 4), 2);
+        assert_eq!(android(4, 5), 3);
+        assert_eq!(android(4, 8), 3);
+        assert_eq!(android(3, 8), 3);
+        assert_eq!(android(2, 2), 2);
+        assert_eq!(android(1, 8), 1);
+    }
+
+    #[test]
+    fn an_iphone_cleanup_keeps_its_threads() {
+        assert_eq!(beside_the_screen(true, 4, 8), 4);
+        assert_eq!(beside_the_screen(true, 3, 4), 3);
     }
 
     #[test]

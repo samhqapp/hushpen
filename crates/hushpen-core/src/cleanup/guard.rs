@@ -37,6 +37,8 @@ pub enum Rejection {
     DroppedRun,
     /// A dictionary word that the input had is gone from the output.
     DroppedPhrase,
+    /// The output has a name that nobody said.
+    InventedName,
 }
 
 impl Rejection {
@@ -49,6 +51,7 @@ impl Rejection {
             Rejection::LowOverlap => "low_overlap",
             Rejection::DroppedRun => "dropped_run",
             Rejection::DroppedPhrase => "dropped_phrase",
+            Rejection::InventedName => "invented_name",
         }
     }
 }
@@ -109,7 +112,7 @@ fn longest_dropped_run(input_len: usize, pairs: &[Option<usize>]) -> usize {
 
 /// Like [`check`], and the output must also still have every phrase in `keep` (the dictionary
 /// words the input has). A small model turns an invented word back into a common one, and the
-/// speaker's spelling is the point of the dictionary.
+/// speaker's spelling is the point of the dictionary. A name that nobody said fails too.
 pub fn check_keeping(input: &str, output: &str, keep: &[String]) -> Result<String, Rejection> {
     let output = check(input, output)?;
     if keep
@@ -118,6 +121,9 @@ pub fn check_keeping(input: &str, output: &str, keep: &[String]) -> Result<Strin
         .any(|phrase| !dictionary::contains_phrase(&output, phrase))
     {
         return Err(Rejection::DroppedPhrase);
+    }
+    if super::names::invented(input, &output, keep).is_some() {
+        return Err(Rejection::InventedName);
     }
     Ok(output)
 }

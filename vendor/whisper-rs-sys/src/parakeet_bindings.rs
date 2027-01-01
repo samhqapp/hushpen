@@ -14,6 +14,7 @@ pub struct parakeet_state {
 pub struct parakeet_context_params {
     pub use_gpu: bool,
     pub gpu_device: ::std::os::raw::c_int,
+    pub decode_on_cpu: bool,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -195,7 +196,7 @@ unsafe extern "C" {
 
 #[cfg(target_pointer_width = "64")]
 const _: () = {
-    assert!(::std::mem::size_of::<parakeet_context_params>() == 8);
+    assert!(::std::mem::size_of::<parakeet_context_params>() == 12);
     assert!(::std::mem::size_of::<parakeet_token_data>() == 48);
     assert!(::std::mem::size_of::<parakeet_full_params>() == 104);
     assert!(::std::mem::offset_of!(parakeet_full_params, abort_callback_user_data) == 96);

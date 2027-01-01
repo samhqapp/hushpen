@@ -2,6 +2,8 @@
 
 pub mod form;
 pub mod guard;
+mod mic_test;
+mod names;
 pub mod outcome;
 pub mod pieces;
 pub mod rules;

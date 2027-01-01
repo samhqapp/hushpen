@@ -5,7 +5,7 @@ pub mod backend;
 pub mod entry;
 pub mod kirinki;
 pub mod llama;
-// madvise on the model's own mappings (see the module comment).
+// Native model memory queries and madvise on the model's own mappings.
 #[allow(unsafe_code)]
 mod pageout;
 pub mod server;

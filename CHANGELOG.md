@@ -2,8 +2,33 @@
 
 ## Unreleased
 
+### Faster
+
+- **Hushpen on Windows can use your graphics card for transcription and AI
+  cleanup.** Hushpen checks which device is faster. You can turn off **Use
+  the GPU** in Settings.
+- **Hushpen N transcribes files faster on Apple silicon.** A 30 minute
+  recording took 25.5 seconds instead of 35.9 in our test, with the same
+  number of word errors.
+- **Hushpen P transcribes files faster on a Mac,** with the same words and less
+  memory. A 30 minute file took 11.7 seconds instead of 18.8 in our test.
+
 ### Fixed
 
+- **Cleanup keeps a name beside the same word at the start of a sentence,** as in
+  "Will will be there" and "uh Will will send it", where it dropped one of the two
+  words.
+- **Quiet recordings play at a normal loudness in History.** The file on disk
+  stays as it was recorded.
+- **Noise reduction leaves a very quiet voice alone.** It took parts of the words
+  away as noise, which added wrong words with every speech model tested.
+- **"Mic testing one two three" stays "mic".** Speech models often write "Mike"
+  there. People named Mike keep their name.
+- **AI cleanup works again after you change only its style.** It needed Qwen 3.5
+  2B even when S1-mini, which follows the style, was installed.
+- **Cleanup keeps a name beside the same word**, as in "will Will be there", and
+  keeps "grace period". It turns down an answer with a name nobody said, and
+  corrects "Monday no wait Tuesday" without a pause.
 - **History shows its search field on iPhone and iPad.** It was hidden until you
   pulled the list down.
 - **Stop works while Read Aloud still gets ready on Android.** A tap on Stop
