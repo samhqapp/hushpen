@@ -1,0 +1,172 @@
+use super::*;
+
+fn head(text: &str) -> Head {
+    read_head(&mut text.as_bytes()).unwrap().0
+}
+
+#[test]
+fn agents_browser_credentials_and_routes() {
+    let a = Access {
+        port: 12345,
+        key: "test".into(),
+    };
+    let h = |method: &str, host: &str, auth: &str, extra: &str| {
+        head(&format!(
+            "{method} HTTP/1.1\r\nHost: {host}\r\nAuthorization: {auth}\r\n{extra}\r\n"
+        ))
+    };
+    let host = "127.0.0.1:12345";
+    let get = "GET /health";
+    let auth = "Bearer test";
+    assert_eq!(authorize(&h(get, host, auth, ""), &a), Ok("health"));
+    for extra in [
+        "Origin: null\r\n",
+        "Origin: local\r\n",
+        "Sec-Fetch-Site: same-origin\r\n",
+    ] {
+        assert_eq!(
+            authorize(&h(get, host, auth, extra), &a).unwrap_err().0,
+            403
+        );
+    }
+    for other in [
+        "localhost:12345",
+        "127.0.0.1",
+        "127.0.0.1:12346",
+        "example.invalid",
+    ] {
+        assert_eq!(authorize(&h(get, other, auth, ""), &a).unwrap_err().0, 403);
+    }
+    for invalid in ["", "Bearer wrong", "test"] {
+        assert_eq!(
+            authorize(&h(get, host, invalid, ""), &a).unwrap_err().0,
+            401
+        );
+    }
+    for route in [
+        "POST /settings",
+        "POST /v1/enable",
+        "DELETE /v1/history",
+        "OPTIONS /v1/clean",
+        "GET /v1/ask",
+    ] {
+        assert_eq!(authorize(&h(route, host, auth, ""), &a).unwrap_err().0, 404);
+    }
+    assert_eq!(
+        authorize(&h(get, host, auth, "Transfer-Encoding: chunked\r\n"), &a),
+        Err(BAD)
+    );
+    for name in ["Host", "Content-Length", "Authorization", "Content-Type"] {
+        let s = format!("GET / HTTP/1.1\r\n{name}: a\r\n{name}: b\r\n\r\n");
+        assert!(read_head(&mut s.as_bytes()).is_err());
+    }
+    let mut bytes = vec![];
+    send(&mut bytes, Err(BAD)).unwrap();
+    assert!(
+        !String::from_utf8(bytes)
+            .unwrap()
+            .to_lowercase()
+            .contains("access-control")
+    );
+}
+#[test]
+fn agents_inputs_are_bounded_and_never_paths() {
+    let check = |part, v: Value| parse(part, "application/json", &v.to_string().into_bytes());
+    for value in [
+        json!({"input":"a","speed":0}),
+        json!({"input":"a","speed":2.1}),
+        json!({"input":"a","model":"anything"}),
+        json!({"input":"a","voice":false}),
+        json!({"input":"a","response_format":"mp3"}),
+        json!({"input":"a","file":"/tmp/a"}),
+        json!({"path":"a"}),
+        json!({"input":""}),
+    ] {
+        assert!(check("speak", value).is_err())
+    }
+    for part in ["history", "ask", "clean"] {
+        assert!(check(part, json!({"input":"a","path":"a"})).is_err())
+    }
+    assert!(check("ask", json!({"input":"x".repeat(513)})).is_err());
+    assert!(check("clean", json!({"input":"x".repeat(MAX_TEXT+1)})).is_err());
+    assert!(matches!(
+        check(
+            "speak",
+            json!({"model":"speak","input":"hi","voice":"default","speed":1.5})
+        ),
+        Ok(Request::Speech(_, _, Some(1.5), false))
+    ));
+    assert!(matches!(
+        check("history", json!({"count":true})),
+        Ok(Request::History(None))
+    ));
+    let audio = |filename: &str| {
+        let data = format!(
+            "--abc\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n\r\naudio\r\n--abc--\r\n"
+        );
+        parse(
+            "transcribe",
+            "multipart/form-data; boundary=abc",
+            data.as_bytes(),
+        )
+    };
+    assert!(audio("test.wav").is_ok());
+    for path in ["../file.wav", "C:\\file.wav", "/tmp/file.wav"] {
+        assert!(audio(path).is_err())
+    }
+}
+
+#[test]
+fn agents_listener_permissions_rotation_and_shutdown() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = hushpen_store::settings::SettingsStore::open(temp.path()).unwrap();
+    let file = temp.path().join("agents.access");
+    let (tx, _rx) = futures::channel::mpsc::unbounded();
+    let config = file.clone();
+    let sender = tx.clone();
+    store.watch_agents(move |v| configure(v, &config, &sender));
+    assert!(status().is_err() && !file.exists());
+    let set = |key: &str, on: bool| store.set(&format!("agents.{key}"), json!(on)).unwrap();
+    set("enabled", true);
+    test().unwrap();
+    let old = Access::read(&file).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let closed = AtomicBool::new(false);
+    let req = head("POST /v1/clean HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n");
+    let run = |part| process(&req, part, &mut &b""[..], &tx, &closed, &old);
+    assert_eq!(run("ask").unwrap_err().0, 403);
+    assert_eq!(run("history").unwrap_err().0, 403);
+    for part in PARTS {
+        set(part, true);
+        assert_eq!(run(part), Err(TOO_BIG));
+        set(part, false);
+        assert_eq!(run(part).unwrap_err().0, 403);
+    }
+    set("clean", true);
+    let token = Arc::new(CancelToken::default());
+    lock(&SERVER).as_mut().unwrap().active = Some(token.clone());
+    assert_eq!(run("clean"), Err(WAIT));
+    rotate_key().unwrap();
+    assert!(token.is_cancelled());
+    assert!(key().unwrap() != old.key);
+    assert_eq!(run("clean"), Err(CANCEL));
+    test().unwrap();
+    for _ in 0..51 {
+        assert!(test_part("history").is_err())
+    }
+    let rows = recent();
+    assert_eq!(rows.len(), 50);
+    assert!(rows.iter().all(|r| r.part == "history" && !r.done));
+    set("enabled", false);
+    assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, old.port)).is_err());
+    set("enabled", true);
+    assert_eq!(Access::read(&file).unwrap().port, old.port);
+    set("enabled", false);
+}

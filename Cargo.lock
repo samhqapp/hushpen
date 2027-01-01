@@ -3850,6 +3850,7 @@ dependencies = [
  "base64 0.22.1",
  "embed-resource",
  "futures",
+ "getrandom 0.3.4",
  "gpui-kit",
  "gpui-pre-wgpu",
  "gpui-tray",

@@ -1,0 +1,310 @@
+//! Execute requests on the desktop's existing model workers.
+use super::*;
+use crate::{
+    ai_cleanup::{self, Attempt, Cleaner, HostCleaner},
+    controller::{Controller, Phase},
+    flow_bar::{self, FlowBar, SharedHost},
+    llm_host::LlmHost,
+    read_aloud::ReadAloud,
+    storage::Storage,
+    tts_host::VoiceModel,
+};
+use futures::StreamExt;
+use gpui_kit::{App, AppContext as _, Entity};
+use hushpen_core::{dictation::AppEvent, onboarding::KeyGate};
+use hushpen_engine::{EngineClient, ImportSpec, JobOutcome};
+use hushpen_speech::{SAMPLE_RATE, SpeechEvent, TextFormat, prepare, synthesize};
+use hushpen_store::history;
+use std::rc::Rc;
+
+pub struct Desktop {
+    pub(crate) storage: Rc<Storage>,
+    pub(crate) engine: EngineClient,
+    pub(crate) llm: Rc<LlmHost>,
+    pub(crate) read: Option<Entity<ReadAloud>>,
+    pub(crate) controller: Entity<Controller>,
+    pub(crate) bar: Entity<FlowBar>,
+    pub(crate) host: SharedHost,
+}
+type Job = Box<dyn FnOnce() -> Answer + Send>;
+impl Desktop {
+    pub(crate) fn attach(self, cx: &mut App) {
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        let file = self.storage.data.config_dir().join("agents.access");
+        self.storage
+            .settings
+            .watch_agents(move |values| configure(values, &file, &tx));
+        cx.on_app_quit(|_| {
+            *lock(&SERVER) = Err(OFF.into());
+            async {}
+        })
+        .detach();
+        cx.observe(&self.controller, |c, cx| {
+            let c = c.read(cx);
+            if c.phase().busy()
+                && !c.agent_listening()
+                && let Ok(server) = lock(&SERVER).as_mut()
+            {
+                server.cancel()
+            }
+        })
+        .detach();
+        cx.spawn(async move |cx| {
+            while let Some(Work {
+                request,
+                reply,
+                token,
+            }) = rx.next().await
+            {
+                let ask = matches!(request, Request::Speech(_, _, _, true));
+                let job = cx.update(|cx| self.job(request, token.clone(), cx));
+                let mut result = match job {
+                    Ok(job) => cx.background_executor().spawn(async move { job() }).await,
+                    Err(e) => Err(e),
+                };
+                if ask && result.is_ok() && !token.is_cancelled() {
+                    cx.update(|cx| {
+                        self.bar.update(cx, |bar, _| bar.agent_prompt = true);
+                        flow_bar::wake(cx);
+                    });
+                    cx.background_executor()
+                        .timer(Duration::from_millis(350))
+                        .await;
+                    result = cx.update(|cx| self.start_answer(&token, cx));
+                    if result.is_ok() {
+                        let start = Instant::now();
+                        loop {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(40))
+                                .await;
+                            if let Some(answer) = cx.update(|cx| {
+                                self.answer(
+                                    token.is_cancelled()
+                                        || start.elapsed() > Duration::from_secs(120),
+                                    cx,
+                                )
+                            }) {
+                                result = answer;
+                                break;
+                            }
+                        }
+                    }
+                    cx.update(|cx| {
+                        self.bar.update(cx, |bar, _| bar.agent_prompt = false);
+                        flow_bar::wake(cx);
+                    });
+                }
+                let _ = reply.send(result);
+            }
+        })
+        .detach()
+    }
+    fn visible(&self, cx: &App) -> bool {
+        self.bar.read(cx).is_visible()
+            && !self.bar.read(cx).painted_clear()
+            && self.host.borrow().window().is_some()
+    }
+    fn start_answer(&self, token: &CancelToken, cx: &mut App) -> Answer {
+        if token.is_cancelled() || !self.visible(cx) {
+            return Err((503, "The recording pill must be visible."));
+        }
+        self.controller.update(cx, |c, cx| {
+            if c.phase().busy()
+                || c.in_flight()
+                || !c.can_record(cx)
+                || c.gate() != KeyGate::Open
+                || c.no_microphone(cx)
+            {
+                return Err(WAIT);
+            }
+            c.agent_start = true;
+            let started = c.dispatch(AppEvent::FlowBarClick, cx);
+            c.agent_start = false;
+            if started.is_err() || !c.agent_listening() || c.phase() != Phase::Listening {
+                return Err(CANCEL);
+            }
+            Ok(vec![])
+        })
+    }
+    fn answer(&self, cancel: bool, cx: &mut App) -> Option<Answer> {
+        let visible = self.visible(cx);
+        self.controller.update(cx, |c, cx| {
+            if !c.agent_listening() {
+                c.agent_answer = None;
+                return Some(Err(CANCEL));
+            }
+            if cancel || (!visible && c.phase() == Phase::Listening) {
+                let _ = c.dispatch(AppEvent::Esc, cx);
+                c.agent_answer = None;
+                return Some(Err(CANCEL));
+            }
+            if c.phase().busy() {
+                return None;
+            }
+            Some(c.agent_answer.take().map_or(Err(CANCEL), text_answer))
+        })
+    }
+    fn job(&self, request: Request, token: Arc<CancelToken>, cx: &App) -> Result<Job, Error> {
+        let controller = self.controller.read(cx);
+        if token.is_cancelled()
+            || self.storage.moving.get()
+            || controller.phase().busy()
+            || controller.in_flight()
+        {
+            return Err(WAIT);
+        }
+        match request {
+            Request::Audio(bytes, ext, language) => {
+                let engine = self.engine.clone();
+                let folder = self.storage.data.root().join("cache");
+                Ok(Box::new(move || {
+                    fs::create_dir_all(&folder).map_err(|_| UNAVAILABLE)?;
+                    let mut file = tempfile::Builder::new()
+                        .suffix(&format!(".{ext}"))
+                        .tempfile_in(folder)
+                        .map_err(|_| UNAVAILABLE)?;
+                    file.write_all(&bytes).map_err(|_| UNAVAILABLE)?;
+                    if token.is_cancelled() {
+                        return Err(CANCEL);
+                    }
+                    let handle = engine.import(
+                        ImportSpec {
+                            path: file.path().into(),
+                            language,
+                            prompt: None,
+                            translate: false,
+                        },
+                        None,
+                    );
+                    let id = handle.id();
+                    token.on_cancel(move || engine.cancel(id));
+                    match handle.wait_timeout(Duration::from_secs(300)) {
+                        Some(JobOutcome::Done(done)) => text_answer(done.text.trim().into()),
+                        Some(JobOutcome::Cancelled) => Err(CANCEL),
+                        _ => Err(UNAVAILABLE),
+                    }
+                }))
+            }
+            Request::History(query) => {
+                let db = &self.storage.database;
+                let value = if let Some(query) = query {
+                    let page = history::page(db, &query, None, 20).map_err(|_| UNAVAILABLE)?;
+                    json!({"data":page.rows.into_iter().filter_map(|r|r.final_text.map(|text|json!({"text":text.chars().take(4096).collect::<String>(),"created_at":r.created_at}))).collect::<Vec<_>>()})
+                } else {
+                    json!({"count":history::count(db).map_err(|_|UNAVAILABLE)?})
+                };
+                Ok(Box::new(move || json_answer(value)))
+            }
+            Request::Clean(input) => {
+                let text = controller.rule_cleanup(&input);
+                let cleaner = HostCleaner::of(&self.llm, ai_cleanup::profile(&self.storage));
+                Ok(Box::new(move || {
+                    let Some(cleaner) = cleaner else {
+                        return text_answer(text);
+                    };
+                    cleaner
+                        .prepare(&token, &Default::default())
+                        .map_err(|_| UNAVAILABLE)?;
+                    match cleaner.clean(&text, &[], Duration::from_secs(90), &token) {
+                        Attempt::Done(text) => text_answer(text),
+                        _ => Err(UNAVAILABLE),
+                    }
+                }))
+            }
+            Request::Speech(input, voice, speed, ask) => {
+                let read = self.read.as_ref().ok_or(UNAVAILABLE)?.read(cx);
+                if read.playing() {
+                    return Err(WAIT);
+                }
+                let model = read.model();
+                let voice = if voice == "default" {
+                    read.spoken_voice()
+                } else if stock_voice(model, &voice) {
+                    voice
+                } else {
+                    return Err((400, "Unknown voice for the selected model."));
+                };
+                let speed = speed.unwrap_or_else(|| read.speed());
+                let engine = self.storage.voice_models.engine(model);
+                Ok(Box::new(move || {
+                    let text = prepare(&input, TextFormat::Plain).map_err(|_| BAD)?;
+                    let stream = synthesize(engine, text, Some(voice), speed);
+                    let mut samples = Vec::new();
+                    let start = Instant::now();
+                    loop {
+                        if token.is_cancelled() || start.elapsed() > Duration::from_secs(150) {
+                            stream.cancel();
+                            return Err(CANCEL);
+                        }
+                        match stream.events().recv_timeout(Duration::from_millis(50)) {
+                            Ok(SpeechEvent::Audio { samples: chunk, .. }) => {
+                                if samples.len() + chunk.len() > SAMPLE_RATE as usize * 300 {
+                                    stream.cancel();
+                                    return Err(TOO_BIG);
+                                }
+                                samples.extend(chunk)
+                            }
+                            Ok(SpeechEvent::Done) => break,
+                            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                            _ => return Err(UNAVAILABLE),
+                        }
+                    }
+                    if samples.is_empty() {
+                        return Err(UNAVAILABLE);
+                    }
+                    if ask {
+                        play(samples, &token)?;
+                        Ok(vec![])
+                    } else {
+                        wav(samples)
+                    }
+                }))
+            }
+        }
+    }
+}
+fn stock_voice(model: VoiceModel, id: &str) -> bool {
+    match model {
+        VoiceModel::Kokoro => hushpen_core::kokoro::find_voice(id).is_some(),
+        VoiceModel::Phonon => hushpen_core::phonon::find_voice(id).is_some(),
+        VoiceModel::NeuTts => hushpen_core::neutts::find_voice(id).is_some(),
+    }
+}
+pub(super) fn play(samples: Vec<f32>, token: &CancelToken) -> Result<(), Error> {
+    let mut player =
+        hushpen_audio::Player::from_samples(SAMPLE_RATE, samples).map_err(|_| UNAVAILABLE)?;
+    let start = Instant::now();
+    player.play();
+    while player.is_playing() {
+        if token.is_cancelled()
+            || start.elapsed() > Duration::from_millis(player.duration_ms() + 5000)
+        {
+            return Err(CANCEL);
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    if player.error().is_some() {
+        return Err((503, "Could not play speech."));
+    }
+    Ok(())
+}
+fn wav(samples: Vec<f32>) -> Answer {
+    let mut buf = io::Cursor::new(Vec::new());
+    let mut writer = hound::WavWriter::new(
+        &mut buf,
+        hound::WavSpec {
+            channels: 1,
+            sample_rate: SAMPLE_RATE,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )
+    .map_err(|_| UNAVAILABLE)?;
+    for sample in samples {
+        writer
+            .write_sample((sample.clamp(-1., 1.) * 32767.) as i16)
+            .map_err(|_| UNAVAILABLE)?;
+    }
+    writer.finalize().map_err(|_| UNAVAILABLE)?;
+    Ok(buf.into_inner())
+}

@@ -106,6 +106,7 @@ struct Work {
 }
 
 pub struct FlowBar {
+    pub(crate) agent_prompt: bool,
     storage: Rc<Storage>,
     controller: Entity<Controller>,
     mic: Entity<Mic>,
@@ -158,6 +159,7 @@ pub struct FlowBar {
 impl FlowBar {
     pub fn new(storage: Rc<Storage>, controller: Entity<Controller>, mic: Entity<Mic>) -> Self {
         Self {
+            agent_prompt: false,
             storage,
             controller,
             mic,
@@ -426,8 +428,11 @@ impl FlowBar {
 
         // Words that were saved, not typed, and a recorded call never stay unsaid.
         let must_say = matches!(state, BarState::Ask(ask) if ask != Ask::KeepNote);
-        let wanted = (self.flag("overlay.enabled", true) || must_say)
-            && (state != BarState::Idle || self.pressed || self.flag("overlay.idleVisible", false));
+        let wanted = self.agent_prompt
+            || (self.flag("overlay.enabled", true) || must_say)
+                && (state != BarState::Idle
+                    || self.pressed
+                    || self.flag("overlay.idleVisible", false));
         if wanted && was_idle && state != BarState::Idle && !self.pressed {
             self.screen = screen;
         }

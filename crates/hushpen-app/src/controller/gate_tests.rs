@@ -8,6 +8,31 @@ use hushpen_core::dictation::{AppEvent, State};
 use hushpen_core::onboarding::KeyGate;
 
 #[gpui_kit::test]
+fn agents_answer_is_private_and_does_not_capture_the_next_dictation(cx: &mut TestAppContext) {
+    let rig = rig(cx, &["base"], "base");
+    put_on_clipboard(cx, "unchanged");
+    say(&rig, outcome_text("test answer", "en"));
+    rig.controller.update(cx, |c, _| c.agent_start = true);
+    send_at(cx, &rig, 1_000, AppEvent::FlowBarClick).unwrap();
+    rig.controller.update(cx, |c, _| c.agent_start = false);
+    assert_eq!(machine_state(cx, &rig), State::Listening);
+    send_at(cx, &rig, 3_000, AppEvent::FlowBarClick).unwrap();
+    settle(cx, &rig);
+    assert_eq!(
+        rig.controller
+            .update(cx, |c, _| c.agent_answer.take())
+            .as_deref(),
+        Some("test answer")
+    );
+    assert_eq!(clipboard(cx).as_deref(), Some("unchanged"));
+    assert_eq!(history_rows(&rig), 0);
+    say(&rig, outcome_text("user words", "en"));
+    hold_run(cx, &rig, 6_000);
+    assert_eq!(history_rows(&rig), 1);
+    assert!(rig.controller.update(cx, |c, _| c.agent_answer.is_none()));
+}
+
+#[gpui_kit::test]
 fn a_closed_gate_refuses_every_start_and_opens_no_microphone(cx: &mut TestAppContext) {
     let rig = rig(cx, &["base"], "base");
     set_gate(cx, &rig, KeyGate::Closed);
