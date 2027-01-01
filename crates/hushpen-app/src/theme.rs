@@ -31,19 +31,20 @@ pub mod dark {
         CONTROL = 0xFFFFFF19, "dark-control";
         LABEL = 0xECECEEFF, "dark-label";
         LABEL_SECONDARY = 0xB1B1B5FF, "dark-label-secondary";
-        LABEL_TERTIARY = 0x8E8E93FF, "dark-label-tertiary";
+        LABEL_TERTIARY = 0x98989DFF, "dark-label-tertiary";
         SEPARATOR = 0xFFFFFF18, "dark-separator";
         ACCENT = 0x1B70E0FF, "dark-accent";
         SUCCESS = 0x55CC73FF, "dark-success";
         WARNING = 0xFFB13DFF, "dark-warning";
         ERROR = 0xFF857BFF, "dark-error";
-        SCRIM = 0x00000066, "dark-scrim";
+        SCRIM = 0x000000A6, "dark-scrim";
         SEGMENT = 0xFFFFFF2C, "dark-segment";
         MENU = 0x2D2D30FF, "dark-menu";
         SHADOW = 0x000000B3, "dark-shadow";
         CARD_EDGE = 0xFFFFFF0D, "dark-card-edge";
         CARD_TOP = 0xFFFFFF2B, "dark-card-top";
         MENU_EDGE = 0xFFFFFF26, "dark-menu-edge";
+        SHEET_EDGE = 0xFFFFFF33, "dark-sheet-edge";
         TRACK = 0xFFFFFF22, "dark-track";
         MAP_EMPTY = 0xFFFFFF10, "dark-map-empty";
         SWITCH_OFF = 0x6E6E73FF, "dark-switch-off";
@@ -54,6 +55,7 @@ pub mod dark {
         ACCENT_MARK = 0x0A84FFFF, "dark-accent-mark";
         ERROR_SIGN = 0xFF6157FF, "dark-error-sign";
         HOVER = 0xFFFFFF10, "dark-hover";
+        HOVER_ACCENT = 0x0000001F, "dark-hover-accent";
         FOCUS = 0xFFFFFF2E, "dark-focus";
         NAV_SELECTION = 0xFFFFFF1F, "dark-nav-selection";
         KEY_FACE = 0x545458FF, "dark-key-face";
@@ -643,6 +645,8 @@ pub struct Palette {
     pub line: Rgba,
     /// The stroke around an open menu.
     pub menu_edge: Rgba,
+    /// The stroke around a sheet.
+    pub sheet_edge: Rgba,
     /// The square behind the icon of a step or a model.
     pub tile: Rgba,
     /// The empty part of a slider and of a progress bar.
@@ -664,6 +668,8 @@ pub struct Palette {
     pub error_sign: Rgba,
     /// A row or a control under the pointer, and a control under a press or the keyboard.
     pub hover_fill: Rgba,
+    /// A blue button under the pointer. Its white words stay easy to read.
+    pub hover_accent: Rgba,
     pub focus_fill: Rgba,
     /// The row of the sidebar that is open.
     pub nav_selection: Rgba,
@@ -701,6 +707,7 @@ impl Palette {
                     card_top: None,
                     line: rgba($set::SEPARATOR),
                     menu_edge: rgba($set::SEPARATOR),
+                    sheet_edge: rgba($set::SEPARATOR),
                     tile: rgba($set::CONTROL),
                     track: rgba($set::CONTROL),
                     map_empty: rgba($set::CONTROL),
@@ -712,6 +719,7 @@ impl Palette {
                     accent_mark: rgba($set::ACCENT),
                     error_sign: rgba($set::ERROR),
                     hover_fill: faded(rgba($set::SELECTION), 0.6),
+                    hover_accent: faded(rgba($set::SELECTION), 0.6),
                     focus_fill: faded(rgba($set::CONTROL), 2.0),
                     nav_selection: rgba($set::SELECTION),
                     key_face: rgba($set::SEGMENT),
@@ -724,6 +732,7 @@ impl Palette {
                 card_edge: rgba(dark::CARD_EDGE),
                 card_top: Some(rgba(dark::CARD_TOP)),
                 menu_edge: rgba(dark::MENU_EDGE),
+                sheet_edge: rgba(dark::SHEET_EDGE),
                 track: rgba(dark::TRACK),
                 map_empty: rgba(dark::MAP_EMPTY),
                 dot_empty: rgba(dark::TRACK),
@@ -735,6 +744,7 @@ impl Palette {
                 accent_mark: rgba(dark::ACCENT_MARK),
                 error_sign: rgba(dark::ERROR_SIGN),
                 hover_fill: rgba(dark::HOVER),
+                hover_accent: rgba(dark::HOVER_ACCENT),
                 focus_fill: rgba(dark::FOCUS),
                 nav_selection: rgba(dark::NAV_SELECTION),
                 key_face: rgba(dark::KEY_FACE),
@@ -742,6 +752,19 @@ impl Palette {
                 ..palette!(dark)
             },
             Appearance::Light => palette!(light),
+        }
+    }
+
+    /// The palette for what a row shows: on a selected one the secondary words and a switch that
+    /// is off are lighter.
+    pub fn in_row(self, selected: bool) -> Self {
+        if !selected {
+            return self;
+        }
+        Self {
+            label_secondary: self.label_selected,
+            switch_off: self.connector,
+            ..self
         }
     }
 
@@ -1030,6 +1053,7 @@ mod tests {
             (palette.card_edge, palette.separator),
             (palette.line, palette.separator),
             (palette.menu_edge, palette.separator),
+            (palette.sheet_edge, palette.separator),
             (palette.dot_empty, palette.separator),
             (palette.tile, palette.control),
             (palette.track, palette.control),
@@ -1041,6 +1065,7 @@ mod tests {
             (palette.accent_mark, palette.accent),
             (palette.error_sign, palette.error),
             (palette.hover(), faded(palette.selection, 0.6)),
+            (palette.hover_accent, palette.hover()),
             (palette.focus(), faded(palette.control, 2.0)),
             (palette.nav_selection, palette.selection),
             (palette.label_selected, palette.label_secondary),
@@ -1098,7 +1123,20 @@ mod tests {
                 7.0,
             ),
             ("a link on a card", p.accent_text, p.group, 4.5),
+            ("quiet words on a menu", p.label_tertiary, p.menu, 4.5),
+            (
+                "words of the recorder",
+                p.label_selected,
+                on(p.focus(), p.group),
+                4.5,
+            ),
             ("white words on blue", p.on_accent, p.accent, 4.5),
+            (
+                "white words on blue under the pointer",
+                p.on_accent,
+                on(p.hover_accent, p.accent),
+                4.5,
+            ),
             ("green words", p.success, p.group, 4.5),
             ("orange sign", p.warning, p.group, 4.5),
             ("red words", p.error, p.group, 4.5),

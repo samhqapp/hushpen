@@ -360,7 +360,9 @@ fn shortcut_row(
         // A key the system keeps from Hushpen is still the key, so only a switch dims it.
         .text_color(if !usable && !keys {
             palette.label_tertiary
-        } else if row.recording || !row.on {
+        } else if row.recording {
+            palette.label_selected
+        } else if !row.on {
             palette.label_secondary
         } else {
             palette.label

@@ -424,7 +424,7 @@ fn recent_row(
         .size(px(RECENT_PLAY))
         .rounded(px(radius::FULL))
         .bg(palette.accent)
-        .child(ui::hover_fill(&play, palette.hover(), radius::FULL))
+        .child(ui::hover_fill(&play, palette.hover_accent, radius::FULL))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             press(window, cx)
@@ -660,7 +660,7 @@ fn play(
     let element = if enabled {
         let press = act(read, ReadAloud::toggle);
         element
-            .child(ui::hover_fill(&button, palette.hover(), radius::FULL))
+            .child(ui::hover_fill(&button, palette.hover_accent, radius::FULL))
             .cursor_pointer()
             .active(move |style| style.bg(pressed))
             .on_click(move |_, window, cx| press(window, cx))
@@ -961,6 +961,7 @@ fn voice_row(
     let Some([listen_focus, row_focus]) = me.focus.voices.get(at) else {
         return div().into_any_element();
     };
+    let palette = palette.in_row(line.chosen);
     let sounding = me.previewed_voice() == Some(line.id.as_str());
     let (row, listen) = (
         hook::indexed(SCOPE, "voice.row", at),

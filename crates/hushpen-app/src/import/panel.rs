@@ -588,7 +588,7 @@ fn item_row(
                 )
         }))
         .child(ui::named_lines(
-            palette,
+            palette.in_row(selected),
             hook::indexed("import", "name", index),
             line.name.clone(),
             Some((hook::indexed("import", "detail", index), line.detail)),

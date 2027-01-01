@@ -319,7 +319,7 @@ fn selected_view(scene: Scene) -> Option<View> {
         | Scene::HistoryRead
         | Scene::HistoryReadDetail
         | Scene::HistoryLearn => Some(View::History),
-        Scene::Home | Scene::HomeRecent | Scene::HomeEmpty => Some(View::Home),
+        Scene::Home | Scene::HomeRecent | Scene::HomeEmpty | Scene::HomeBlocked => Some(View::Home),
         Scene::Dictionary => Some(View::Dictionary),
         Scene::Notes | Scene::NotesEmpty | Scene::NoteDetail | Scene::MeetingDetail => {
             Some(View::History)

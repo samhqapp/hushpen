@@ -157,7 +157,11 @@ fn push_button<F: Fn(&mut Window, &mut App) + 'static>(
         Kind::Default => theme::faded(palette.accent, 0.7),
         Kind::Plain => palette.focus(),
     };
-    let hover = enabled.then(|| super::hover_fill(&id, palette.hover(), radius::BUTTON));
+    let under_pointer = match kind {
+        Kind::Default => palette.hover_accent,
+        Kind::Plain => palette.hover(),
+    };
+    let hover = enabled.then(|| super::hover_fill(&id, under_pointer, radius::BUTTON));
     let mut element = div()
         .id(id)
         .relative()

@@ -931,10 +931,10 @@ pub(super) fn slot(
     let text = offer.text();
     let main = best && offer == Offer::Get;
     // As the default button does it: a deeper accent under a press and the keyboard.
-    let pressed = if main {
-        theme::faded(palette.accent, 0.7)
+    let (pressed, under_pointer) = if main {
+        (theme::faded(palette.accent, 0.7), palette.hover_accent)
     } else {
-        palette.focus()
+        (palette.focus(), palette.hover())
     };
     let element = div()
         .id(id.clone())
@@ -991,7 +991,7 @@ pub(super) fn slot(
         let models = models.clone();
         let cancel = matches!(offer, Offer::Cancel { .. });
         element = element
-            .child(ui::hover_fill(&id, palette.hover(), radius::BUTTON))
+            .child(ui::hover_fill(&id, under_pointer, radius::BUTTON))
             .cursor_pointer()
             .active(move |style| style.bg(pressed))
             .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {

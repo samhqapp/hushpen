@@ -792,7 +792,7 @@ fn panel(
 }
 
 /// An option with its size at the right end and a line under both on what it can do. The chosen
-/// one has a soft blue fill.
+/// one has a soft blue fill in Light and the fill of a selected row in Dark.
 fn tall_option(
     palette: Palette,
     option: impl Styled + ParentElement + IntoElement,
@@ -801,6 +801,7 @@ fn tall_option(
     (bytes, about): (String, &'static str),
     selected: bool,
 ) -> AnyElement {
+    let palette = palette.in_row(selected);
     let muted = || {
         div()
             .text_token(HELP)
@@ -819,7 +820,11 @@ fn tall_option(
         .px(px(size::MENU_TALL_ROW_PADDING))
         .gap(px(space::SM));
     if selected {
-        option = option.bg(theme::faded(palette.accent, 0.1));
+        option = option.bg(if palette.appearance.is_dark() {
+            palette.selection
+        } else {
+            theme::faded(palette.accent, 0.1)
+        });
     }
     option
         .child(check)

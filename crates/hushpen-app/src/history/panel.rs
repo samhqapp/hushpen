@@ -872,16 +872,11 @@ fn entry_row(
                         .child(headline),
                 )
                 .child(
-                    ui::secondary(palette)
+                    ui::secondary(palette.in_row(filled))
                         .id(hook::indexed("history", "meta", index))
                         .test_support()
                         .aria_label(meta.clone())
                         .text_token(SMALL)
-                        .text_color(if filled {
-                            palette.label_selected
-                        } else {
-                            palette.label_secondary
-                        })
                         .font_features(tabular())
                         .child(meta),
                 ),

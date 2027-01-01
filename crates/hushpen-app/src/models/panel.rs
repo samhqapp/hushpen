@@ -591,11 +591,11 @@ impl Etch {
         let rgba = theme::rgba_of;
         if dark {
             Self {
-                light: rgba(0x3A3A3DFF),
-                shadow: rgba(0x121213FF),
-                plate: (rgba(0x2A2A2DFF), rgba(0x323235FF)),
+                light: rgba(0x4C4C50FF),
+                shadow: rgba(0x2A2A2DFF),
+                plate: (rgba(0x3A3A3DFF), rgba(0x414145FF)),
                 text,
-                engrave: (rgba(0x000000B3), -1.0),
+                engrave: (rgba(0x00000066), -1.0),
             }
         } else {
             Self {
