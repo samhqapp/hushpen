@@ -443,16 +443,12 @@ final class FlowUITests: XCTestCase {
         expectKeyboardOn()
     }
 
-    /// The rows are at the top while a part of the setup is missing, and under Advanced once all of it is done.
+    /// The rows are at the top while a part of the setup is missing, and far down the page once all of it is done.
     private func expectKeyboardOn() {
         let marks = ["Keyboard On", "Full Access Allowed"].map { state in
             phone.descendants(matching: .any).matching(NSPredicate(format: "label == %@", state)).firstMatch
         }
-        if !element("onboarding.keyboard", in: phone).waitForExistence(timeout: 5) {
-            let advanced = element("settings.advanced", in: phone)
-            scroll(to: advanced)
-            advanced.tap()
-        }
+        XCTAssertTrue(phone.navigationBars["Settings"].waitForExistence(timeout: 10))
         for mark in marks { scroll(to: mark) }
     }
 
