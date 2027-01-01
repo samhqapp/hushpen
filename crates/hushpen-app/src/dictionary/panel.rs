@@ -30,6 +30,18 @@ enum Action {
 
 pub fn render(dictionary: &Entity<Dictionary>, cx: &mut App) -> impl IntoElement + use<> {
     let palette = theme::palette(cx);
+    let words = ui::same_width(None, || words(palette, dictionary, cx));
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(space::XXXL))
+        .w_full()
+        .child(words)
+        .child(packs_section(palette, dictionary, cx))
+}
+
+/// The card with the form, the help, and the user's own words.
+fn words(palette: Palette, dictionary: &Entity<Dictionary>, cx: &App) -> AnyElement {
     let (rows, focus, message, editing, inputs, submit_focus, cancel_focus) = {
         let view = dictionary.read(cx);
         let rows: Vec<RowView> = view
@@ -166,17 +178,7 @@ pub fn render(dictionary: &Entity<Dictionary>, cx: &mut App) -> impl IntoElement
     for (index, (row, focus)) in rows.into_iter().zip(focus).enumerate() {
         group_rows.push(entry_row(palette, dictionary, index, row, focus, editing));
     }
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(space::XXXL))
-        .w_full()
-        .child(ui::group(
-            hook::id("dictionary", "list"),
-            palette,
-            group_rows,
-        ))
-        .child(packs_section(palette, dictionary, cx))
+    ui::group(hook::id("dictionary", "list"), palette, group_rows).into_any_element()
 }
 
 /// The packs section: a heading, one row for each pack with its Preview button and its switch,

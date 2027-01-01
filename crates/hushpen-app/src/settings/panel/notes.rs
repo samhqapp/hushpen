@@ -3,6 +3,7 @@
 use super::Page;
 use crate::meetings::{IGNORED_SETTING, MODE_SETTING};
 use crate::settings::{Settings, slots};
+use crate::ui;
 use gpui_kit::{AnyElement, App};
 use hushpen_core::meeting;
 
@@ -18,6 +19,9 @@ const MODES: [(&str, &str); 3] = [
     ("ask", "Ask first"),
     ("auto", "Automatically"),
 ];
+
+/// Wide enough for "Automatically".
+const SEGMENT: f32 = 92.0;
 
 /// The apps of the list. A call without a name has none to turn off.
 const APPS: [(meeting::App, &str); 7] = [
@@ -53,12 +57,10 @@ pub fn detect(page: &Page, cx: &mut App) -> AnyElement {
             Settings::set_note_detection,
         )
     });
-    let detail = "Start a dictation with these words to save it as a note. The text is then not \
-        typed.";
     page.menu(
         key,
         "Voice notes",
-        detail,
+        "Words that start a note",
         label(&DETECT, &stored, DETECT[1].1),
         slots::NOTES,
         menu,
@@ -78,23 +80,22 @@ fn calls_detail() -> &'static str {
 }
 
 pub fn meetings(page: &Page, cx: &mut App) -> AnyElement {
+    const TITLE: &str = "Record calls";
     let stored = page.settings.read(cx).stored_str(MODE_SETTING);
-    let menu = page.picker_open(MODE_SETTING, cx).then(|| {
-        page.options(
-            MODE_SETTING,
-            options(&MODES, &stored),
-            &page.options,
-            Settings::set_meetings,
-        )
-    });
-    page.menu(
-        MODE_SETTING,
-        "Record calls",
-        calls_detail(),
-        label(&MODES, &stored, MODES[1].1),
-        slots::MEETINGS,
-        menu,
-    )
+    let known = MODES.iter().find(|(key, _)| *key == stored);
+    let id = super::settings_id(MODE_SETTING);
+    let settings = page.settings.clone();
+    let control = ui::segmented(
+        page.palette,
+        id.clone(),
+        TITLE,
+        &MODES,
+        SEGMENT,
+        known.unwrap_or(&MODES[1]).0,
+        &page.focus[slots::MEETINGS],
+        move |key, _, cx| settings.update(cx, |me, cx| me.set_meetings(key, cx)),
+    );
+    page.stacked(format!("{id}.row").into(), TITLE, calls_detail(), control)
 }
 
 pub fn ignored(page: &Page, cx: &mut App) -> AnyElement {
@@ -127,7 +128,7 @@ pub fn ignored(page: &Page, cx: &mut App) -> AnyElement {
     page.menu(
         IGNORED_SETTING,
         "Never record calls in",
-        "Hushpen does not ask about calls in these apps.",
+        "Hushpen does not ask there",
         value,
         slots::MEETINGS_IGNORED,
         menu,

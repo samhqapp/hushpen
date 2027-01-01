@@ -290,7 +290,9 @@ pub fn render(devices: &Entity<Devices>, cx: &mut App) -> impl IntoElement {
             cx,
         ))
         .child(device_section(palette, devices, state, cx))
-        .child(cleanup_options(palette, devices, state, cx));
+        .child(ui::same_width(None, || {
+            cleanup_options(palette, devices, state, cx)
+        }));
     page.child(general)
         .child(dimmed(hook::id("devices", "dim"), live, below))
         .children(
@@ -684,7 +686,7 @@ fn device_section(
             hook::id("devices", "heading.devices"),
             "Your devices",
         ))
-        .child(
+        .child(ui::same_width(None, || {
             div()
                 .flex()
                 .items_center()
@@ -693,13 +695,13 @@ fn device_section(
                 .child(ui::button(
                     palette,
                     hook::id("devices", "add"),
-                    "Add Device…",
+                    "Add Device",
                     Kind::Plain,
                     Some(&state.focus.get(focus::ADD, cx)),
                     true,
                     add,
-                )),
-        );
+                ))
+        }));
     let mut rows = vec![this_computer_row(palette, devices, state, cx)];
     rows.extend(
         state
@@ -828,7 +830,7 @@ fn device_row(
             ui::button(
                 palette,
                 hook::id("devices", &key),
-                "Share…",
+                "Share",
                 Kind::Plain,
                 Some(&state.focus.get(&key, cx)),
                 state.settings.enabled && !state.busy,
@@ -1122,9 +1124,9 @@ fn row_menu(
             Action::Both => ("both", "Add to both"),
             Action::SetNoLocal(true) => ("disableLocal", "Disable models on this computer"),
             Action::SetNoLocal(false) => ("allowLocal", "Allow models on this computer"),
-            Action::Details => ("details", "Details…"),
-            Action::Share => ("share", "Share…"),
-            Action::Forget => ("forget", "Forget…"),
+            Action::Details => ("details", "Details"),
+            Action::Share => ("share", "Share"),
+            Action::Forget => ("forget", "Forget"),
             Action::Separator => {
                 menu = menu.separator();
                 continue;

@@ -68,7 +68,7 @@ select_model() {
 models_rendered() { $HC tree | jq -e 'any(.[]; .id | startswith("models.row."))' >/dev/null; }
 
 open_models() {
-  $HC click sidebar.models >/dev/null
+  hook_action open-view '{"view":"models"}' >/dev/null
   wait_until 5 view_is models
   # The tree follows the next frame: wait until the rows exist before a click targets one.
   wait_until 5 models_rendered
@@ -118,7 +118,7 @@ while [ $(($(now_ms) - started)) -lt 420000 ]; do
     $HC click sidebar.history >/dev/null
     wait_until 1 view_is history && h_ms=$(($(now_ms) - t0)) || h_ms=-1
     t0=$(now_ms)
-    $HC click sidebar.models >/dev/null
+    hook_action open-view '{"view":"models"}' >/dev/null
     wait_until 1 view_is models && m_ms=$(($(now_ms) - t0)) || m_ms=-1
     responsive="History ${h_ms} ms, Models ${m_ms} ms"
   fi

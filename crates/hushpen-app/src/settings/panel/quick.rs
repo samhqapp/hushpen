@@ -1,7 +1,7 @@
 //! Quick settings on Home: the settings people change most, one short row each. A row is the one
 //! its own page draws, so a change here is the same change there.
 
-use super::{Page, audio, cleanup, notice_of, open_devices, rows_of, settings_id};
+use super::{Look, Page, audio, cleanup, notice_of, open_devices, rows_of, settings_id};
 use crate::dictation::Dictation;
 use crate::settings::search::RowId;
 use crate::settings::{Settings, slots};
@@ -25,15 +25,19 @@ pub(crate) fn quick(
     cx: &mut App,
 ) -> AnyElement {
     let mut page = Page::new(settings, None, dictation, cx);
-    page.card = Some(width - 2.0 * size::ROW_PADDING - NAME_WIDTH);
-    let mut rows = rows_of(RowId::Language, &page, cx);
-    // The notice about a language the model lacks is in `attention`.
-    rows.truncate(1);
-    rows.extend(speech_model(&page, cx));
-    rows.push(cleanup::ai_cleanup(&page, cx));
-    rows.push(microphone(&page, cx));
-    rows.push(audio::sounds(&page, cx));
-    rows.push(audio::mute_output(&page, cx));
+    page.look = Look::Quick;
+    page.most = Some(width - 2.0 * size::ROW_PADDING - NAME_WIDTH);
+    let rows = ui::same_width(page.most, || {
+        let mut rows = rows_of(RowId::Language, &page, cx);
+        // The notice about a language the model lacks is in `attention`.
+        rows.truncate(1);
+        rows.extend(speech_model(&page, cx));
+        rows.push(cleanup::ai_cleanup(&page, cx));
+        rows.push(microphone(&page, cx));
+        rows.push(audio::sounds(&page, cx));
+        rows.push(audio::mute_output(&page, cx));
+        rows
+    });
     let mut card = ui::group_frame(settings_id("quick"), page.palette)
         .pb(px(ui::CARD_END))
         .child(ui::card_head(
@@ -86,12 +90,10 @@ pub(crate) fn attention(
 
 /// The downloaded speech models of this computer, or the page to go to when there is no choice.
 /// The notice of the dictation says what is missing.
-fn speech_model(page: &Page, cx: &mut App) -> Option<AnyElement> {
+pub(super) fn speech_model(page: &Page, cx: &mut App) -> Option<AnyElement> {
     const TITLE: &str = "Speech model";
     page.settings.read(cx).ai.as_ref()?;
-    let row = |button: AnyElement| {
-        ui::card_row(page.palette, settings_id("quick.model.row"), TITLE, button)
-    };
+    let row = |button: AnyElement| page.labeled(settings_id("quick.model.row"), TITLE, "", button);
     let Some(choices) = page.settings.read(cx).speech_choices(cx) else {
         return Some(row(open_devices(page, "quick.devices", slots::QUICK_MODEL)));
     };
@@ -119,7 +121,7 @@ fn speech_model(page: &Page, cx: &mut App) -> Option<AnyElement> {
                 let selected = id == current;
                 (id, name, selected)
             })
-            .chain([(MORE.to_owned(), "More in Models…".to_owned(), false)])
+            .chain([(MORE.to_owned(), "More in Models".to_owned(), false)])
             .collect();
         page.options("quick.model", options, &page.options, |me, id, cx| {
             if id == MORE {
@@ -135,11 +137,6 @@ fn speech_model(page: &Page, cx: &mut App) -> Option<AnyElement> {
 
 fn microphone(page: &Page, cx: &mut App) -> AnyElement {
     let mic = page.settings.read(cx).mic.clone();
-    let picker = crate::mic::panel::picker_at_most(&mic, true, page.card, cx);
-    ui::card_row(
-        page.palette,
-        settings_id("quick.mic.row"),
-        "Microphone",
-        picker,
-    )
+    let picker = crate::mic::panel::picker_at_most(&mic, true, page.most, cx);
+    page.labeled(settings_id("quick.mic.row"), "Microphone", "", picker)
 }

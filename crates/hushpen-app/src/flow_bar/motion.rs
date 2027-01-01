@@ -17,8 +17,8 @@ use gpui_kit::{Rgba, rgb};
 pub enum Mode {
     /// Every change shows at once. For the tests of what the bar shows.
     Instant,
-    /// Reduce Motion: nothing moves or scales. The content crossfades, and the size changes
-    /// while the pill is empty between the two.
+    /// Reduce Motion: nothing moves, scales or blurs. The bar fades in and out, its content
+    /// crossfades, and the size changes while the pill is empty between the two.
     Crossfade,
     Full,
 }
@@ -39,10 +39,9 @@ const MARK_FROM: f32 = 0.72;
 /// The wave folds, and the tick draws itself.
 const TICK_MS: f32 = MOVE_MS * 1.5;
 
-/// The bar comes and goes over this time: its opacity and a small scale, eased out.
-pub const PRESENCE_MS: f32 = 160.0;
-/// The scale of the bar as it starts to come, and as it is gone.
-pub const SCALE_FROM: f32 = 0.96;
+/// The bar comes out of a blur and goes back into one, in its place and at its size.
+const COME_MS: f32 = crate::motion::SLIDE.as_millis() as f32;
+const GO_MS: f32 = crate::motion::AWAY.as_millis() as f32;
 /// Reduce Motion: the old content fades out, then the new content fades in.
 const FADE_OUT_MS: f32 = 100.0;
 const FADE_IN_MS: f32 = 160.0;
@@ -64,6 +63,11 @@ pub fn ease_out(done: f32) -> f32 {
 pub fn smooth(done: f32) -> f32 {
     let t = done.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// How far [`smooth`] is when it shows `value`.
+fn smooth_at(value: f32) -> f32 {
+    0.5 - ((1.0 - 2.0 * value.clamp(0.0, 1.0)).asin() / 3.0).sin()
 }
 
 /// The cubic Bézier curve (.3, 0, .12, 1): it starts softly and takes a long, calm end.
@@ -371,8 +375,12 @@ impl Motion {
                     self.width = Ease::at(fade.hold.0);
                     self.height = Ease::at(fade.hold.1);
                 }
-                self.there = if shown { 1.0 } else { 0.0 };
-                self.leaving = !shown;
+                if mode == Mode::Instant {
+                    self.there = if shown { 1.0 } else { 0.0 };
+                    self.leaving = !shown;
+                } else {
+                    self.step_presence(shown, dt);
+                }
                 self.wave.copy_from_slice(wave);
             }
         }
@@ -381,10 +389,12 @@ impl Motion {
         props.frame = Some(self.size());
         let presence = self.presence();
         props.presence = presence;
-        props.scale = if mode == Mode::Full {
-            SCALE_FROM + (1.0 - SCALE_FROM) * presence
+        // The blur clears at an even pace while the opacity does most of its way early, so the
+        // bar is there at once and then comes into focus.
+        props.blur = if mode == Mode::Full {
+            crate::motion::HAZE * (1.0 - presence).sqrt()
         } else {
-            1.0
+            0.0
         };
         props.morph = self
             .morph
@@ -547,17 +557,16 @@ impl Motion {
             // The opacity goes on from where it is, on the curve of the new direction.
             let opacity = self.presence();
             self.there = if leaving {
-                opacity.cbrt()
+                smooth_at(opacity)
             } else {
                 1.0 - (1.0 - opacity).cbrt()
             };
             self.leaving = leaving;
         }
-        let step = dt * 1000.0 / PRESENCE_MS;
         self.there = if shown {
-            (self.there + step).min(1.0)
+            (self.there + dt * 1000.0 / COME_MS).min(1.0)
         } else {
-            (self.there - step).max(0.0)
+            (self.there - dt * 1000.0 / GO_MS).max(0.0)
         };
     }
 
@@ -612,7 +621,7 @@ impl Motion {
     /// The opacity of the whole bar: 0 when gone, 1 when fully shown.
     pub fn presence(&self) -> f32 {
         if self.leaving {
-            self.there.powi(3)
+            smooth(self.there)
         } else {
             ease_out(self.there)
         }

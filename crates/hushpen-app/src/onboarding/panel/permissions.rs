@@ -20,7 +20,7 @@ pub(super) fn view(
     ui::group(
         hook::id("onboarding", "permissions"),
         palette,
-        rows(palette, onboarding, "onboarding", "", cx),
+        rows(palette, onboarding, "onboarding", cx),
     )
 }
 
@@ -28,23 +28,14 @@ pub(crate) fn rows(
     palette: Palette,
     onboarding: &Entity<Onboarding>,
     scope: &'static str,
-    query: &str,
     cx: &mut App,
 ) -> Vec<AnyElement> {
     let me = onboarding.read(cx);
     let focus = me.permission_focus.clone();
     let checks = me.rows(cx);
-    let query = query.to_lowercase();
     checks
         .into_iter()
         .enumerate()
-        .filter(|(_, check)| {
-            query.split_whitespace().all(|word| {
-                "permissions capabilities access".contains(word)
-                    || check.title.to_lowercase().contains(word)
-                    || check.detail.to_lowercase().contains(word)
-            })
-        })
         .map(|(index, check)| {
             let key = check.id.key();
             let hint = check
@@ -61,7 +52,7 @@ pub(crate) fn rows(
                     .flex_col()
                     .child(line)
                     .child(
-                        ui::secondary(palette)
+                        help(palette, scope)
                             .id(hook::id(scope, &format!("permissions.hint.{key}")))
                             .test_support()
                             .px(px(size::ROW_PADDING))
@@ -73,6 +64,15 @@ pub(crate) fn rows(
             }
         })
         .collect()
+}
+
+/// Small text under a row. The help of Settings is never cut; the steps of setup keep one line.
+fn help(palette: Palette, scope: &str) -> gpui_kit::Div {
+    if scope == "settings" {
+        ui::help_text(palette)
+    } else {
+        ui::secondary(palette)
+    }
 }
 
 fn permission_row(
@@ -122,7 +122,7 @@ fn permission_row(
             .child(state_text)
             .into_any_element()
     };
-    let detail = ui::secondary(palette)
+    let detail = help(palette, scope)
         .id(hook::id(scope, &format!("permissions.detail.{key}")))
         .test_support()
         .child(row.detail);

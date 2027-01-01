@@ -258,6 +258,11 @@ pub mod size {
     pub const ROW_MIN_HEIGHT: f32 = 44.0;
     /// The space at the left and right of a row, and of the lines between rows.
     pub const ROW_PADDING: f32 = 20.0;
+    /// A row on a page of Settings: its least height, the space above and below its text, and the
+    /// space between the name and its one line of help.
+    pub const SETTING_ROW_HEIGHT: f32 = 62.0;
+    pub const SETTING_ROW_PADDING: f32 = 14.0;
+    pub const SETTING_HELP_GAP: f32 = 3.0;
     /// A row of a card with a title, such as Quick settings, and the space between two cards.
     pub const CARD_ROW_HEIGHT: f32 = 40.0;
     pub const CARD_GAP: f32 = 18.0;
@@ -293,6 +298,13 @@ pub mod size {
     pub const MENU_MAX_WIDTH: f32 = 320.0;
     pub const MENU_ROW_HEIGHT: f32 = 24.0;
     pub const MENU_PADDING: f32 = 4.0;
+    /// An option that says what it is for: its name and size, one line under them, and the space
+    /// around both. Its menu has more room at the edges, and a gap between the options.
+    pub const MENU_TALL_ROW_HEIGHT: f32 = 54.0;
+    pub const MENU_TALL_ROW_PADDING: f32 = 10.0;
+    pub const MENU_TALL_ROW_GAP: f32 = 2.0;
+    pub const MENU_TALL_PADDING: f32 = 6.0;
+    pub const MENU_TALL_MAX_WIDTH: f32 = 360.0;
     /// The most options a menu shows at once; past them its list scrolls. The list is whole
     /// options high, so none shows cut while the menu is at rest.
     pub const MENU_OPTIONS_SHOWN: usize = 8;
@@ -463,6 +475,12 @@ pub const SECONDARY: TextToken = TextToken {
     size: 12.0,
     weight: 400.0,
     line_height: 1.3,
+};
+/// The one line of help under a name on the pages of Settings: 17 px high.
+pub const HELP: TextToken = TextToken {
+    size: 12.5,
+    weight: 400.0,
+    line_height: 1.36,
 };
 /// The second line of a dense list. No text of the app is smaller.
 pub const SMALL: TextToken = TextToken {
@@ -974,6 +992,8 @@ mod tests {
             ("body", BODY),
             ("button", BUTTON),
             ("secondary", SECONDARY),
+            ("reader", READER),
+            ("help", HELP),
             ("small", SMALL),
         ] {
             let block: Vec<&str> = design
@@ -992,7 +1012,7 @@ mod tests {
         }
         assert_eq!(
             design.matches("fontSize:").count(),
-            6,
+            10,
             "DESIGN.md has a type the theme lacks"
         );
     }
@@ -1008,6 +1028,14 @@ mod tests {
         assert_eq!(size_of("sidebar-icon", "size"), size::NAV_ICON);
         assert_eq!(size_of("row", "minHeight"), size::ROW_MIN_HEIGHT);
         assert_eq!(size_of("row", "padding"), size::ROW_PADDING);
+        let setting = |field| size_of("setting-row", field);
+        assert_eq!(setting("minHeight"), size::SETTING_ROW_HEIGHT);
+        assert_eq!(setting("padding"), size::SETTING_ROW_PADDING);
+        assert_eq!(setting("gap"), size::SETTING_HELP_GAP);
+        assert_eq!(
+            size_of("menu-tall-row", "height"),
+            size::MENU_TALL_ROW_HEIGHT
+        );
         assert_eq!(size_of("button", "height"), size::BUTTON_HEIGHT);
         assert_eq!(size_of("button", "padding"), size::BUTTON_PADDING);
         assert_eq!(size_of("traffic-light-close", "size"), size::TRAFFIC_LIGHT);

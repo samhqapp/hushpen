@@ -31,21 +31,18 @@ impl View {
         View::About,
     ];
 
-    /// The rows of the main sidebar. Manual has none: it opens from the Transcribe and Read aloud
-    /// tabs on Home, and its title stays Home. Notes has none: a meeting opens from History. About
-    /// is the last row of the Settings sidebar.
-    pub const SIDEBAR: [View; 6] = [
-        View::Home,
-        View::History,
-        View::Dictionary,
-        View::Models,
-        View::Devices,
-        View::Settings,
-    ];
+    /// The rows of the sidebar. Manual has none: it opens from the Transcribe and Read aloud
+    /// tabs on Home, and its title stays Home. Notes has none: a meeting opens from History.
+    /// Models, Devices and About open from Settings.
+    pub const SIDEBAR: [View; 4] = [View::Home, View::History, View::Dictionary, View::Settings];
 
-    /// Whether the view shows the Settings sidebar: the Settings pages, and About under them.
+    /// Whether the view is part of Settings: its own pages, and the three views that open from
+    /// them. The Settings row of the sidebar is lit for all of them.
     pub fn in_settings(self) -> bool {
-        matches!(self, View::Settings | View::About)
+        matches!(
+            self,
+            View::Models | View::Devices | View::Settings | View::About
+        )
     }
 
     /// Name shown in the sidebar and as the view title.
@@ -72,7 +69,7 @@ impl View {
             View::Notes => "Your notes and recorded calls",
             View::Dictionary => "Names and words Hushpen should know",
             View::Models => "What turns your speech into text",
-            View::Devices => "Where your speech and cleanup run",
+            View::Devices => "Other computers that do the work",
             View::Settings => "Every setting that matches",
             View::About => "The app and its version",
         }
@@ -146,12 +143,16 @@ mod tests {
     }
 
     #[test]
-    fn the_main_sidebar_has_history_and_leaves_about_to_settings() {
-        assert_eq!(View::SIDEBAR[..2], [View::Home, View::History]);
-        assert!(!View::SIDEBAR.contains(&View::About));
-        assert!(!View::SIDEBAR.contains(&View::Notes));
+    fn the_sidebar_has_four_rows_and_leaves_the_rest_to_settings() {
+        assert_eq!(
+            View::SIDEBAR,
+            [View::Home, View::History, View::Dictionary, View::Settings]
+        );
         let in_settings: Vec<_> = View::ALL.into_iter().filter(|v| v.in_settings()).collect();
-        assert_eq!(in_settings, [View::Settings, View::About]);
+        assert_eq!(
+            in_settings,
+            [View::Models, View::Devices, View::Settings, View::About]
+        );
     }
 
     #[test]

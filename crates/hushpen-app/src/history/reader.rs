@@ -413,29 +413,33 @@ fn buttons(
         )
         .into_any_element()
     };
-    let export = ui::button(
-        palette,
-        hook::id("history", "export"),
-        "Export",
-        Kind::Plain,
-        Some(&focus.export),
-        // While rows are being chosen, the bar above the list exports them.
-        !view.selecting(),
-        act(history, &row.id, |history, _, cx| {
-            history.toggle_export_menu(cx);
-        }),
-    );
-    let delete = ui::button(
-        palette,
-        hook::id("history", "delete"),
-        "Delete",
-        Kind::Plain,
-        Some(&focus.delete),
-        true,
-        act(history, &row.id, |history, id, cx| {
-            let _ = history.delete(Some(id), cx);
-        }),
-    );
+    // The other three have a width of their own, so all five stay on one line.
+    let (export, delete) = ui::same_width(None, || {
+        let export = ui::button(
+            palette,
+            hook::id("history", "export"),
+            "Export",
+            Kind::Plain,
+            Some(&focus.export),
+            // While rows are being chosen, the bar above the list exports them.
+            !view.selecting(),
+            act(history, &row.id, |history, _, cx| {
+                history.toggle_export_menu(cx);
+            }),
+        );
+        let delete = ui::button(
+            palette,
+            hook::id("history", "delete"),
+            "Delete",
+            Kind::Plain,
+            Some(&focus.delete),
+            true,
+            act(history, &row.id, |history, id, cx| {
+                let _ = history.delete(Some(id), cx);
+            }),
+        );
+        (export, delete)
+    });
     div()
         .id(hook::id("history", "actions"))
         .test_support()

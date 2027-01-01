@@ -270,13 +270,15 @@ fn notice_buttons(palette: Palette, models: &Entity<Models>, retry: bool) -> Any
             move |_, cx| models.update(cx, press),
         )
     };
-    div()
-        .flex_none()
-        .flex()
-        .gap(px(space::SM))
-        .children(retry.then(|| button("notice.retry", "Try Again", Models::retry_download)))
-        .child(button("notice.dismiss", "Dismiss", Models::dismiss_notice))
-        .into_any_element()
+    let buttons = ui::same_width(None, || {
+        div()
+            .flex_none()
+            .flex()
+            .gap(px(space::SM))
+            .children(retry.then(|| button("notice.retry", "Try Again", Models::retry_download)))
+            .child(button("notice.dismiss", "Dismiss", Models::dismiss_notice))
+    });
+    buttons.into_any_element()
 }
 
 /// The row over the list of a server: it reads the list, or it did not answer, with Try Again.

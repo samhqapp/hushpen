@@ -1,6 +1,6 @@
 //! The rows of the Shortcuts section of Settings: a row for each shortcut with, lightest to
 //! heaviest, a reset button, its recorder field, and its switch; the reason a shortcut was
-//! refused or does not run; how to free a shortcut that something else runs; and a row that
+//! refused or does not run; how to free a shortcut that something else runs; and the button that
 //! puts all of them back to their defaults.
 
 use super::Shortcuts;
@@ -34,23 +34,16 @@ struct Row {
     switch_focus: FocusHandle,
 }
 
+/// The name of a shortcut, and the help where the name does not say it all. The recorder field
+/// leaves it about 115 px on a page of two columns.
 fn text_of(slot: Slot) -> (&'static str, &'static str) {
     match slot {
-        Slot::Hold => ("Hold to dictate", "Hold this key while you speak."),
-        Slot::HandsFree => (
-            "Dictate without holding a key",
-            "Use the shortcut to start dictating. Use it again to stop.",
-        ),
-        Slot::PasteLast => ("Paste last transcript", "Pastes your last dictation again."),
-        Slot::Command => (
-            "Edit by voice",
-            "Hold the key and say what to change in the selected text.",
-        ),
-        Slot::ReadAloud => ("Read aloud", "Reads the selected text out loud."),
-        Slot::CleanSelection => (
-            "Clean up selection",
-            "Cleans up the selected text in place. Undo brings it back.",
-        ),
+        Slot::Hold => ("Hold to dictate", ""),
+        Slot::HandsFree => ("Dictate without holding a key", "Press again to stop"),
+        Slot::PasteLast => ("Paste last transcript", ""),
+        Slot::Command => ("Edit by voice", "Say what to change"),
+        Slot::ReadAloud => ("Read aloud", ""),
+        Slot::CleanSelection => ("Clean up selection", "Undo brings it back"),
     }
 }
 
@@ -72,9 +65,25 @@ pub fn keys_off_row(
     ))
 }
 
+/// How the rows look on the page that shows them.
+#[derive(Debug, Clone, Copy)]
+pub struct Look {
+    /// How wide the recorder field is.
+    pub field: f32,
+    /// Whether the help of a shortcut shows under its name.
+    pub help: bool,
+    /// The card has little room, as in two columns, so long keys take a second line.
+    pub narrow: bool,
+}
+
 /// The row of one shortcut with its recorder field, and the reason under it when the last
 /// shortcut recorded for it was refused.
-pub fn slot_rows(shortcuts: &Entity<Shortcuts>, slot: Slot, cx: &mut App) -> Vec<AnyElement> {
+pub fn slot_rows(
+    shortcuts: &Entity<Shortcuts>,
+    slot: Slot,
+    look: Look,
+    cx: &mut App,
+) -> Vec<AnyElement> {
     let palette = theme::palette(cx);
     let row = {
         let me = shortcuts.read(cx);
@@ -90,7 +99,7 @@ pub fn slot_rows(shortcuts: &Entity<Shortcuts>, slot: Slot, cx: &mut App) -> Vec
         let built_in = me.value(Slot::HandsFree).combo().is_none();
         let detail = match slot {
             Slot::Hold if !me.is_on(slot) && me.is_on(Slot::HandsFree) && built_in => {
-                "Off. Pressing twice still dictates. Turn it on to change it.".to_owned()
+                "Pressing twice works".to_owned()
             }
             _ => detail.to_owned(),
         };
@@ -114,7 +123,7 @@ pub fn slot_rows(shortcuts: &Entity<Shortcuts>, slot: Slot, cx: &mut App) -> Vec
         }
     };
     let (error, steps) = (row.error.clone(), row.steps.clone());
-    let mut rows = vec![shortcut_row(palette, shortcuts, row)];
+    let mut rows = vec![shortcut_row(palette, shortcuts, row, look)];
     if let Some(message) = error {
         rows.push(ui::notice_row(
             palette,
@@ -153,8 +162,8 @@ pub fn slot_rows(shortcuts: &Entity<Shortcuts>, slot: Slot, cx: &mut App) -> Vec
     rows
 }
 
-/// The row that puts every shortcut back to its default and turns it on.
-pub fn reset_row(shortcuts: &Entity<Shortcuts>, cx: &mut App) -> AnyElement {
+/// The button that puts every shortcut back to its default and turns it on.
+pub fn reset_button(shortcuts: &Entity<Shortcuts>, cx: &App) -> AnyElement {
     let palette = theme::palette(cx);
     let reset_focus = shortcuts.read(cx).reset_focus.clone();
     let reset = {
@@ -167,24 +176,24 @@ pub fn reset_row(shortcuts: &Entity<Shortcuts>, cx: &mut App) -> AnyElement {
             });
         }
     };
-    ui::labeled_row(
+    ui::button(
         palette,
-        hook::id("settings", "shortcut.reset.row"),
-        "Default shortcuts",
-        None,
-        ui::button(
-            palette,
-            hook::id("settings", "shortcut.reset"),
-            "Reset to default",
-            Kind::Plain,
-            Some(&reset_focus),
-            true,
-            reset,
-        ),
+        hook::id("settings", "shortcut.reset"),
+        "Reset to default",
+        Kind::Plain,
+        Some(&reset_focus),
+        true,
+        reset,
     )
+    .into_any_element()
 }
 
-fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> AnyElement {
+fn shortcut_row(
+    palette: Palette,
+    shortcuts: &Entity<Shortcuts>,
+    row: Row,
+    look: Look,
+) -> AnyElement {
     let key = row.slot.key();
     let toggle = {
         let shortcuts = shortcuts.clone();
@@ -213,9 +222,14 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
         .flex()
         .items_center()
         .justify_center()
-        .w(px(size::FIELD_WIDTH))
-        .h(px(size::BUTTON_HEIGHT))
-        .px(px(size::BUTTON_PADDING))
+        .w(px(look.field))
+        .min_h(px(size::BUTTON_HEIGHT))
+        .py(px(space::XXS))
+        .px(px(if look.narrow {
+            space::SM
+        } else {
+            size::BUTTON_PADDING
+        }))
         .rounded(px(radius::BUTTON))
         // While it waits for keys the recorder keeps the focus fill (D-32: no rings).
         .bg(if row.recording {
@@ -235,10 +249,17 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
     let mut shown = div()
         .id(hook::id("settings", &format!("shortcut.{key}.text")))
         .test_support()
-        .min_w_0()
-        .truncate_tight()
-        .child(row.shown.clone());
-    if !row.recording {
+        .min_w_0();
+    shown = if look.narrow {
+        // "Right Alt ×2 or Right Alt+Space" breaks between the two shortcuts, not inside one.
+        shown
+            .text_center()
+            .line_height(px(size::BUTTON_HEIGHT - 2.0 * space::XS))
+            .child(row.shown.replace(" or ", " or\n"))
+    } else {
+        shown.truncate_tight().child(row.shown.clone())
+    };
+    if !row.recording && !look.narrow {
         shown = ui::tooltip_if_cut(shown, row.shown.clone());
     }
     if usable {
@@ -295,17 +316,14 @@ fn shortcut_row(palette: Palette, shortcuts: &Entity<Shortcuts>, row: Row) -> An
             },
         )
     };
-    ui::labeled_row(
-        palette,
-        hook::id("settings", &format!("shortcut.row.{key}")),
-        row.title,
-        Some(row.detail),
-        div()
-            .flex()
-            .items_center()
-            .gap(px(space::SM))
-            .child(reset)
-            .child(ui::announced(field.child(shown), !usable))
-            .child(switch),
-    )
+    let id = hook::id("settings", &format!("shortcut.row.{key}"));
+    let controls = div()
+        .flex()
+        .items_center()
+        .gap(px(space::SM))
+        .child(reset)
+        .child(ui::announced(field.child(shown), !usable))
+        .child(switch);
+    let detail = look.help.then_some(row.detail);
+    ui::labeled_row(palette, id, row.title, detail, controls)
 }

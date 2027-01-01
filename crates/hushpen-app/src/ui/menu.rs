@@ -10,7 +10,7 @@
 use super::controls::{menu_button, search_field};
 use super::{secondary, title};
 use crate::motion;
-use crate::theme::{self, BODY, Palette, StyledType, radius, size, space};
+use crate::theme::{self, BODY, HELP, Palette, StyledType, radius, size, space};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Popup;
@@ -34,6 +34,41 @@ type Choose = Rc<dyn Fn(&mut Window, &mut App)>;
 type CustomQuery = Box<dyn Fn(String, &mut Window, &mut App)>;
 type Keep = Rc<dyn Fn(&str) -> bool>;
 
+/// How high the options of a menu are, and how many of them show before the list scrolls.
+#[derive(Clone, Copy)]
+struct Sizes {
+    row: f32,
+    gap: f32,
+    padding: f32,
+    shown: usize,
+    /// The widest the menu gets.
+    most: f32,
+}
+
+impl Sizes {
+    const ONE_LINE: Self = Self {
+        row: size::MENU_ROW_HEIGHT,
+        gap: 0.0,
+        padding: size::MENU_PADDING,
+        shown: size::MENU_OPTIONS_SHOWN,
+        most: size::MENU_MAX_WIDTH,
+    };
+    /// About as high as the usual menu at its highest.
+    const TALL: Self = Self {
+        row: size::MENU_TALL_ROW_HEIGHT,
+        gap: size::MENU_TALL_ROW_GAP,
+        padding: size::MENU_TALL_PADDING,
+        shown: 4,
+        most: size::MENU_TALL_MAX_WIDTH,
+    };
+
+    /// The height of `options` with the gaps between them.
+    fn height(self, options: usize) -> f32 {
+        let options = options as f32;
+        options * self.row + (options - 1.0).max(0.0) * self.gap
+    }
+}
+
 /// One option of a menu.
 struct Choice {
     id: SharedString,
@@ -50,6 +85,8 @@ struct Choice {
     badge: Option<&'static str>,
     /// Whether a search query keeps the option, in place of a match on its label.
     keep: Option<Keep>,
+    /// The size at the right end, and the line under the label that says what the option can do.
+    about: Option<(String, &'static str)>,
 }
 
 /// The open menu of a pop-up button: the list box `list` and its options. `close` runs after a
@@ -166,8 +203,26 @@ impl Menu {
             rule: false,
             badge: None,
             keep: None,
+            about: None,
         });
         self
+    }
+
+    /// Says what each option is for: its size, and one line on what it can do. The options are
+    /// taller then, and the chosen one is blue.
+    pub fn about(mut self, about: Vec<(String, &'static str)>) -> Self {
+        for (choice, about) in self.choices.iter_mut().zip(about) {
+            choice.about = Some(about);
+        }
+        self
+    }
+
+    fn sizes(&self) -> Sizes {
+        if self.choices.iter().any(|choice| choice.about.is_some()) {
+            Sizes::TALL
+        } else {
+            Sizes::ONE_LINE
+        }
     }
 
     /// Colors the detail of the last option.
@@ -217,9 +272,7 @@ impl Menu {
     }
 
     fn searchable(&self) -> bool {
-        self.always_searchable
-            || self.custom.is_some()
-            || self.choices.len() > size::MENU_OPTIONS_SHOWN
+        self.always_searchable || self.custom.is_some() || self.choices.len() > self.sizes().shown
     }
 
     fn filtered(mut self, query: &str) -> Self {
@@ -494,8 +547,10 @@ impl RenderOnce for Host {
         if opening {
             // A menu opens with its chosen option in view. The list has not been measured yet,
             // so the offset comes from the fixed option height.
-            let hidden = (menu.chosen() + 1).saturating_sub(size::MENU_OPTIONS_SHOWN);
-            scroll.set_offset(point(px(0.0), -px(hidden as f32 * size::MENU_ROW_HEIGHT)));
+            let sizes = menu.sizes();
+            let hidden = (menu.chosen() + 1).saturating_sub(sizes.shown);
+            let above = hidden as f32 * (sizes.row + sizes.gap);
+            scroll.set_offset(point(px(0.0), -px(above)));
         }
         let inside = focus.is_focused(window)
             || search
@@ -635,6 +690,7 @@ fn panel(
     search: Option<Search>,
     fixed_width: Option<f32>,
 ) -> Div {
+    let sizes = menu.sizes();
     let Menu {
         actions,
         list,
@@ -702,8 +758,8 @@ fn panel(
     });
     div()
         .min_w(px(fixed_width.unwrap_or(min_width)))
-        .max_w(px(fixed_width.unwrap_or(size::MENU_MAX_WIDTH)))
-        .p(px(size::MENU_PADDING))
+        .max_w(px(fixed_width.unwrap_or(sizes.most)))
+        .p(px(sizes.padding))
         .rounded(px(radius::MENU))
         .border(theme::hairline())
         .border_color(palette.separator)
@@ -731,12 +787,53 @@ fn panel(
                 .role(Role::ListBox)
                 .flex()
                 .flex_col()
-                .max_h(px(size::MENU_LIST_MAX_HEIGHT))
+                .gap(px(sizes.gap))
+                .max_h(px(sizes.height(sizes.shown)))
                 .overflow_y_scroll()
                 .track_scroll(scroll)
                 .children(rows)
                 .child(super::edge_fade(scroll, palette.menu)),
         )
+}
+
+/// An option with its size at the right end and a line under both on what it can do. The chosen
+/// one has a soft blue fill.
+fn tall_option(
+    palette: Palette,
+    option: impl Styled + ParentElement + IntoElement,
+    check: impl IntoElement,
+    label: String,
+    (bytes, about): (String, &'static str),
+    selected: bool,
+) -> AnyElement {
+    let muted = || {
+        div()
+            .text_token(HELP)
+            .text_color(palette.label_secondary)
+            .whitespace_nowrap()
+    };
+    let first = div()
+        .flex()
+        .items_center()
+        .gap(px(space::SM))
+        .w_full()
+        .child(title(palette).flex_1().min_w_0().child(label))
+        .child(muted().flex_none().child(bytes));
+    let mut option = option
+        .h(px(size::MENU_TALL_ROW_HEIGHT))
+        .px(px(size::MENU_TALL_ROW_PADDING))
+        .gap(px(space::SM));
+    if selected {
+        option = option.bg(theme::faded(palette.accent, 0.1));
+    }
+    option
+        .child(check)
+        .child(
+            super::text_column()
+                .child(first)
+                .child(muted().truncate().child(about)),
+        )
+        .into_any_element()
 }
 
 /// The one disabled row of a menu whose search leaves no option. Its text lines up with the
@@ -777,6 +874,7 @@ fn option_row(
         rule: _,
         badge,
         keep: _,
+        about,
     } = choice;
     let status_id = SharedString::from(format!("{id}.status"));
     let id_badge = format!("{id}.badge");
@@ -790,17 +888,23 @@ fn option_row(
         .path(IconName::Check.path())
         .size(px(size::GLYPH))
         .flex_none()
-        .text_color(if selected {
+        .text_color(if selected && about.is_some() {
+            palette.accent
+        } else if selected {
             palette.label
         } else {
             transparent_black().into()
         });
+    let spoken = match &about {
+        Some((bytes, line)) => format!("{label}, {bytes}. {line}"),
+        None => label.clone(),
+    };
     let element = div()
         .id(id)
         .test_support()
         .track_focus(&focus)
         .role(Role::ListBoxOption)
-        .aria_label(label.clone())
+        .aria_label(spoken)
         .aria_selected(selected)
         .flex()
         .flex_none()
@@ -815,8 +919,11 @@ fn option_row(
         .cursor_pointer()
         .hover(move |style| style.bg(palette.hover()))
         .focus_visible(move |style| style.bg(palette.hover()))
-        .on_click(on_click)
-        .children((!actions).then_some(check));
+        .on_click(on_click);
+    let element = match about {
+        Some(about) => return tall_option(palette, element, check, label, about, selected),
+        None => element.children((!actions).then_some(check)),
+    };
     let badge =
         badge.map(|word| crate::models::panel::etched_badge(palette, id_badge.into(), word));
     match (detail, tone) {

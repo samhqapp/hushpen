@@ -149,7 +149,7 @@ pub fn render(import: &Entity<Import>, cx: &mut App) -> impl IntoElement + use<>
         ui::group(
             hook::id("import", "options"),
             palette,
-            option_rows(palette, import, &view),
+            ui::same_width(None, || option_rows(palette, import, &view)),
         ),
         Some((
             hook::id("import", "footer"),
@@ -432,7 +432,7 @@ fn queue(palette: Palette, import: &Entity<Import>, view: Snapshot) -> impl Into
             hook::id("import", "queue.heading"),
             "Queue",
         ))
-        .child(
+        .child(ui::same_width(None, || {
             div()
                 .flex()
                 .items_center()
@@ -454,8 +454,8 @@ fn queue(palette: Palette, import: &Entity<Import>, view: Snapshot) -> impl Into
                     Some(&view.clear_focus),
                     view.has_finished,
                     clear,
-                )),
-        );
+                ))
+        }));
     let mut rows = Vec::new();
     for (index, line) in view.lines.into_iter().enumerate() {
         let menu = (view.menu == Some(Menu::Export(line.id)))

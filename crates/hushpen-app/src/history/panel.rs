@@ -269,28 +269,30 @@ pub fn toolbar(history: &Entity<History>, cx: &App) -> [AnyElement; 2] {
     };
     let can_clear = view.total() > 0;
     let can_select = can_clear || !view.rows().is_empty() || view.selecting();
-    [
-        ui::button(
-            palette,
-            hook::id("history", "select"),
-            if view.selecting() { "Done" } else { "Select" },
-            Kind::Plain,
-            can_select.then_some(&view.focus.select),
-            can_select,
-            select,
-        )
-        .into_any_element(),
-        ui::button(
-            palette,
-            hook::id("history", "clear"),
-            "Clear all",
-            Kind::Plain,
-            can_clear.then_some(&view.focus.clear),
-            can_clear,
-            clear,
-        )
-        .into_any_element(),
-    ]
+    ui::same_width(None, || {
+        [
+            ui::button(
+                palette,
+                hook::id("history", "select"),
+                if view.selecting() { "Done" } else { "Select" },
+                Kind::Plain,
+                can_select.then_some(&view.focus.select),
+                can_select,
+                select,
+            )
+            .into_any_element(),
+            ui::button(
+                palette,
+                hook::id("history", "clear"),
+                "Clear all",
+                Kind::Plain,
+                can_clear.then_some(&view.focus.clear),
+                can_clear,
+                clear,
+            )
+            .into_any_element(),
+        ]
+    })
 }
 
 /// The page, which takes the whole height it gets.
@@ -350,7 +352,7 @@ fn notices(palette: Palette, history: &Entity<History>, cx: &App) -> Vec<AnyElem
     let view = history.read(cx);
     let mut rows = Vec::new();
     if view.selecting() {
-        rows.push(select_bar(palette, history, view));
+        rows.push(ui::same_width(None, || select_bar(palette, history, view)));
     }
     if let Some(notice) = view.notice() {
         rows.push(notice_row(
@@ -361,13 +363,15 @@ fn notices(palette: Palette, history: &Entity<History>, cx: &App) -> Vec<AnyElem
         ));
     }
     if view.confirming_clear() {
-        rows.push(confirm_row(
-            palette,
-            history,
-            view.total(),
-            &view.focus.clear_confirm,
-            &view.focus.clear_cancel,
-        ));
+        rows.push(ui::same_width(None, || {
+            confirm_row(
+                palette,
+                history,
+                view.total(),
+                &view.focus.clear_confirm,
+                &view.focus.clear_cancel,
+            )
+        }));
     }
     if view.can_undo() {
         rows.push(undo_row(palette, history, &view.focus.undo));
@@ -434,7 +438,7 @@ fn list(palette: Palette, history: &Entity<History>, cx: &App) -> AnyElement {
             .children(
                 view.strips(&row.id)
                     .iter()
-                    .map(|strip| strip_row(palette, history, strip)),
+                    .map(|strip| ui::same_width(None, || strip_row(palette, history, strip))),
             );
     }
     rows = rows.children(space_of(view.rows_height(drawn.end..view.rows().len())));

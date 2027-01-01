@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Where a token may be used: a file under `src`, the function that holds the use, the token.
-const ALLOWED: [(&str, &str, &str); 37] = [
+const ALLOWED: [(&str, &str, &str); 44] = [
     // The drop zone outlines in it while files are dragged over the window, as a drop target.
     ("import/panel.rs", "drop_zone", "accent"),
     // The default button fills with it; the plain button is a link and takes it for text.
@@ -69,7 +69,18 @@ const ALLOWED: [(&str, &str, &str); 37] = [
     ("home.rs", "recent_list", "accent"),
     ("home.rs", "recent_row", "success"),
     // The active Cleanup profile's check.
-    ("settings/panel/cleanup.rs", "prompt", "accent"),
+    ("settings/panel/cleanup.rs", "profile_line", "accent"),
+    // The chosen option of a menu whose options say what they can do: a soft fill and the check.
+    ("ui/menu.rs", "tall_option", "accent"),
+    ("ui/menu.rs", "option_row", "accent"),
+    // A step of the path in Settings that cannot work.
+    ("settings/panel/path.rs", "render", "error"),
+    ("settings/panel/path.rs", "tile", "error"),
+    // The caret in the small screen, and the text the example shows as the result.
+    ("settings/panel/screen.rs", "document", "accent"),
+    ("settings/panel/example.rs", "example", "accent"),
+    // The row a search opened, tinted for a moment.
+    ("settings/panel.rs", "flash", "accent"),
 ];
 
 const TOKENS: [&str; 4] = ["accent", "success", "warning", "error"];

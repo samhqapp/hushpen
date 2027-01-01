@@ -22,7 +22,7 @@ pub fn auto_install(page: &Page, cx: &mut App) -> AnyElement {
     page.toggle(
         "updates.autoInstall",
         "Install updates automatically",
-        "Downloads a new version for you. It starts after you restart.",
+        "A new version starts after you restart",
         on,
         slots::UPDATES_AUTO,
         Settings::toggle_auto_install,

@@ -107,16 +107,18 @@ pub fn banner(
         let updater = updater.clone();
         move |_: &mut gpui_kit::Window, cx: &mut App| updater.update(cx, |me, cx| me.dismiss(cx))
     };
-    let not_now = ui::button(
-        palette,
-        hook::id("update", "banner.dismiss"),
-        "Not now",
-        Kind::Plain,
-        Some(&focus[BANNER_DISMISS]),
-        true,
-        dismiss,
-    )
-    .into_any_element();
+    let not_now = || {
+        ui::button(
+            palette,
+            hook::id("update", "banner.dismiss"),
+            "Not now",
+            Kind::Plain,
+            Some(&focus[BANNER_DISMISS]),
+            true,
+            dismiss,
+        )
+        .into_any_element()
+    };
     let primary =
         |id: &'static str, label: &'static str, run: fn(&mut Updater, &mut Context<Updater>)| {
             let updater = updater.clone();
@@ -131,12 +133,12 @@ pub fn banner(
             )
             .into_any_element()
         };
-    let (title, detail, buttons) = match kind {
+    let (title, detail, buttons) = ui::same_width(None, || match kind {
         BannerKind::Install => (
             format!("Version {version} is available"),
             format!("You have version {current}."),
             vec![
-                not_now,
+                not_now(),
                 primary("banner.install", "Download and install", Updater::install),
             ],
         ),
@@ -144,7 +146,7 @@ pub fn banner(
             format!("Version {version} is available"),
             "Hushpen cannot update this install. Get it from the release page.".to_owned(),
             vec![
-                not_now,
+                not_now(),
                 primary("banner.notes", "Open release page", Updater::open_notes),
             ],
         ),
@@ -160,7 +162,7 @@ pub fn banner(
             format!("Version {version} is ready"),
             "Restart Hushpen to finish the update.".to_owned(),
             vec![
-                not_now,
+                not_now(),
                 primary(
                     "banner.restart",
                     "Restart to update",
@@ -168,7 +170,7 @@ pub fn banner(
                 ),
             ],
         ),
-    };
+    });
     let row = ui::labeled_row(
         palette,
         hook::id("update", "banner.row"),

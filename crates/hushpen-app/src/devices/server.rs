@@ -308,11 +308,7 @@ pub(super) fn keep_row(
             palette.label_secondary,
         ),
         (true, false, true) => (
-            format!(
-                "Could not load: {} free, it needs {}.",
-                gigabytes(free),
-                gigabytes(need)
-            ),
+            format!("Needs {}, only {} free", gigabytes(need), gigabytes(free)),
             palette.error,
         ),
         (true, false, false) => (
@@ -322,15 +318,18 @@ pub(super) fn keep_row(
     };
     let retry = (on && failed && !loading).then(|| {
         let (devices, id) = (devices.clone(), id.clone());
-        ui::button(
-            palette,
-            hook::id("devices", "keep.retry"),
-            "Try Again",
-            Kind::Plain,
-            Some(&state.focus.get("keep.retry", cx)),
-            true,
-            move |_, cx| devices.update(cx, |state, cx| state.retry_keep(&id, cx)),
-        )
+        // Beside the switch there is no room for the width of the menus under it.
+        ui::own_width(|| {
+            ui::button(
+                palette,
+                hook::id("devices", "keep.retry"),
+                "Try Again",
+                Kind::Plain,
+                Some(&state.focus.get("keep.retry", cx)),
+                true,
+                move |_, cx| devices.update(cx, |state, cx| state.retry_keep(&id, cx)),
+            )
+        })
         .into_any_element()
     });
     let switch = {
@@ -491,7 +490,7 @@ pub(super) fn run_on_section(
         });
         rows.push(ui::menu_row(
             palette,
-            "CPU threads a model uses on this server",
+            "CPU threads per model",
             ui::PopUp {
                 id: hook::id("devices", "threads"),
                 label: "Threads",
@@ -519,7 +518,7 @@ pub(super) fn kept_rows(palette: Palette, devices: &Entity<Devices>, cx: &App) -
             "rule",
             "When the model is not used",
             "Keep in memory",
-            "Stays loaded while the switch above is on",
+            "The switch above keeps it loaded",
         ),
         (
             "idleTime",

@@ -1,9 +1,10 @@
 //! Quick settings on Home, with the speech models of the controller rig.
 
 use super::{AiParts, Parts, Settings};
-use crate::controller::testkit::{PARAKEET_ID, Rig, SMALL_ID, rig, settle};
+use crate::controller::testkit::{PARAKEET_ID, Rig, SMALL_ID, click_scrolled, rig, settle};
 use crate::devices::tests::host;
 use crate::history::History;
+use crate::mic::MicEvent;
 use crate::shell::Shell;
 use crate::theme::{self, space};
 use crate::views::View;
@@ -12,6 +13,7 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext, WindowBounds,
     WindowOptions, px, size,
 };
+use hushpen_audio::InputDevice;
 use hushpen_core::os::Os;
 use hushpen_core::remote::THIS_COMPUTER;
 use hushpen_store::settings::RemoteSettings;
@@ -247,4 +249,114 @@ fn without_a_speech_model_home_opens_models(cx: &mut TestAppContext) {
     click(cx, &home, "settings.quick.models");
     let shown = home.shell.read_with(cx, |shell, _| shell.active());
     assert_eq!(shown, View::Models);
+}
+
+/// The things people change most, each from Home with real clicks. The new hold key is pressed,
+/// not clicked, so that one is in the tests of the shortcuts.
+#[gpui_kit::test]
+fn the_common_changes_take_three_clicks_at_most(cx: &mut TestAppContext) {
+    let home = home(cx, &[PARAKEET_ID, SMALL_ID]);
+    let mics = ["one", "two"].map(|id| InputDevice {
+        id: id.into(),
+        name: format!("Microphone {id}"),
+        is_default: id == "one",
+        ..InputDevice::default()
+    });
+    home.rig.mic.update(cx, |mic, cx| {
+        mic.handle(MicEvent::Devices(Ok(mics.to_vec())), cx)
+    });
+    // A press in the middle of the slider gives its first value again, so it starts elsewhere.
+    let quiet = json!(1.0);
+    home.rig
+        .storage
+        .settings
+        .set("audio.inputGain", quiet)
+        .unwrap();
+    const SETTINGS: &str = "sidebar.settings";
+    let mut tasks = vec![
+        (
+            vec!["settings.cleanup.ai"],
+            "cleanup.llm.enabled",
+            json!(true),
+        ),
+        (
+            vec!["settings.audio.sounds"],
+            "audio.cueSounds",
+            json!(false),
+        ),
+        (
+            vec!["home.mic.picker", "home.mic.device.2"],
+            "audio.inputDeviceId",
+            json!("two"),
+        ),
+        (
+            vec!["home.language", "home.language.option.en"],
+            "dictation.language",
+            json!("en"),
+        ),
+        (
+            vec![
+                "settings.quick.model",
+                "settings.quick.model.option.small-q5_1",
+            ],
+            "dictation.modelId",
+            json!(SMALL_ID),
+        ),
+        (
+            vec![SETTINGS, "settings.audio.inputGain"],
+            "audio.inputGain",
+            json!(1.5),
+        ),
+        (
+            vec![SETTINGS, "settings.general.bar.top"],
+            "overlay.position",
+            json!("top"),
+        ),
+        (
+            vec![
+                SETTINGS,
+                "settings.general.profile",
+                "settings.general.profile.option.email",
+            ],
+            "cleanup.profile",
+            json!("email"),
+        ),
+        (
+            vec![
+                SETTINGS,
+                "settings.path.cleanup",
+                "settings.cleanup.spokenPunctuation",
+            ],
+            "cleanup.spokenPunctuation",
+            json!(false),
+        ),
+    ];
+    let calls = hushpen_platform::meeting_probe::supported();
+    if calls {
+        let off = vec![SETTINGS, "settings.meetings.mode.off"];
+        tasks.push((off, "meetings.mode", json!("off")));
+    }
+    // The page and the field of the hold key.
+    let mut clicks = 2 + if calls { 0 } else { 2 };
+    for (steps, key, wanted) in tasks {
+        home.shell
+            .update(cx, |shell, cx| shell.select(View::Home, cx));
+        frame(cx, &home);
+        assert_ne!(home.rig.storage.settings.get(key), Some(wanted.clone()));
+        clicks += steps.len();
+        for id in steps {
+            if id.contains(".option.") || id.contains(".device.") {
+                click(cx, &home, id);
+            } else {
+                click_scrolled(cx, home.handle, id);
+            }
+        }
+        settle(cx, &home.rig);
+        assert_eq!(
+            home.rig.storage.settings.get(key),
+            Some(wanted),
+            "{key} after its clicks"
+        );
+    }
+    assert_eq!(clicks, 22, "for the eleven changes");
 }

@@ -19,6 +19,7 @@ const MICS: usize = 12;
 struct Home {
     rig: Rig,
     handle: AnyWindowHandle,
+    shell: gpui_kit::Entity<Shell>,
 }
 
 /// Home in a window, with `MICS` microphones; the first is the system default.
@@ -53,9 +54,9 @@ fn home(cx: &mut TestAppContext) -> Home {
         shell.attach_mic(rig.mic.clone(), cx);
         shell.attach_dictation(rig.dictation.clone(), cx);
     });
-    // The Microphone row leads Settings > Audio.
-    testkit::open_settings(cx, &rig, &shell, crate::settings::SettingsPage::Audio);
-    let home = Home { rig, handle };
+    // The Microphone row leads its page.
+    testkit::open_settings(cx, &rig, &shell, crate::settings::SettingsPage::Sound);
+    let home = Home { rig, handle, shell };
     act(cx, &home, |_, _| {});
     // Lets the content pane settle after the switch to Settings, so its rise does not mix with
     // the menu's drop.
@@ -297,7 +298,10 @@ fn a_press_outside_only_closes_the_menu(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_language_menu_floats_over_the_microphone_group(cx: &mut TestAppContext) {
     let home = home(cx);
-    click(cx, &home, "sidebar.settings.dictation");
+    home.shell.update(cx, |shell, cx| {
+        shell.open_settings(crate::settings::SettingsPage::Dictation, cx)
+    });
+    act(cx, &home, |_, _| {});
     click(cx, &home, "home.language");
     let list = bounds(cx, &home, "home.language.list");
     let dictation = bounds(cx, &home, "home.dictation");

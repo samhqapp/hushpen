@@ -170,7 +170,7 @@ grep -E 'JOB ' "$ENGINE_LOG" | tail -1 | grep -q 'model=small-q5_1' || failures+
 /harness/slot/app.sh restart >/dev/null
 wait_until 20 dict_is .state idle
 [ "$($HC state | jq -r '.models.models[] | select(.active) | .id')" = small-q5_1 ] || failures+="after a restart the active model is not small-q5_1; "
-$HC click sidebar.models >/dev/null
+hook_action open-view '{"view":"models"}' >/dev/null
 sleep 0.4
 shot mod010-restart
 check_failures "VAL-MOD-010 active model in use" "small-q5_1 loaded with UI pid $pid_before, dictation '$text', settings and restart keep small-q5_1" "$failures"
@@ -178,7 +178,7 @@ check_failures "VAL-MOD-010 active model in use" "small-q5_1 loaded with UI pid 
 echo "== VAL-HOME-007 no model: Home cannot start and points to Models"
 fresh
 sleep 0.5
-$HC click sidebar.settings >/dev/null
+show_dictation
 sleep 0.4
 shot 007-no-model
 $HC tree >"$RUN_OUT/007-tree.json"

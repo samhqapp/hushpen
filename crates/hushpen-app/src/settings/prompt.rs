@@ -51,8 +51,8 @@ pub struct SheetFocus {
 pub struct PromptSheet {
     /// Reviewing a different profile must not switch the next dictation to it.
     editing: Profile,
-    pub card_focus: Vec<(FocusHandle, FocusHandle, FocusHandle)>,
-    pub hovered: Option<Profile>,
+    /// One for each profile of the list, in its order.
+    pub card_focus: Vec<FocusHandle>,
     profiles: profile_actions::ProfileActions,
     /// Where the cleanup runs, read when the sheet opens.
     target: Option<Target>,
@@ -68,7 +68,6 @@ impl PromptSheet {
         let mut sheet = Self {
             editing: Profile::General,
             card_focus: Vec::new(),
-            hovered: None,
             profiles: profile_actions::ProfileActions::new(cx),
             target: None,
             text: None,
@@ -90,7 +89,7 @@ impl PromptSheet {
 
     fn add_card_focus(&mut self, profile: Profile, cx: &mut App) {
         let stop = |cx: &mut App| cx.focus_handle().tab_stop(true);
-        self.card_focus.push((stop(cx), stop(cx), stop(cx)));
+        self.card_focus.push(stop(cx));
         if let Profile::Custom(id) = profile {
             self.profiles.remove_focus.insert(id, stop(cx));
         }
@@ -354,47 +353,49 @@ pub fn render(
             ui::group(
                 id("controls"),
                 palette,
-                vec![
-                    control_row(
-                        palette,
-                        settings,
-                        me,
-                        STYLING,
-                        "Tone",
-                        "How formal the text reads.",
-                        controls.styling.label(),
-                        Styling::ALL.iter().map(|v| (v.key(), v.label())).collect(),
-                        controls.styling.key(),
-                        &me.prompt.focus.styling,
-                    ),
-                    control_row(
-                        palette,
-                        settings,
-                        me,
-                        STRUCTURE,
-                        "Format",
-                        "Lists put three or more items on their own lines.",
-                        controls.structure.label(),
-                        Structure::ALL
-                            .iter()
-                            .map(|v| (v.key(), v.label()))
-                            .collect(),
-                        controls.structure.key(),
-                        &me.prompt.focus.structure,
-                    ),
-                    control_row(
-                        palette,
-                        settings,
-                        me,
-                        CONTEXT,
-                        "Context",
-                        "Email keeps a greeting and a sign-off on their own lines.",
-                        controls.context.label(),
-                        Layout::ALL.iter().map(|v| (v.key(), v.label())).collect(),
-                        controls.context.key(),
-                        &me.prompt.focus.context,
-                    ),
-                ],
+                ui::same_width(None, || {
+                    vec![
+                        control_row(
+                            palette,
+                            settings,
+                            me,
+                            STYLING,
+                            "Tone",
+                            "How formal the text reads.",
+                            controls.styling.label(),
+                            Styling::ALL.iter().map(|v| (v.key(), v.label())).collect(),
+                            controls.styling.key(),
+                            &me.prompt.focus.styling,
+                        ),
+                        control_row(
+                            palette,
+                            settings,
+                            me,
+                            STRUCTURE,
+                            "Format",
+                            "Lists need three or more items.",
+                            controls.structure.label(),
+                            Structure::ALL
+                                .iter()
+                                .map(|v| (v.key(), v.label()))
+                                .collect(),
+                            controls.structure.key(),
+                            &me.prompt.focus.structure,
+                        ),
+                        control_row(
+                            palette,
+                            settings,
+                            me,
+                            CONTEXT,
+                            "Context",
+                            "Email sets greeting and sign-off apart.",
+                            controls.context.label(),
+                            Layout::ALL.iter().map(|v| (v.key(), v.label())).collect(),
+                            controls.context.key(),
+                            &me.prompt.focus.context,
+                        ),
+                    ]
+                }),
             )
             .into_any_element(),
         );
@@ -413,29 +414,31 @@ pub fn render(
             settings.update(cx, |me, cx| me.reset_prompt(window, cx));
         }
     };
-    let footer = div()
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap(px(space::SM))
-        .child(ui::button(
-            palette,
-            id("reset"),
-            "Reset to Default",
-            Kind::Plain,
-            Some(&me.prompt.focus.reset),
-            changed,
-            reset,
-        ))
-        .child(ui::button(
-            palette,
-            id("done"),
-            "Done",
-            Kind::Default,
-            Some(&me.prompt.focus.done),
-            true,
-            close,
-        ));
+    let footer = ui::same_width(None, || {
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(space::SM))
+            .child(ui::button(
+                palette,
+                id("reset"),
+                "Reset to Default",
+                Kind::Plain,
+                Some(&me.prompt.focus.reset),
+                changed,
+                reset,
+            ))
+            .child(ui::button(
+                palette,
+                id("done"),
+                "Done",
+                Kind::Default,
+                Some(&me.prompt.focus.done),
+                true,
+                close,
+            ))
+    });
     let sheet = ui::Sheet {
         id: id("sheet"),
         scrim: id("sheet.scrim"),
@@ -529,9 +532,7 @@ fn text_group(palette: Palette, me: &Settings, target: Target, cx: &App) -> AnyE
                     palette,
                     id("count"),
                     format!("{chars} of {PROMPT_MAX_CHARS} characters"),
-                    Some(
-                        "If the text is too long for the model, Hushpen uses basic cleanup.".into(),
-                    ),
+                    Some("Text too long for the model gets basic cleanup.".into()),
                     div(),
                 )
             });

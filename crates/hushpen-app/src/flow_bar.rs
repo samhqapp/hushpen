@@ -78,6 +78,10 @@ pub trait Host {
     /// native call for after the App is free.
     fn hide(&mut self, cx: &mut App) -> Option<Native>;
     fn window(&self) -> Option<AnyWindowHandle>;
+    /// Whether the window can be larger than the pill and keep the pill where it is.
+    fn has_room(&self) -> bool {
+        true
+    }
 }
 
 /// Native window work that [`run`] does after the App is free again.
@@ -147,6 +151,8 @@ pub struct FlowBar {
     native: WindowHandle,
     /// Device pixels per logical pixel, for the pointer. X11 only.
     scale: f32,
+    /// What [`Host::has_room`] says.
+    room: bool,
 }
 
 impl FlowBar {
@@ -181,6 +187,7 @@ impl FlowBar {
             drag_origin: None,
             native: WindowHandle::Other,
             scale: 1.0,
+            room: true,
         }
     }
 
@@ -462,7 +469,14 @@ impl FlowBar {
             Vec::new()
         };
         let goal_size = view::size_of(&target);
-        let props = self.motion.frame(now, target, wanted, &wave, mode);
+        let mut props = self.motion.frame(now, target, wanted, &wave, mode);
+        // A window that cannot be see-through has nothing to blur into: the pill only fades.
+        let composited = composited(cx);
+        if !composited {
+            props.blur = 0.0;
+        }
+        props.room = composited && self.room;
+        let around = view::margin(&props);
         let size = self.motion.size();
         if props != self.props {
             self.props = props;
@@ -492,8 +506,8 @@ impl FlowBar {
         self.origin = at;
         self.visible.then(|| {
             Bounds::new(
-                point(px(at.0), px(at.1)),
-                gpui_kit::size(px(size.0), px(size.1)),
+                point(px(at.0 - around), px(at.1 - around)),
+                gpui_kit::size(px(size.0 + 2.0 * around), px(size.1 + 2.0 * around)),
             )
         })
     }
@@ -800,11 +814,15 @@ impl FlowBar {
 impl Render for FlowBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.painted_clear = self.props.presence <= 0.0;
-        let composited = Os::current()
-            .capabilities(false, crate::theme::chrome::compositor(cx))
-            .overlay_translucent;
-        view::content(&self.props, Some(&cx.entity()), composited)
+        view::content(&self.props, Some(&cx.entity()), composited(cx))
     }
+}
+
+/// Whether the window of the bar can be see-through.
+fn composited(cx: &App) -> bool {
+    Os::current()
+        .capabilities(false, crate::theme::chrome::compositor(cx))
+        .overlay_translucent
 }
 
 /// Keeps `host` in step with `bar` for as long as the app runs. Returns the host, which the
@@ -911,7 +929,9 @@ fn drive(
     bar: &WeakEntity<FlowBar>,
 ) -> Option<(Option<Duration>, Option<Native>)> {
     let screen = driver.borrow().screen(cx);
+    let room = driver.borrow().has_room();
     let Ok((plan, fast, pressed)) = bar.update(cx, |bar, cx| {
+        bar.room = room;
         let plan = bar.tick(screen, cx);
         (
             plan,

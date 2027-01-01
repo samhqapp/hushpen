@@ -349,7 +349,7 @@ fn open_view(cx: &mut App, shell: &Entity<Shell>, args: &Value) -> Result<Value,
         let known: Vec<_> = View::ALL.iter().map(|view| view.key()).collect();
         format!("unknown view '{key}'; one of: {}", known.join(", "))
     })?;
-    // Settings takes an optional page, such as {"view": "settings", "page": "audio"}.
+    // Settings takes an optional page, such as {"view": "settings", "page": "sound"}.
     let page = match args.get("page").and_then(Value::as_str) {
         Some(key) if view == View::Settings => {
             Some(SettingsPage::from_key(key).ok_or_else(|| {
@@ -362,7 +362,7 @@ fn open_view(cx: &mut App, shell: &Entity<Shell>, args: &Value) -> Result<Value,
     };
     shell.update(cx, |shell, cx| match page {
         Some(page) => shell.open_settings(page, cx),
-        None => shell.select(view, cx),
+        None => shell.open(view, cx),
     });
     Ok(match page {
         Some(page) => json!({"view": view.key(), "page": page.key()}),
@@ -769,10 +769,6 @@ mod tests {
                 *view
             );
             assert_eq!(state(cx, &fixture)["view"], view.key());
-            if *view == View::Settings {
-                // Settings swaps the sidebar to its pages.
-                ask(cx, &fixture, Call::Click("sidebar.back".into())).unwrap();
-            }
         }
     }
 
@@ -940,7 +936,11 @@ mod tests {
         let Ok(Answer::Value(value)) = ask(cx, &fixture, deep) else {
             panic!("open-view with a page failed");
         };
-        assert_eq!(value, json!({"view": "settings", "page": "audio"}));
+        assert_eq!(
+            value,
+            json!({"view": "settings", "page": "sound"}),
+            "a key from before the pages were named by problem"
+        );
         assert_eq!(
             fixture.shell.read_with(cx, |shell, _| shell.active()),
             View::Settings

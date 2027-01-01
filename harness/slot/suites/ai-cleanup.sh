@@ -141,9 +141,8 @@ read_row() {
 
 open_settings_cleanup() {
   focus "$(app_window)"
-  $HC action open-view '{"view":"settings"}' >/dev/null
+  open_page cleanup
   wait_until 10 view_is settings || return 1
-  $HC action settings-search '{"query":"cleanup"}' >/dev/null
   wait_until 10 tree_has settings.cleanup.ai
 }
 open_home() {
