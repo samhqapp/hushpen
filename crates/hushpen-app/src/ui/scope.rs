@@ -14,6 +14,7 @@ use std::rc::Rc;
 struct Scope {
     roomy: bool,
     widths: Option<Widths>,
+    short: bool,
 }
 
 thread_local! {
@@ -37,6 +38,19 @@ fn within<T>(change: impl FnOnce(&mut Scope), build: impl FnOnce() -> T) -> T {
 /// line of help in its own type.
 pub fn roomy<T>(build: impl FnOnce() -> T) -> T {
     within(|scope| scope.roomy = true, build)
+}
+
+/// The sliders `build` makes are shorter, so a narrow card has room for their names.
+pub fn short_sliders<T>(build: impl FnOnce() -> T) -> T {
+    within(|scope| scope.short = true, build)
+}
+
+pub(super) fn slider_width() -> f32 {
+    if SCOPE.with_borrow(|scope| scope.short) {
+        size::SLIDER_SHORT_WIDTH
+    } else {
+        size::SLIDER_WIDTH
+    }
 }
 
 pub(super) fn is_roomy() -> bool {

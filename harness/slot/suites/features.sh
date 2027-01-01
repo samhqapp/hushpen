@@ -133,16 +133,14 @@ else
   awk -v d="$drop_y" 'BEGIN {exit !(d >= 52)}' || failures+="the content starts at y $drop_y, inside the band; "
 fi
 [ "$(jq -r '[.[] | select(.id == "view.title")] | first | .text' "$RUN_OUT/feat-02-tree.json")" = Manual ] || failures+="the title reads '$(jq -r '[.[] | select(.id == "view.title")] | first | .text' "$RUN_OUT/feat-02-tree.json")'; "
-[ "$(jq -r '[.[] | select(.id | test("^files\\.mode\\.(transcribe|readAloud)$"))] | sort_by(.bounds.x) | map(.text) | join(",")' "$RUN_OUT/feat-02-tree.json")" = "Transcribe,Read aloud" ] ||
+[ "$(jq -r '[.[] | select(.id | test("^files\\.mode\\.(home|transcribe)$"))] | sort_by(.bounds.x) | map(.text) | join(",")' "$RUN_OUT/feat-02-tree.json")" = "Home,Transcribe" ] ||
   failures+="the segments read something else; "
-# A press on the control must pick the segment, not drag the window.
-real_click files.mode.readAloud
-wait_until 5 st_is .files.mode readAloud || failures+="a real click on Read aloud left the mode on $(st .files.mode); "
-shot feat-02-manual-read-aloud
-rendered read.text || failures+="Read aloud shows no text area; "
+# A press on the control must pick the tab, not drag the window.
+real_click files.mode.home
+wait_until 5 st_is .view home || failures+="a real click on Home left the view on $(st .view); "
 real_click files.mode.transcribe
-wait_until 5 st_is .files.mode transcribe || failures+="a real click on Transcribe left the mode on $(st .files.mode); "
-check_failures "Manual control in the title bar" "files.mode is centered on y $mode_mid (chrome line 26) and x $pane_mid (pane 586), inside the 52 px band after the title; real clicks switch Read aloud and Transcribe" "$failures"
+wait_until 5 st_is .view files || failures+="a real click on Transcribe left the view on $(st .view); "
+check_failures "Manual control in the title bar" "files.mode is centered on y $mode_mid (chrome line 26) and x $pane_mid (pane 586), inside the 52 px band after the title; real clicks switch Home and Transcribe" "$failures"
 
 echo "== Audio enhance row and its sheet"
 open_page sound
@@ -248,8 +246,7 @@ check_failures "silence skipping" "30 s of digital silence and 30 s of faint noi
 
 echo "== Kokoro export of a blend and its History row"
 failures=""
-open_view files
-hook_action files-mode '{"mode":"readAloud"}' >/dev/null
+open_view talkback
 hook_action read-text "{\"text\":\"$SENTENCE\"}" >/dev/null
 hook_action read-voice '{"id":"af_heart"}' >/dev/null || failures+="the voice was refused; "
 hook_action read-blend '{"voices":[["am_adam",30]],"weight":70}' >/dev/null || failures+="the blend was refused; "

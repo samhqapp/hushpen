@@ -70,6 +70,7 @@ fn a_saved_row_comes_back_with_every_field_and_its_segments() {
         in_memory: Some(false),
         load_ms: Some(1_240),
         microphone: Some(MicKind::BuiltIn),
+        read: None,
     });
     row.language_requested = Some("auto".to_owned());
     row.language_detected = Some("en".to_owned());
@@ -565,4 +566,35 @@ fn daily_totals_fill_from_old_rows_count_new_ones_and_survive_clear_all() {
         "a new dictation adds once, an undo adds nothing, Clear all keeps the totals"
     );
     assert!(history::today(&db).unwrap() > days[0].day);
+}
+
+#[test]
+fn a_read_keeps_its_place_with_its_row() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = open(tmp.path());
+    for (id, kind, at) in [("R", "read", 1), ("D", "dictation", 2), ("S", "read", 3)] {
+        let row = Row {
+            id: id.to_owned(),
+            created_at: at,
+            kind: kind.to_owned(),
+            status: "completed".to_owned(),
+            final_text: Some("Some words.".to_owned()),
+            ..Row::default()
+        };
+        history::save(&db, &row, &[]).unwrap();
+    }
+    let place = history::ReadPlace {
+        at_ms: 1_500,
+        total_ms: 4_000,
+        name: Some("rivers.md".to_owned()),
+        parts: vec![(0, 4, 2_000), (5, 11, 4_000)],
+        ..history::ReadPlace::default()
+    };
+    history::keep_read_place(&db, "R", &place).unwrap();
+    history::keep_read_place(&db, "gone", &place).unwrap();
+    let reads = history::reads(&db, 5).unwrap();
+    let ids: Vec<&str> = reads.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(ids, ["S", "R"], "only reads, newest first");
+    assert_eq!(reads[1].facts.as_ref().unwrap().read, Some(place));
+    assert_eq!(history::reads(&db, 1).unwrap().len(), 1);
 }

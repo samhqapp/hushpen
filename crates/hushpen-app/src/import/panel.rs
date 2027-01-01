@@ -3,7 +3,6 @@
 
 use super::item::BUTTONS;
 use super::{Import, ImportRequest, Item, Menu, SUPPORTED, State};
-use crate::files::DROP_GROUP;
 use crate::files::extras::{self, QuickLook};
 use crate::history::playback::clock;
 use crate::hook;
@@ -16,15 +15,16 @@ use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::gpui::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, ExternalDragPayload, ExternalPaths,
-    FileDragPaths, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Role,
-    StatefulInteractiveElement, Styled, Transformation, Window, div, px, radians, svg,
+    AnyElement, App, AppContext as _, Context, Entity, ExternalDragPayload, FileDragPaths,
+    FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Role,
+    StatefulInteractiveElement, Styled, Window, div, px, svg,
 };
 use hushpen_core::export::Format;
 use hushpen_core::language;
 use std::path::{Path, PathBuf};
 
 const SNIPPET_CHARS: usize = 120;
+const DROP_TITLE: &str = "Drop audio or video files here";
 
 /// What a row button does to its item.
 type Action = fn(&mut Import, u64, &mut Context<Import>) -> Result<(), String>;
@@ -59,7 +59,6 @@ struct Snapshot {
     language_focus: FocusHandle,
     translate_focus: FocusHandle,
     option_focus: Vec<FocusHandle>,
-    dragging: usize,
     selected: Option<u64>,
     queue_focus: FocusHandle,
 }
@@ -112,7 +111,6 @@ fn snapshot(import: &Entity<Import>, cx: &App) -> Snapshot {
         language_focus: view.language_focus.clone(),
         translate_focus: view.translate_focus.clone(),
         option_focus: view.option_focus.clone(),
-        dragging: view.dragging(),
         selected: view.selected(),
         queue_focus: view.queue_focus.clone(),
     }
@@ -125,7 +123,7 @@ pub fn render(import: &Entity<Import>, cx: &mut App) -> impl IntoElement + use<>
         .flex()
         .flex_col()
         .gap(px(space::XL))
-        .child(drop_zone(palette, import, &view, cx));
+        .child(drop_zone(palette, import, &view));
     if !view.notices.is_empty() {
         let rows = view
             .notices
@@ -162,15 +160,9 @@ pub fn render(import: &Entity<Import>, cx: &mut App) -> impl IntoElement + use<>
     page
 }
 
-/// The big card at the top. At rest: an icon, what to do, the formats, and the picker button.
-/// While files are dragged over the window: a fan of file icons, the count, and "Release to
-/// transcribe", in an accent frame.
-fn drop_zone(
-    palette: Palette,
-    import: &Entity<Import>,
-    view: &Snapshot,
-    cx: &App,
-) -> impl IntoElement {
+/// The big card at the top: an icon, what to do, the formats, and the picker button. While files are
+/// dragged, the drop area of the window covers it.
+fn drop_zone(palette: Palette, import: &Entity<Import>, view: &Snapshot) -> impl IntoElement {
     let choose = {
         let import = import.clone();
         move |_: &mut Window, cx: &mut App| {
@@ -178,16 +170,12 @@ fn drop_zone(
             let _ = import.update(cx, |import, cx| import.choose(cx));
         }
     };
-    let counted = import.clone();
-    // The count is kept from the last move; it shows only while a drag is still on.
-    let dragging = (cx.has_active_drag() && view.dragging > 0).then_some(view.dragging);
     let height = if view.lines.is_empty() {
         size::DROP_ZONE_EMPTY_HEIGHT
     } else {
         size::DROP_ZONE_HEIGHT
     };
-    let (accent, selection) = (palette.accent, palette.selection);
-    let card = div()
+    div()
         .id(hook::id("import", "drop"))
         .test_support()
         .flex()
@@ -199,93 +187,39 @@ fn drop_zone(
         .h(px(height))
         .rounded(px(radius::GROUP))
         .bg(palette.group)
-        // A cursor gives the card a hitbox; GPUI applies a drag style only to an element with one.
-        .cursor_default()
-        .on_drag_move::<ExternalPaths>(move |event, _, cx| {
-            let count = event.drag(cx).paths().len();
-            counted.update(cx, |import, cx| import.drag_moved(count, cx));
-        })
-        .group_drag_over::<ExternalPaths>(DROP_GROUP, move |style| {
-            style.bg(selection).border_color(accent)
-        });
-    let Some(count) = dragging else {
-        return card
-            .border_1()
-            .border_dashed()
-            .border_color(palette.label_tertiary)
-            .child(
-                svg()
-                    .path(IconName::AudioLines.path())
-                    .size(px(size::DROP_ICON))
-                    .text_color(palette.label_secondary),
-            )
-            .child(
-                div()
-                    .id(hook::id("import", "drop.title"))
-                    .test_support()
-                    .aria_label("Drop audio files here")
-                    .text_token(HEADING)
-                    .text_color(palette.label)
-                    .child("Drop audio files here"),
-            )
-            .child(
-                ui::secondary(palette)
-                    .id(hook::id("import", "drop.formats"))
-                    .test_support()
-                    .child(format!("{SUPPORTED}, up to 12 hours each")),
-            )
-            .child(div().mt(px(space::XS)).child(ui::button(
-                palette,
-                hook::id("import", "choose"),
-                "Choose Files\u{2026}",
-                Kind::Default,
-                Some(&view.choose_focus),
-                !view.blocked && !view.choosing,
-                choose,
-            )));
-    };
-    let label = match count {
-        1 => "1 file".to_owned(),
-        n => format!("{n} files"),
-    };
-    card.border_2()
-        .border_color(accent)
-        .bg(selection)
-        .child(stack(palette, count))
+        .border_1()
+        .border_dashed()
+        .border_color(palette.label_tertiary)
+        .child(
+            svg()
+                .path(IconName::AudioLines.path())
+                .size(px(size::DROP_ICON))
+                .text_color(palette.label_secondary),
+        )
         .child(
             div()
-                .id(hook::id("import", "drop.count"))
+                .id(hook::id("import", "drop.title"))
                 .test_support()
-                .aria_label(label.clone())
+                .aria_label(DROP_TITLE)
                 .text_token(HEADING)
                 .text_color(palette.label)
-                .child(label),
+                .child(DROP_TITLE),
         )
-        .child(ui::secondary(palette).child("Release to transcribe"))
-}
-
-/// Up to three file icons, fanned out like cards in a hand.
-fn stack(palette: Palette, count: usize) -> impl IntoElement {
-    let angles: &[f32] = match count {
-        1 => &[0.0],
-        2 => &[-0.5, 0.5],
-        _ => &[-1.0, 0.0, 1.0],
-    };
-    div()
-        .flex()
-        .items_end()
-        .children(angles.iter().enumerate().map(|(index, side)| {
-            let turn = radians((side * size::DROP_STACK_DEGREES).to_radians());
-            let icon = svg()
-                .path(IconName::File.path())
-                .size(px(size::DROP_STACK_ICON))
-                .text_color(palette.accent)
-                .with_transformation(Transformation::rotate(turn));
-            match index {
-                0 => icon,
-                _ => icon.ml(px(-size::DROP_STACK_OVERLAP)),
-            }
-        }))
+        .child(
+            ui::secondary(palette)
+                .id(hook::id("import", "drop.formats"))
+                .test_support()
+                .child(format!("{SUPPORTED}, up to 12 hours each")),
+        )
+        .child(div().mt(px(space::XS)).child(ui::button(
+            palette,
+            hook::id("import", "choose"),
+            "Choose Files\u{2026}",
+            Kind::Default,
+            Some(&view.choose_focus),
+            !view.blocked && !view.choosing,
+            choose,
+        )))
 }
 
 /// Model, Language, and Translate to English, for the files that start next.

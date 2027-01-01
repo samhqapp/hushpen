@@ -2,9 +2,16 @@ use super::*;
 use crate::controller::testkit::{Rig, rig};
 use crate::import::{Import, Parts as ImportParts};
 use crate::read_aloud::{Parts as ReadParts, ReadAloud};
+use crate::settings::search::RowId;
+use crate::settings::{Parts as SettingsParts, Settings, SettingsPage, reading_rows};
+use crate::shortcuts::Shortcuts;
+use crate::storage::Storage;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext, VisualTestContext};
+use hushpen_core::shortcut::{Platform, Slot};
 use hushpen_speech::{Pcm, SpeechEngine, SpeechError, Voice};
+use serde_json::Value;
+use std::rc::Rc;
 use std::sync::Arc;
 
 struct Mute;
@@ -64,9 +71,8 @@ fn open(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
             )
         })
     });
-    let files = window.update(|_, cx| {
-        cx.new(|cx| Files::new(Rc::clone(&storage), import.clone(), Some(read.clone()), cx))
-    });
+    let files =
+        window.update(|_, cx| cx.new(|cx| Files::new(import.clone(), Some(read.clone()), cx)));
     let fixture = Fixture {
         files,
         import,
@@ -84,73 +90,63 @@ fn file(fixture: &Fixture, name: &str, body: &str) -> PathBuf {
     path
 }
 
-fn mode(cx: &mut VisualTestContext, fixture: &Fixture) -> Mode {
-    fixture.files.read_with(cx, |files, _| files.mode())
-}
-
-#[gpui_kit::test]
-fn the_mode_starts_on_transcribe_and_the_pick_is_kept(cx: &mut TestAppContext) {
-    let (fixture, cx) = open(cx);
-    assert_eq!(mode(cx, &fixture), Mode::Transcribe);
-    fixture
-        .files
-        .update(cx, |files, cx| files.set_mode(Mode::ReadAloud, cx))
-        .unwrap();
-    assert_eq!(mode(cx, &fixture), Mode::ReadAloud);
-    assert_eq!(
-        fixture.storage.settings.get(MODE_SETTING),
-        Some(json!("readAloud"))
-    );
-}
-
-#[gpui_kit::test]
-fn dropped_audio_goes_in_the_queue_and_shows_transcribe(cx: &mut TestAppContext) {
-    let (fixture, cx) = open(cx);
-    fixture
-        .files
-        .update(cx, |files, cx| files.set_mode(Mode::ReadAloud, cx))
-        .unwrap();
-    let audio = file(&fixture, "talk.mp3", "audio");
-    fixture
-        .files
-        .update(cx, |files, cx| files.drop_paths(vec![audio], cx));
-    assert_eq!(mode(cx, &fixture), Mode::Transcribe);
-    assert_eq!(
-        fixture
-            .import
-            .read_with(cx, |import, _| import.items().len()),
-        1
-    );
-}
-
-#[gpui_kit::test]
-fn a_dropped_text_file_opens_in_read_aloud(cx: &mut TestAppContext) {
-    let (fixture, cx) = open(cx);
-    let text = file(&fixture, "notes.TXT", "Some words to read.");
-    fixture
-        .files
-        .update(cx, |files, cx| files.drop_paths(vec![text], cx));
-    assert_eq!(mode(cx, &fixture), Mode::ReadAloud);
+/// Drops `paths` and returns the view that takes them, the files in the queue, and the letters in
+/// Talk back.
+fn drop_on(
+    cx: &mut VisualTestContext,
+    fixture: &Fixture,
+    paths: Vec<PathBuf>,
+) -> (View, usize, Value) {
+    let view = fixture.files.update(cx, |files, cx| {
+        let view = files.view_of(&paths);
+        files.drop_paths(paths, cx);
+        view
+    });
+    let queued = fixture
+        .import
+        .read_with(cx, |import, _| import.items().len());
     let chars = cx.update(|_, cx| fixture.read.read(cx).state_json(cx))["text_chars"].clone();
-    assert_eq!(chars, 19);
-    assert!(
-        fixture
-            .import
-            .read_with(cx, |import, _| import.items().is_empty())
+    (view, queued, chars)
+}
+
+#[gpui_kit::test]
+fn dropped_audio_and_video_go_in_the_queue(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    let paths = vec![
+        file(&fixture, "talk.mp3", "audio"),
+        file(&fixture, "film.mkv", "video"),
+    ];
+    assert_eq!(
+        drop_on(cx, &fixture, paths),
+        (View::Manual, 2, Value::from(0))
     );
 }
 
 #[gpui_kit::test]
-fn text_and_audio_dropped_together_all_go_in_the_queue(cx: &mut TestAppContext) {
+fn dropped_text_files_open_in_talk_back_in_their_order(cx: &mut TestAppContext) {
+    let (fixture, cx) = open(cx);
+    let paths = vec![
+        file(&fixture, "one.TXT", "Some words."),
+        file(&fixture, "two.md", "More words."),
+    ];
+    // Both texts with an empty line between them.
+    assert_eq!(
+        drop_on(cx, &fixture, paths),
+        (View::TalkBack, 0, Value::from(24))
+    );
+}
+
+#[gpui_kit::test]
+fn a_mixed_drop_fills_talk_back_and_the_queue(cx: &mut TestAppContext) {
     let (fixture, cx) = open(cx);
     let paths = vec![
         file(&fixture, "notes.md", "words"),
         file(&fixture, "talk.wav", "audio"),
     ];
-    fixture
-        .files
-        .update(cx, |files, cx| files.drop_paths(paths, cx));
-    assert_eq!(mode(cx, &fixture), Mode::Transcribe);
+    assert_eq!(
+        drop_on(cx, &fixture, paths),
+        (View::Manual, 1, Value::from(5))
+    );
 }
 
 fn frame(cx: &mut TestAppContext, handle: gpui_kit::AnyWindowHandle) {
@@ -159,7 +155,7 @@ fn frame(cx: &mut TestAppContext, handle: gpui_kit::AnyWindowHandle) {
         .unwrap();
 }
 
-/// The Manual view in Read aloud, in a window of the app's size.
+/// Talk back in a window of the app's size.
 fn read_aloud_window(cx: &mut TestAppContext) -> (Fixture, gpui_kit::AnyWindowHandle) {
     let (fixture, handle, _) = read_aloud_shell(cx);
     (fixture, handle)
@@ -175,14 +171,9 @@ fn read_aloud_shell(
 ) {
     use crate::shell::Shell;
     use crate::theme::space;
-    use crate::views::View;
     use gpui_kit::{Bounds, Point, WindowBounds, WindowOptions, px, size};
 
     let (fixture, _) = open(cx);
-    fixture
-        .files
-        .update(cx, |files, cx| files.set_mode(Mode::ReadAloud, cx))
-        .unwrap();
     let (handle, shell) = cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
@@ -199,7 +190,7 @@ fn read_aloud_shell(
     });
     shell.update(cx, |shell, cx| {
         shell.attach_files(fixture.files.clone(), cx);
-        shell.select(View::Manual, cx);
+        shell.select(View::TalkBack, cx);
     });
     frame(cx, handle);
     (fixture, handle, shell)
@@ -207,7 +198,9 @@ fn read_aloud_shell(
 
 #[gpui_kit::test]
 fn the_home_tabs_sit_at_the_right_end_of_the_title_bar(cx: &mut TestAppContext) {
-    let (_fixture, handle) = read_aloud_window(cx);
+    let (_fixture, handle, shell) = read_aloud_shell(cx);
+    shell.update(cx, |shell, cx| shell.select(View::Manual, cx));
+    frame(cx, handle);
     let (control, pane, title, page) = cx
         .update_window(handle, |_, window, _| {
             (
@@ -236,23 +229,233 @@ fn the_home_tabs_sit_at_the_right_end_of_the_title_bar(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn left_and_right_in_the_title_bar_control_switch_the_mode(cx: &mut TestAppContext) {
-    let (fixture, handle) = read_aloud_window(cx);
-    // The chosen Read aloud tab: a click in the middle would pick Transcribe.
+fn left_and_right_in_the_title_bar_control_switch_the_tab(cx: &mut TestAppContext) {
+    let (_fixture, handle, shell) = read_aloud_shell(cx);
+    shell.update(cx, |shell, cx| shell.select(View::Manual, cx));
+    frame(cx, handle);
+    // The chosen Transcribe tab: a click in the middle would pick Home.
     cx.update_window(handle, |_, window, cx| {
-        window.click("files.mode.readAloud", cx)
+        window.click("files.mode.transcribe", cx)
     })
     .unwrap();
-    for (key, expected) in [("left", Mode::Transcribe), ("right", Mode::ReadAloud)] {
+    for (key, expected) in [("left", View::Home), ("right", View::Manual)] {
         cx.update_window(handle, |_, window, cx| window.press(key, cx))
             .unwrap();
         frame(cx, handle);
         assert_eq!(
-            fixture.files.read_with(cx, |files, _| files.mode()),
+            shell.read_with(cx, |shell, _| shell.active()),
             expected,
             "{key}"
         );
     }
+}
+
+/// Settings with the shortcuts, in the window of `shell`.
+fn with_settings(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    shell: &Entity<crate::shell::Shell>,
+) -> (Entity<Settings>, Entity<Shortcuts>) {
+    let storage = Rc::clone(&fixture.storage);
+    let keys = cx.new(|cx| Shortcuts::new(Rc::clone(&storage), Platform::Linux, cx));
+    let parts = SettingsParts {
+        storage,
+        mic: fixture._rig.mic.clone(),
+        login: None,
+        default_data_dir: None,
+        restart: None,
+    };
+    let settings = cx.new(|cx| Settings::new(parts, cx));
+    settings.update(cx, |settings, cx| {
+        settings.attach_read_aloud(fixture.read.clone(), cx)
+    });
+    shell.update(cx, |shell, cx| {
+        shell.attach_shortcuts(keys.clone(), cx);
+        shell.attach_settings(settings.clone(), cx);
+    });
+    (settings, keys)
+}
+
+/// A setting of reading aloud shows on Talk back and in Settings. A new one that only one place
+/// draws fails here.
+#[gpui_kit::test]
+fn every_reading_setting_shows_on_talk_back_and_in_settings(cx: &mut TestAppContext) {
+    let (fixture, handle, shell) = read_aloud_shell(cx);
+    let _settings = with_settings(cx, &fixture, &shell);
+    fixture.read.update(cx, |read, cx| read.toggle_advanced(cx));
+    fixture
+        .storage
+        .toggle_advanced(SettingsPage::ReadAloud.key());
+    // The element of each setting in Settings, and the one on Talk back where it looks different.
+    let places = |row: RowId| match row {
+        RowId::Voice => ("settings.readAloud.model", "read.voices"),
+        RowId::ReadSpeed => ("settings.readAloud.speed", "read.speed"),
+        // Each voice on Talk back has a button that plays it.
+        RowId::ReadPreview => ("settings.readAloud.preview", "read.voice.listen.0"),
+        RowId::Blend => ("settings.readAloud.add", "settings.readAloud.add"),
+        RowId::ReadAloud => ("settings.shortcut.readAloud", "settings.shortcut.readAloud"),
+        new => panic!("say here how {new:?} looks in Settings and on Talk back"),
+    };
+    let rows: Vec<RowId> = reading_rows().collect();
+    assert!(rows.len() >= 5, "{rows:?}");
+    for in_settings in [true, false] {
+        shell.update(cx, |shell, cx| {
+            if in_settings {
+                shell.open_settings(SettingsPage::ReadAloud, cx);
+            } else {
+                shell.select(View::TalkBack, cx);
+            }
+        });
+        frame(cx, handle);
+        frame(cx, handle);
+        for row in &rows {
+            let (there, here) = places(*row);
+            let id = if in_settings { there } else { here };
+            let shown = cx
+                .update_window(handle, |_, window, _| window.try_find(id).is_some())
+                .unwrap();
+            assert!(shown, "{row:?} is missing, in Settings: {in_settings}");
+        }
+    }
+    // Talk back has a row to hear the voices only while they are mixed.
+    for mixed in [false, true] {
+        if mixed {
+            let added = fixture.read.update(cx, |read, cx| read.add_blend_voice(cx));
+            added.unwrap();
+            frame(cx, handle);
+        }
+        let shown = cx
+            .update_window(handle, |_, window, _| {
+                let row = window.try_find("settings.readAloud.preview.row");
+                row.is_some()
+            })
+            .unwrap();
+        assert_eq!(shown, mixed);
+    }
+}
+
+#[gpui_kit::test]
+fn the_hint_names_the_key_that_is_set_and_opens_its_setting(cx: &mut TestAppContext) {
+    let (fixture, handle, shell) = read_aloud_shell(cx);
+    let (settings, keys) = with_settings(cx, &fixture, &shell);
+    let hint = |cx: &mut TestAppContext| {
+        frame(cx, handle);
+        cx.update_window(handle, |_, window, _| {
+            let hint = window.try_find("read.hint");
+            hint.and_then(|hint| hint.label().map(str::to_owned))
+        })
+        .unwrap()
+    };
+    assert_eq!(hint(cx), None, "the empty page says it in the middle");
+    fixture.read.update(cx, |read, cx| {
+        read.set_text("Hello there.", TextFormat::Plain, cx)
+    });
+    let first = keys.read_with(cx, |keys, _| keys.display(Slot::ReadAloud));
+    assert_eq!(
+        hint(cx),
+        Some(format!("Select text anywhere, press {first}"))
+    );
+    keys.update(cx, |keys, cx| keys.set_on(Slot::ReadAloud, false, cx))
+        .unwrap();
+    assert_eq!(hint(cx).as_deref(), Some("Set a key to read selected text"));
+    cx.update_window(handle, |_, window, cx| window.click("read.hint", cx))
+        .unwrap();
+    frame(cx, handle);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.active()),
+        View::Settings
+    );
+    assert_eq!(
+        settings.read_with(cx, |settings, _| settings.page),
+        SettingsPage::ReadAloud
+    );
+}
+
+#[gpui_kit::test]
+fn a_click_goes_on_with_an_earlier_text_and_pastes_another(cx: &mut TestAppContext) {
+    use hushpen_store::history::{self, Row};
+
+    let (fixture, handle, shell) = read_aloud_shell(cx);
+    let row = Row {
+        id: "E".to_owned(),
+        created_at: 1_000,
+        kind: "read".to_owned(),
+        status: "completed".to_owned(),
+        duration_ms: 60_000,
+        final_text: Some("An earlier text.".to_owned()),
+        source_name: Some("Heart".to_owned()),
+        ..Row::default()
+    };
+    history::save(&fixture.storage.database, &row, &[]).unwrap();
+    shell.update(cx, |shell, cx| shell.select(View::Home, cx));
+    shell.update(cx, |shell, cx| shell.select(View::TalkBack, cx));
+    frame(cx, handle);
+    let text = |cx: &mut TestAppContext| {
+        let chars = cx.update(|cx| fixture.read.read(cx).state_json(cx))["text_chars"].clone();
+        chars.as_u64().unwrap()
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.click("read.recent.play.0", cx)
+    })
+    .unwrap();
+    frame(cx, handle);
+    assert_eq!(text(cx), 16, "the earlier text is on the page");
+
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("Pasted.".into()));
+    cx.update_window(handle, |_, window, cx| window.click("read.paste", cx))
+        .unwrap();
+    frame(cx, handle);
+    assert_eq!(text(cx), 7, "the pasted text takes its place");
+}
+
+#[gpui_kit::test]
+fn every_page_says_what_a_drop_does_and_takes_it(cx: &mut TestAppContext) {
+    use gpui_kit::{ExternalPaths, FileDropEvent, InputEvent as _, point, px};
+
+    let (fixture, handle, shell) = read_aloud_shell(cx);
+    let sound = file(&fixture, "talk.wav", "audio");
+    let position = point(px(600.0), px(300.0));
+    let entered = || FileDropEvent::Entered {
+        position,
+        paths: ExternalPaths(vec![sound.clone()].into()),
+    };
+    let drag = |cx: &mut TestAppContext, event: FileDropEvent| {
+        cx.update_window(handle, |_, window, cx| {
+            window.dispatch_event(event.to_platform_input(), cx);
+            window.refresh();
+        })
+        .unwrap();
+        frame(cx, handle);
+    };
+    let line = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, _| {
+            let line = window.try_find("drop.text.line");
+            line.and_then(|line| line.label().map(str::to_owned))
+        })
+        .unwrap()
+    };
+    for view in [View::Home, View::TalkBack, View::History, View::Settings] {
+        shell.update(cx, |shell, cx| shell.select(view, cx));
+        frame(cx, handle);
+        assert_eq!(line(cx), None, "{view:?} at rest");
+        drag(cx, entered());
+        let shown = line(cx);
+        assert_eq!(
+            shown.as_deref(),
+            Some("Turn talk.wav into text"),
+            "{view:?}"
+        );
+        drag(cx, FileDropEvent::Exited);
+        assert_eq!(line(cx), None, "{view:?} after the files left");
+    }
+    drag(cx, entered());
+    drag(cx, FileDropEvent::Submit { position });
+    assert_eq!(line(cx), None);
+    assert_eq!(shell.read_with(cx, |shell, _| shell.active()), View::Manual);
+    let queued = fixture
+        .import
+        .read_with(cx, |import, _| import.items().len());
+    assert_eq!(queued, 1);
 }
 
 #[gpui_kit::test]
@@ -267,7 +470,7 @@ fn a_read_aloud_menu_floats_over_the_page_and_esc_closes_it(cx: &mut TestAppCont
     let (row, chosen, last) = cx
         .update_window(handle, |_, window, _| {
             (
-                window.find("read.model.row").bounds(),
+                window.find("read.model").bounds(),
                 window.find("read.model.option.kokoro"),
                 window.find("read.model.option.neutts"),
             )
@@ -333,17 +536,12 @@ fn the_speed_slider_reads_its_value_beside_the_track(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn read_aloud_again_in_history_reads_the_text_in_read_aloud(cx: &mut TestAppContext) {
+fn read_aloud_again_in_history_reads_the_text_in_talk_back(cx: &mut TestAppContext) {
     use crate::history::History;
     use crate::read_aloud::ReadRequest;
-    use crate::views::View;
     use hushpen_store::history::{self, Row};
 
     let (fixture, handle, shell) = read_aloud_shell(cx);
-    fixture
-        .files
-        .update(cx, |files, cx| files.set_mode(Mode::Transcribe, cx))
-        .unwrap();
     let read_row = |id: &str, text: &str| Row {
         id: id.to_owned(),
         created_at: 1_000,
@@ -383,10 +581,9 @@ fn read_aloud_again_in_history_reads_the_text_in_read_aloud(cx: &mut TestAppCont
     cx.update_window(handle, move |_, window, cx| window.click(button, cx))
         .unwrap();
     frame(cx, handle);
-    assert_eq!(shell.read_with(cx, |shell, _| shell.active()), View::Manual);
     assert_eq!(
-        fixture.files.read_with(cx, |files, _| files.mode()),
-        Mode::ReadAloud
+        shell.read_with(cx, |shell, _| shell.active()),
+        View::TalkBack
     );
     let read = cx.update(|cx| fixture.read.read(cx).state_json(cx));
     assert_eq!(read["text_chars"], 14);
