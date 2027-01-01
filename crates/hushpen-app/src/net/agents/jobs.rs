@@ -66,6 +66,7 @@ impl Desktop {
         }
         let dir = self.storage.data.history_dir();
         *lock(&LOG_DIR) = Some(dir.clone());
+        *lock(&DATA) = Some(self.storage.data.clone());
         let timer = cx.background_executor().clone();
         cx.background_executor()
             .spawn(async move {
@@ -89,7 +90,7 @@ impl Desktop {
                 && !c.agent_listening()
                 && let Ok(server) = lock(&SERVER).as_mut()
             {
-                server.cancel()
+                server.make_way()
             }
         })
         .detach();
@@ -150,7 +151,7 @@ impl Desktop {
     }
     fn start_answer(&self, token: &CancelToken, cx: &mut App) -> Answer {
         if token.is_cancelled() || !self.visible(cx) {
-            return Err((503, "The recording pill must be visible."));
+            return Err(error(503, "The recording pill must be visible."));
         }
         self.controller.update(cx, |c, cx| {
             if c.phase().busy()
@@ -173,9 +174,10 @@ impl Desktop {
     fn answer(&self, cancel: bool, cx: &mut App) -> Option<Answer> {
         let visible = self.visible(cx);
         self.controller.update(cx, |c, cx| {
+            // The user dictates now.
             if !c.agent_listening() {
                 c.agent_answer = None;
-                return Some(Err(CANCEL));
+                return Some(Err(WAIT));
             }
             if cancel || (!visible && c.phase() == Phase::Listening) {
                 let _ = c.dispatch(AppEvent::Esc, cx);
@@ -229,12 +231,12 @@ impl Desktop {
                         Some(JobOutcome::Done(done)) => text_answer(done.text.trim().into()),
                         Some(JobOutcome::Cancelled) => Err(CANCEL),
                         Some(JobOutcome::Failed(f)) if f.code == "IMPORT_AGENT_LIMIT" => {
-                            Err((413, "Agent audio is limited to ten minutes."))
+                            Err(error(413, "Agent audio is limited to ten minutes."))
                         }
                         Some(JobOutcome::Failed(_)) => Err(UNAVAILABLE),
                         None => {
                             handle.cancel();
-                            Err((503, "Transcription timed out."))
+                            Err(error(503, "Transcription timed out."))
                         }
                     }
                 }))
@@ -243,7 +245,7 @@ impl Desktop {
                 let path = self.storage.data.database_path();
                 Ok(Box::new(move || {
                     let value = history::agent_results(&path, query.as_deref())
-                        .map_err(|_| (503, "History is unavailable."))?;
+                        .map_err(|_| error(503, "History is unavailable."))?;
                     json_answer(value)
                 }))
             }
@@ -269,12 +271,12 @@ impl Desktop {
                     return Err(WAIT);
                 }
                 let model = read.model();
-                let voice = if voice == "default" {
-                    read.spoken_voice()
-                } else if stock_voice(model, &voice) {
+                let voice = if stock_voice(model, &voice) {
                     voice
+                } else if voice == "default" || OPENAI_VOICES.contains(&voice.as_str()) {
+                    read.spoken_voice()
                 } else {
-                    return Err((400, "Unknown voice for the selected model."));
+                    return Err(error(400, "Unknown voice for the selected model."));
                 };
                 let speed = speed.unwrap_or_else(|| read.speed());
                 let engine = self.storage.voice_models.engine(model);
@@ -315,6 +317,10 @@ impl Desktop {
         }
     }
 }
+/// Tools made for OpenAI must name one of these. They get the voice that the user chose.
+const OPENAI_VOICES: [&str; 11] = [
+    "alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse",
+];
 fn stock_voice(model: VoiceModel, id: &str) -> bool {
     match model {
         VoiceModel::Kokoro => hushpen_core::kokoro::find_voice(id).is_some(),
@@ -336,7 +342,7 @@ pub(super) fn play(samples: Vec<f32>, token: &CancelToken) -> Result<(), Error> 
         std::thread::sleep(Duration::from_millis(25));
     }
     if player.error().is_some() {
-        return Err((503, "Could not play speech."));
+        return Err(error(503, "Could not play speech."));
     }
     Ok(())
 }

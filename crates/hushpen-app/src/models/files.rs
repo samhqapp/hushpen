@@ -163,6 +163,14 @@ fn rejected(folder: &Path, entry: &ModelEntry) -> bool {
     })
 }
 
+/// Whether every file of a model is installed, also while an update of it waits.
+pub(crate) fn ready(data: &DataDir, entry: &ModelEntry) -> bool {
+    let folder = folder(data, entry);
+    entry.files.iter().all(|file| {
+        model_files::check(&folder.join(&file.file), file.bytes, &file.sha256) == Check::Ready
+    }) || fallback_ready(&folder, entry)
+}
+
 /// Size alone only identifies a possible update. Read aloud also needs a valid
 /// stamp for a catalogued previous revision and every unchanged companion file.
 pub(crate) fn fallback_ready(folder: &Path, entry: &ModelEntry) -> bool {

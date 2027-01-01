@@ -71,7 +71,10 @@ fn agents_browser_credentials_and_routes() {
 }
 #[test]
 fn agents_inputs_are_bounded_and_never_paths() {
-    let check = |part, v: Value| parse(part, "application/json", &v.to_string().into_bytes());
+    let check = |part, v: Value| {
+        let body = v.to_string().into_bytes();
+        parse(part, "application/json", &body, &model_names(part))
+    };
     for value in [
         json!({"input":"a","speed":0}),
         json!({"input":"a","speed":2.1}),
@@ -110,6 +113,7 @@ fn agents_inputs_are_bounded_and_never_paths() {
             "transcribe",
             "multipart/form-data; boundary=abc",
             data.as_bytes(),
+            &[],
         )
     };
     assert!(audio("test.wav").is_ok());
@@ -153,8 +157,9 @@ fn agents_listener_permissions_rotation_and_shutdown() {
         assert_eq!(run(part).unwrap_err().0, 403);
     }
     set("clean", true);
-    let token = Arc::new(CancelToken::default());
-    lock(&SERVER).as_mut().unwrap().active = Some(token.clone());
+    let active = Active::default();
+    let token = active.token.clone();
+    lock(&SERVER).as_mut().unwrap().active = Some(active);
     assert_eq!(run("clean"), Err(WAIT));
     rotate_key().unwrap();
     assert!(token.is_cancelled());
@@ -210,6 +215,51 @@ fn agents_listener_permissions_rotation_and_shutdown() {
     drop(busy);
 }
 
+/// Tools made for OpenAI work as they are, and a wrong name says which ones work.
+#[test]
+fn agents_model_names() {
+    let send = |fields: &[(&str, &str)], names: &[Cow<'static, str>]| {
+        let mut data = String::new();
+        for (name, value) in fields {
+            data += &format!(
+                "--abc\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            );
+        }
+        data += "--abc\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\r\naudio\r\n--abc--\r\n";
+        let kind = "multipart/form-data; boundary=abc";
+        parse("transcribe", kind, data.as_bytes(), names).map(|_| ())
+    };
+    let names = ["transcribe".into(), "whisper-1".into(), "base".into()];
+    for name in ["default", "transcribe", "whisper-1", "base"] {
+        assert_eq!(send(&[("model", name)], &names), Ok(()), "{name}");
+    }
+    let openai = [
+        ("model", "whisper-1"),
+        ("response_format", "json"),
+        ("temperature", "0"),
+        ("prompt", "Hushpen"),
+    ];
+    assert_eq!(send(&openai, &names), Ok(()));
+    assert_eq!(
+        send(&[("model", "small")], &names).unwrap_err(),
+        error(
+            400,
+            "Unknown model. These names work: default, transcribe, whisper-1, base."
+        )
+    );
+    assert!(model_names("transcribe").contains(&"whisper-1".into()));
+    assert!(model_names("speak").contains(&"tts-1".into()));
+    assert!(model_names("history").is_empty());
+}
+/// The user's own dictation ends a request with "busy", and a new key ends it with "cancelled".
+#[test]
+fn agents_make_way_for_a_dictation() {
+    let active = Active::default();
+    active.token.cancel();
+    assert_eq!(active.stopped(), CANCEL);
+    active.dictating.store(true, Ordering::Release);
+    assert_eq!(active.stopped(), WAIT);
+}
 #[test]
 fn agents_ask_pause_and_history_rate_limit() {
     let mut l = Limits::default();
