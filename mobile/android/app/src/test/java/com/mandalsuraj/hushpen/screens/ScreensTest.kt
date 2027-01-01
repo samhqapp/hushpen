@@ -28,6 +28,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -368,8 +369,9 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         compose.onNodeWithContentDescription("Use TinyASR Hindi").performClick()
         compose.waitForIdle()
         assertEquals("tinyasr-hi", models.selectedModel.value)
-        for (mb in 1..3) compose.onNodeWithText("Downloading $mb MB of 34 MB").assertExists()
-        compose.onNodeWithText("Queued").assertExists()
+        val list = compose.onAllNodes(hasScrollToIndexAction()).onLast()
+        for (mb in 1..3) list.performScrollToNode(hasText("Downloading $mb MB of 34 MB"))
+        list.performScrollToNode(hasText("Queued"))
     }
 
     @Test fun aPackThatDownloadsShowsOnThePageAndAModelThatIsTooLargeSaysWhatItNeeds() {

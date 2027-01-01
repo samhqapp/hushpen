@@ -127,6 +127,28 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertEqual(started, ["one", "two"])
     }
 
+    func testThreeTransfersCancelOneAndFailOneIndependently() async {
+        let entries = ["one", "two", "three"].map {
+            VoiceModel(id: $0, name: $0, description: "", bytes: 1, ready: false, gated: false, sourcePage: "")
+        }
+        await model.download([entries[0]], transfer: { _, _, first in
+            await self.model.download([entries[1]], transfer: { _, _, second in
+                await self.model.download([entries[2]], transfer: { _, _, third in
+                    XCTAssertEqual(Set(self.model.downloads.keys), Set(entries.map(\.id)))
+                    self.model.cancelDownload("one")
+                    XCTAssertTrue(first.cancelled())
+                    XCTAssertFalse(second.cancelled())
+                    XCTAssertFalse(third.cancelled())
+                    return true
+                }, refresh: {})
+                throw MobileError.Failed(detail: "DOWNLOAD_FAILED: connection reset")
+            }, refresh: {})
+            return false
+        }, refresh: {})
+        XCTAssertTrue(model.downloads.isEmpty)
+        XCTAssertEqual(Array(model.failures.keys), ["two"])
+    }
+
     func testEveryLanguageHasAPreview() {
         XCTAssertEqual(model.languages.count, 9)
         for language in model.languages { XCTAssertNotNil(ReadAloudModel.samples[language.id], language.name) }
@@ -155,6 +177,9 @@ final class VoiceModelTests: XCTestCase {
     func testADownloadSaysWhatItDoesFromTheFirstMoment() {
         var download = DownloadState()
         XCTAssertEqual(download.text, "Connecting")
+        download.queued = true
+        XCTAssertEqual(download.text, "Queued")
+        download.queued = false
         XCTAssertNil(download.fraction)
         download.total = 73_000_000
         XCTAssertEqual(download.text, "Downloading 0 MB of 73 MB")
