@@ -9,6 +9,10 @@ struct PhoneSnapshot: Sendable {
     let cleanupEnabled: Bool
     let systemAvailable: Bool
     let details: [String: ModelDetails]
+    /// The names of the languages of each TinyASR pack.
+    let languages: [String: [String]]
+    /// The models this phone has too little memory for.
+    let tooLarge: [LargeModel]
     /// Downloaded models that Hushpen no longer offers on a phone. They only take space.
     let retired: [StoredModel]
 }
@@ -318,6 +322,10 @@ final class PhoneRepository: @unchecked Sendable {
                 details: Swift.Dictionary(uniqueKeysWithValues: models.compactMap { model in // The core has a Dictionary too.
                     catalog.details(id: model.id).map { (model.id, $0) }
                 }),
+                languages: Swift.Dictionary(uniqueKeysWithValues: models.filter(\.isPack).compactMap { model in
+                    catalog.facts(id: model.id).map { (model.id, $0.languages.map(\.name)) }
+                }),
+                tooLarge: catalog.tooLarge(),
                 retired: catalog.stored().filter(\.retired)
             )
         }.value
