@@ -22,6 +22,11 @@
 - **Videos become text too.** Hushpen reads the sound of MP4, MOV, MKV and WebM files
   and never changes the video. Opus sound, which many WebM files have, does not work
   yet.
+- **Agents, for the AI tools on this computer.** Turn it on in Settings and a tool such
+  as Claude Code, Codex or Cursor can turn speech into text, read text aloud and clean
+  up text with Hushpen. The Agents page has the address and the key, a switch and a
+  test for each part, a button that installs the skill, and the requests of the last 7
+  days. Asking you by voice and looking in your history stay off until you allow them.
 - **Choose what moves while you speak to the phone keyboard.** Voice Picture in
   the keyboard settings has Liquid, From the Top, Through the Middle, Thick Pulse
   and Running Bars, each with a small moving preview.
