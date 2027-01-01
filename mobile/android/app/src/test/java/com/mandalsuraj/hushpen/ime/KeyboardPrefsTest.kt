@@ -73,6 +73,7 @@ class KeyboardPrefsTest {
         store.edit().putInt("kb.heightStep", 40).putInt("kb.maxMinutes", 7).putString("kb.layout", "Dvorak").putInt("kb.clipMaxItems", 3).putString("kb.voicePicture", "Fireworks").commit()
         val prefs = KeyboardPrefs.read(store)
         assertEquals(VoicePicture.Liquid, prefs.voicePicture)
+        assertEquals("The old whole row", VoicePicture.Top, KeyboardPrefs.read(FakePreferences().apply { edit().putString("kb.voicePicture", "Row").commit() }).voicePicture)
         assertEquals(4, prefs.heightStep)
         assertEquals(6, prefs.maxMinutes)
         assertEquals(KeyLayout.Qwerty, prefs.layout)

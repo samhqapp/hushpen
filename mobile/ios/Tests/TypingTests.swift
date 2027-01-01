@@ -155,9 +155,11 @@ final class TypingTests: XCTestCase {
             defaults.set(picture.rawValue, forKey: KeyboardSetting.voicePictureKey)
             XCTAssertEqual(KeyboardSetting.voicePicture(defaults), picture)
         }
+        defaults.set("row", forKey: KeyboardSetting.voicePictureKey)
+        XCTAssertEqual(KeyboardSetting.voicePicture(defaults), .top, "the old whole row")
         defaults.set("fireworks", forKey: KeyboardSetting.voicePictureKey)
         XCTAssertEqual(KeyboardSetting.voicePicture(defaults), .liquid)
-        XCTAssertEqual(VoicePicture.allCases, [.liquid, .row, .pulse, .bars], "the order of the setting")
+        XCTAssertEqual(VoicePicture.allCases, [.liquid, .top, .middle, .pulse, .bars], "the order of the setting")
     }
 
     func testTheVoicePicturesFollowTheVoiceAndCalmDown() {

@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -125,12 +124,12 @@ internal fun BoardBar(
     BoxWithConstraints(Modifier.fillMaxWidth().height(metrics.barRoom)) {
         val step = toolStep(maxWidth - metrics.edge * 2, (drag.order ?: prefs.pins).size)
         AnimatedVisibility(
-            prefs.voicePicture == VoicePicture.Row && state.phase == "listening", Modifier.matchParentSize(),
+            prefs.voicePicture.behind && state.phase == "listening", Modifier.matchParentSize(),
             enter = fadeIn(tween(220)), exit = fadeOut(tween(180)),
         ) {
-            // It goes on behind the gap over the keys, so it ends at them and not in a line above.
-            val room = Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).height(metrics.barRoom + metrics.rowGap / 2)
-            VoiceCanvas(VoicePicture.Row, style.voice, room) { heard(model.level.value) }
+            // The middle is where the cross and the check mark stand.
+            val over = if (prefs.voicePicture == VoicePicture.Middle) metrics.barTop - metrics.barFoot else 0.dp
+            VoiceCanvas(prefs.voicePicture, style.voice, Modifier.fillMaxSize().padding(top = over)) { heard(model.level.value) }
         }
         Pages(
             opening, strip, fadeIn(tween(180, 100)), fadeOut(tween(150)),
@@ -167,7 +166,7 @@ internal fun BoardBar(
                     }
                     Strip.Listening -> {
                         BarButton(board, R.drawable.f7_xmark, "Cancel", Modifier.rise(0), onClick = model::cancel)
-                        Listening(model, style, prefs.voicePicture)
+                        Listening(model, style, prefs.voicePicture, metrics.barRoom * PictureHeight)
                     }
                     // The microphone is a spinner meanwhile.
                     Strip.Working -> Centered {
@@ -306,25 +305,27 @@ internal fun Modifier.actionSemantics(description: String, enabled: Boolean, onC
 }
 
 @Composable
-private fun RowScope.Listening(model: KeyboardViewModel, style: KeyboardStyle, picture: VoicePicture) {
+private fun RowScope.Listening(model: KeyboardViewModel, style: KeyboardStyle, picture: VoicePicture, high: Dp) {
     val partial by model.partial.collectAsState()
     val silent by model.silent.collectAsState()
-    Row(
-        Modifier.weight(1f).padding(start = VoiceRoom - 44.dp),
-        horizontalArrangement = Arrangement.spacedBy(if (partial.isBlank()) 20.dp else 12.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Elapsed(model.since, style.hint, Modifier.rise(1))
-        // The whole row lies behind all of this. The others share the middle with the words that are heard so far.
-        if (!silent && picture != VoicePicture.Row) {
-            val room = if (partial.isBlank()) picture.wide else 56.dp
-            VoiceCanvas(picture, style.voice, Modifier.rise(2).weight(1f, fill = false).width(room).height(30.dp)) { heard(model.level.value) }
+    BoxWithConstraints(Modifier.weight(1f).padding(start = VoiceRoom - 44.dp)) {
+        val wide = minOf(maxWidth * PictureWidth, high * picture.widest)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Elapsed(model.since, style.hint, Modifier.rise(1))
+            // Some lie behind all of this. The others share the room with the words that are heard so far.
+            if (!silent && !picture.behind) {
+                VoiceCanvas(picture, style.voice, Modifier.rise(2).weight(1f, fill = false).width(wide).height(high)) { heard(model.level.value) }
+            }
+            if (silent) BarText(Silence.NOTICE, style.label, Modifier.weight(1f, fill = false))
+            else if (partial.isNotBlank()) Text(
+                partial, color = style.label, fontSize = 15.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.StartEllipsis,
+                modifier = Modifier.weight(3f, fill = false).clearAndSetSemantics {},
+            )
         }
-        if (silent) BarText(Silence.NOTICE, style.label, Modifier.weight(1f, fill = false))
-        else if (partial.isNotBlank()) Text(
-            partial, color = style.label, fontSize = 15.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.StartEllipsis,
-            modifier = Modifier.weight(3f, fill = false).clearAndSetSemantics {},
-        )
     }
 }
 

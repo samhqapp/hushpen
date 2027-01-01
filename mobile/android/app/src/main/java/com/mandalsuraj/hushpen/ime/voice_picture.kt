@@ -17,7 +17,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.Dp
+
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.abs
@@ -26,13 +26,21 @@ import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.sin
 
-/** What moves with the voice while the microphone listens. */
-enum class VoicePicture(val label: String, /** In the middle of the bar. */ val wide: Dp = 168.dp) {
+/**
+ * What moves with the voice while the microphone listens. One that lies [behind] takes the whole bar, and the others stand between the
+ * cross and the check mark. [widest] is how many times as wide as tall a picture may be: wider, its bars would be blocks.
+ */
+enum class VoicePicture(val label: String, val behind: Boolean = false, val widest: Float = Float.MAX_VALUE) {
     Liquid("Liquid"),
-    Row("Whole Row"),
-    Pulse("Thick Pulse", 94.dp),
-    Bars("Running Bars"),
+    Top("From the Top", behind = true),
+    Middle("Through the Middle", behind = true),
+    Pulse("Thick Pulse", widest = 4.5f),
+    Bars("Running Bars", widest = 10.2f),
 }
+
+/** How much of the free room a picture takes at a loud voice. */
+internal const val PictureWidth = .85f
+internal const val PictureHeight = .75f
 
 /** How loud the microphone is for the pictures: the hum of a quiet room is nothing. */
 internal fun heard(level: Float) = ((level - .15f) / .75f).coerceIn(0f, 1f)
@@ -83,29 +91,52 @@ internal class VoiceMotion {
     }
 
     fun DrawScope.draw(picture: VoicePicture, color: Color) = when (picture) {
-        VoicePicture.Row -> row(color)
         VoicePicture.Liquid -> liquid(color)
+        VoicePicture.Top -> top(color)
+        VoicePicture.Middle -> middle(color)
         VoicePicture.Pulse -> pulse(color)
         VoicePicture.Bars -> bars(color)
     }
 
-    /** Three faint hills that rise from the keys over the whole width. */
-    private fun DrawScope.row(color: Color) {
-        val loud = .12f + .88f * level
+    /** Three faint waves that hang down from the upper edge, so the keys stay clear. */
+    private fun DrawScope.top(color: Color) {
+        val loud = .14f + .86f * level
         for (layer in 0 until 3) {
             path.rewind()
-            path.moveTo(0f, size.height)
+            path.moveTo(0f, 0f)
             val points = points(size.width)
             for (index in 0..points) {
                 val u = index / points.toFloat()
-                val swing = .5f + .5f * sin(u * TURN * RowWaves[layer] - time * RowSpeeds[layer] * 2 + layer * 2)
-                path.lineTo(u * size.width, size.height - size.height * .92f * Sizes[0][layer] * loud * swing * (.35f + .65f * sin(HALF * u)))
+                path.lineTo(u * size.width, size.height * .8f * loud * wave(layer, u))
             }
-            path.lineTo(size.width, size.height)
+            path.lineTo(size.width, 0f)
             path.close()
-            drawPath(path, color, RowInks[layer])
+            drawPath(path, color, WaveInks[layer])
         }
     }
+
+    /** The same waves around the middle line, with free room above and below. */
+    private fun DrawScope.middle(color: Color) {
+        val loud = .1f + .9f * level
+        val middle = size.height / 2
+        for (layer in 0 until 3) {
+            path.rewind()
+            val points = points(size.width)
+            for (index in 0..points * 2 + 1) {
+                val above = index <= points
+                val u = (if (above) index else points * 2 + 1 - index) / points.toFloat()
+                val reach = size.height * .4f * loud * wave(layer, u)
+                val y = if (above) middle - reach else middle + reach
+                if (index == 0) path.moveTo(u * size.width, y) else path.lineTo(u * size.width, y)
+            }
+            path.close()
+            drawPath(path, color, WaveInks[layer] * 1.15f)
+        }
+    }
+
+    /** How tall the [layer] of a faint wave is at [u] of the width, 0 to 1. */
+    private fun wave(layer: Int, u: Float) =
+        Sizes[0][layer] * (.5f + .5f * sin(u * TURN * Waves[layer] - time * WaveSpeeds[layer] * 2 + layer * 2)) * (.35f + .65f * sin(HALF * u))
 
     /** Three filled waves around the middle line that swell with the voice. */
     private fun DrawScope.liquid(color: Color) {
@@ -118,7 +149,7 @@ internal class VoiceMotion {
             for (index in 0..points * 2 + 1) {
                 val above = index <= points
                 val u = (if (above) index else points * 2 + 1 - index) / points.toFloat()
-                val swing = .55f + .45f * sin(u * TURN * LiquidWaves[layer] - time * LiquidSpeeds[layer] * 3 + layer)
+                val swing = LiquidCalm[layer] + (1 - LiquidCalm[layer]) * sin(u * TURN * LiquidWaves[layer] - time * LiquidSpeeds[layer] * 3 + layer)
                 val reach = line + (middle - line) * Sizes[1][layer] * loud * sin(HALF * u).coerceAtLeast(0f).pow(1.6f) * swing
                 val y = if (above) middle - reach else middle + reach
                 if (index == 0) path.moveTo(u * size.width, y) else path.lineTo(u * size.width, y)
@@ -130,7 +161,7 @@ internal class VoiceMotion {
 
     /** Nine thick bars that jump with the voice, the middle ones most. */
     private fun DrawScope.pulse(color: Color) {
-        val unit = minOf(1.dp.toPx(), size.width / (PULSES * 11 - 5))
+        val unit = minOf(size.width, size.height * VoicePicture.Pulse.widest) / (PULSES * 11 - 5)
         val wide = 6 * unit
         val first = (size.width - (PULSES * 11 - 5) * unit) / 2
         for (index in 0 until PULSES) {
@@ -142,13 +173,17 @@ internal class VoiceMotion {
 
     /** Every bar is a moment of the voice, and all of them run to the left. */
     private fun DrawScope.bars(color: Color) {
-        val wide = 3.dp.toPx()
-        val pitch = 5.5f.dp.toPx()
-        for (back in 0..(size.width / pitch).toInt() + 1) {
-            val x = size.width - (back + part) * pitch
+        // The same number of bars in any room, but fewer beside the words, where so many would be hairlines.
+        val span = minOf(size.width, size.height * VoicePicture.Bars.widest)
+        val count = (span / (size.height * .14f)).toInt().coerceIn(1, RUNNING)
+        val pitch = span / count
+        val wide = pitch * .55f
+        val left = (size.width - span) / 2
+        for (back in 0..count + 1) {
+            val x = span - (back + part) * pitch
             // They fade at both ends, and the newest one grows in.
-            val seen = smooth((x + wide) / (pitch * 5)) * smooth((size.width - x) / (pitch * 2))
-            bar(color, x, wide, before(back) * seen, seen)
+            val seen = smooth((x + wide) / (pitch * 5)) * smooth((span - x) / (pitch * 2))
+            bar(color, left + x, wide, before(back) * seen, seen)
         }
     }
 
@@ -166,15 +201,19 @@ internal class VoiceMotion {
         const val SLICE = .055f
         const val SLICES = 64
         const val PULSES = 9
+        const val RUNNING = 30
         const val TURN = (2 * PI).toFloat()
         const val HALF = PI.toFloat()
         val Sizes = arrayOf(floatArrayOf(1f, .74f, .46f), floatArrayOf(1f, .78f, .5f))
-        val RowInks = floatArrayOf(.1f, .13f, .2f)
-        val RowWaves = floatArrayOf(1.1f, 1.7f, 2.3f)
-        val RowSpeeds = floatArrayOf(1f, -1.3f, 1.8f)
+        val WaveInks = floatArrayOf(.1f, .13f, .2f)
+        val Waves = floatArrayOf(1.1f, 1.7f, 2.3f)
+        val WaveSpeeds = floatArrayOf(1f, -1.3f, 1.8f)
         val LiquidInks = floatArrayOf(.28f, .34f, .95f)
         val LiquidWaves = floatArrayOf(1.5f, 2.1f, 2.6f)
         val LiquidSpeeds = floatArrayOf(1f, -1.4f, 1.9f)
+
+        /** The faint ones stay tall, so the picture fills its room, and the strong one has deep valleys. */
+        val LiquidCalm = floatArrayOf(.7f, .7f, .55f)
     }
 }
 

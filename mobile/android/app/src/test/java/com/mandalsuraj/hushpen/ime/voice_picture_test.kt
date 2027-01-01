@@ -32,11 +32,36 @@ class VoicePictureTest {
 
     /** How much of the picture is covered, 0 to 1. */
     private fun ink(motion: VoiceMotion, picture: VoicePicture): Float {
-        val wide = 168 * 3; val high = 30 * 3
+        val pixels = pixels(motion, picture, 168 * 3, 30 * 3)
+        return pixels.sumOf { it ushr 24 } / 255f / pixels.size
+    }
+
+    private fun pixels(motion: VoiceMotion, picture: VoicePicture, wide: Int, high: Int): IntArray {
         val bitmap = Bitmap.createBitmap(wide, high, Bitmap.Config.ARGB_8888)
         CanvasDrawScope().draw(density, LayoutDirection.Ltr, Canvas(bitmap.asImageBitmap()), Size(wide.toFloat(), high.toFloat())) { with(motion) { draw(picture, Color.Black) } }
-        val pixels = IntArray(wide * high).also { bitmap.getPixels(it, 0, wide, 0, 0, wide, high) }
-        return pixels.sumOf { it ushr 24 } / 255f / pixels.size
+        return IntArray(wide * high).also { bitmap.getPixels(it, 0, wide, 0, 0, wide, high) }
+    }
+
+    @Test fun aLoudVoiceFillsTheRoomOfAPhoneAndOfATablet() {
+        // What is left between the clock and the check mark in dp.
+        val rooms = mapOf(235 to 40, 570 to 41)
+        for ((wide, high) in rooms) for (picture in VoicePicture.entries) {
+            val w = wide * 3; val h = high * 3
+            val seen = BooleanArray(w * h)
+            // Over a second, because the waves move.
+            val motion = VoiceMotion().apply { speak(4f, 1f) }
+            repeat(60) {
+                motion.speak(1 / 60f, 1f)
+                pixels(motion, picture, w, h).forEachIndexed { at, pixel -> if (pixel ushr 24 > 12) seen[at] = true }
+            }
+            val columns = (0 until w).count { x -> (0 until h).any { seen[it * w + x] } } / w.toFloat()
+            val rows = (0 until h).count { y -> (0 until w).any { seen[y * w + it] } } / h.toFloat()
+            // The gaps between the bars count as empty.
+            val drawn = if (picture == VoicePicture.Pulse || picture == VoicePicture.Bars) .5f else .9f
+            val least = drawn * minOf(1f, high * picture.widest / wide)
+            assertTrue("$picture takes $columns of the width of $wide dp", columns >= least)
+            assertTrue("$picture takes $rows of the height of $high dp", rows >= .7f)
+        }
     }
 
     @Test fun everyPictureGrowsWithTheVoiceAndIsCalmInSilence() {

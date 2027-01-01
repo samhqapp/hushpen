@@ -10,8 +10,7 @@ struct KeyboardView: View {
     var body: some View {
         VStack(spacing: 0) {
             Bar(model: model).padding(.top, model.metrics.barTop).padding(.bottom, model.metrics.barFoot).frame(height: model.metrics.bar)
-                // It goes on behind the gap over the keys, so it ends at them and not in a line above.
-                .background { WholeRow(model: model).padding(.bottom, -model.metrics.rowGap / 2) }
+                .background { BehindBar(model: model) }
             if model.query != nil {
                 SearchResults(model: model).frame(height: model.resultsHeight)
             }
@@ -114,12 +113,14 @@ private struct VoiceFace: View {
 }
 
 /// The picture that lies behind the whole bar while the microphone listens.
-private struct WholeRow: View {
+private struct BehindBar: View {
     let model: KeyboardModel
 
     var body: some View {
-        let shown = model.pill == .listening && model.voicePicture == .row
-        ZStack { if shown { VoiceFace(model: model).transition(.opacity) } }
+        let shown = model.pill == .listening && model.voicePicture.behind
+        // The middle is where the cross and the check mark stand.
+        let over = model.voicePicture == .middle ? model.metrics.barTop - model.metrics.barFoot : 0
+        ZStack { if shown { VoiceFace(model: model).padding(.top, over).transition(.opacity) } }
             .animation(.easeOut(duration: 0.2), value: shown)
             .accessibilityHidden(true)
     }
@@ -139,11 +140,19 @@ private struct Strip: View {
             HStack(spacing: 0) {
                 Part(order: 0) { tool("xmark", label: "Cancel dictation", id: "keyboard.cancel", action: model.cancel) }
                 Part(order: 1) {
-                    HStack(spacing: 14) {
-                        Elapsed(since: model.listeningSince)
-                        if model.voicePicture != .row { VoiceFace(model: model).frame(maxWidth: model.voicePicture == .pulse ? 94 : 168).frame(height: 30).accessibilityHidden(true) }
+                    GeometryReader { room in
+                        let high = model.metrics.bar * VoicePicture.height
+                        HStack(spacing: 12) {
+                            Elapsed(since: model.listeningSince).fixedSize()
+                            if !model.voicePicture.behind {
+                                VoiceFace(model: model)
+                                    .frame(maxWidth: min(room.size.width * VoicePicture.width, high * model.voicePicture.widest))
+                                    .frame(height: high)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .frame(maxWidth: .infinity)
                 }
             }
         case .transcribing, .cleaning:

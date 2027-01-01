@@ -3,12 +3,29 @@ import UIKit
 
 /// What moves with the voice in the keyboard while the microphone listens.
 enum VoicePicture: String, CaseIterable, Sendable {
-    case liquid, row, pulse, bars
+    /// `top` keeps the stored name of the picture that it replaced, which rose from the keys.
+    case liquid, top = "row", middle, pulse, bars
+
+    /// How much of the free room a picture takes at a loud voice.
+    static let width: CGFloat = 0.85, height: CGFloat = 0.75
+
+    /// Lies behind the whole bar. The others stand between the cross and the check mark.
+    var behind: Bool { self == .top || self == .middle }
+
+    /// How many times as wide as tall the picture may be. Wider, its bars would be blocks.
+    var widest: CGFloat {
+        switch self {
+        case .pulse: 4.5
+        case .bars: 10.2
+        default: .infinity
+        }
+    }
 
     var title: String {
         switch self {
         case .liquid: "Liquid"
-        case .row: "Whole Row"
+        case .top: "From the Top"
+        case .middle: "Through the Middle"
         case .pulse: "Thick Pulse"
         case .bars: "Running Bars"
         }
@@ -20,6 +37,7 @@ struct VoiceMotion {
     /// One running bar stands for this long.
     private static let slice: CGFloat = 0.055
     private static let pulses = 9
+    private static let running = 30
 
     private(set) var time: CGFloat = 0
     /// Speech shows at once and ends slowly.
@@ -61,31 +79,62 @@ struct VoiceMotion {
     /// Draws with the fill and stroke color that the context has.
     func draw(_ picture: VoicePicture, in context: CGContext, size: CGSize) {
         switch picture {
-        case .row: row(context, size)
         case .liquid: liquid(context, size)
+        case .top: top(context, size)
+        case .middle: middle(context, size)
         case .pulse: pulse(context, size)
         case .bars: bars(context, size)
         }
     }
 
-    /// Three faint hills that rise from the keys over the whole width.
-    private func row(_ context: CGContext, _ size: CGSize) {
-        let loud = 0.12 + 0.88 * level, points = Self.points(size.width)
-        hill(0, ink: 0.1, waves: 1.1, speed: 1, tall: 1)
-        hill(1, ink: 0.13, waves: 1.7, speed: -1.3, tall: 0.74)
-        hill(2, ink: 0.2, waves: 2.3, speed: 1.8, tall: 0.46)
+    /// One of the three layers of the faint pictures.
+    private struct Layer {
+        let order: CGFloat, ink: CGFloat, waves: CGFloat, speed: CGFloat, tall: CGFloat
 
-        func hill(_ layer: CGFloat, ink: CGFloat, waves: CGFloat, speed: CGFloat, tall: CGFloat) {
+        static let all = [
+            Layer(order: 0, ink: 0.1, waves: 1.1, speed: 1, tall: 1),
+            Layer(order: 1, ink: 0.13, waves: 1.7, speed: -1.3, tall: 0.74),
+            Layer(order: 2, ink: 0.2, waves: 2.3, speed: 1.8, tall: 0.46),
+        ]
+
+        /// How tall the layer is at `u` of the width, 0 to 1.
+        func wave(_ u: CGFloat, _ time: CGFloat) -> CGFloat {
+            let swing: CGFloat = 0.5 + 0.5 * sin(u * 2 * .pi * waves - time * speed * 2 + order * 2)
+            return tall * swing * (0.35 + 0.65 * sin(.pi * u))
+        }
+    }
+
+    /// Three faint waves that hang down from the upper edge, so the keys stay clear.
+    private func top(_ context: CGContext, _ size: CGSize) {
+        let reach = size.height * 0.8 * (0.14 + 0.86 * level), points = Self.points(size.width)
+        for layer in Layer.all {
             context.beginPath()
-            context.move(to: CGPoint(x: 0, y: size.height))
+            context.move(to: .zero)
             for index in 0...points {
                 let u = CGFloat(index) / CGFloat(points)
-                let swing = 0.5 + 0.5 * sin(u * 2 * .pi * waves - time * speed * 2 + layer * 2)
-                context.addLine(to: CGPoint(x: u * size.width, y: size.height * (1 - 0.92 * tall * loud * swing * (0.35 + 0.65 * sin(.pi * u)))))
+                context.addLine(to: CGPoint(x: u * size.width, y: reach * layer.wave(u, time)))
             }
-            context.addLine(to: CGPoint(x: size.width, y: size.height))
+            context.addLine(to: CGPoint(x: size.width, y: 0))
             context.closePath()
-            context.setAlpha(ink)
+            context.setAlpha(layer.ink)
+            context.fillPath()
+        }
+    }
+
+    /// The same waves around the middle line, with free room above and below.
+    private func middle(_ context: CGContext, _ size: CGSize) {
+        let reach = size.height * 0.4 * (0.1 + 0.9 * level), points = Self.points(size.width), middle = size.height / 2
+        for layer in Layer.all {
+            context.beginPath()
+            for index in 0...(points * 2 + 1) {
+                let above = index <= points
+                let u = CGFloat(above ? index : points * 2 + 1 - index) / CGFloat(points)
+                let tall = reach * layer.wave(u, time)
+                let point = CGPoint(x: u * size.width, y: above ? middle - tall : middle + tall)
+                if index == 0 { context.move(to: point) } else { context.addLine(to: point) }
+            }
+            context.closePath()
+            context.setAlpha(layer.ink * 1.15)
             context.fillPath()
         }
     }
@@ -93,16 +142,17 @@ struct VoiceMotion {
     /// Three filled waves around the middle line that swell with the voice.
     private func liquid(_ context: CGContext, _ size: CGSize) {
         let loud = 0.1 + 0.9 * level, points = Self.points(size.width), middle = size.height / 2
-        wave(0, ink: 0.28, waves: 1.5, speed: 1, tall: 1)
-        wave(1, ink: 0.34, waves: 2.1, speed: -1.4, tall: 0.78)
-        wave(2, ink: 0.95, waves: 2.6, speed: 1.9, tall: 0.5)
+        // The faint ones stay tall, so the picture fills its room, and the strong one has deep valleys.
+        wave(0, ink: 0.28, waves: 1.5, speed: 1, tall: 1, calm: 0.7)
+        wave(1, ink: 0.34, waves: 2.1, speed: -1.4, tall: 0.78, calm: 0.7)
+        wave(2, ink: 0.95, waves: 2.6, speed: 1.9, tall: 0.5, calm: 0.55)
 
-        func wave(_ layer: CGFloat, ink: CGFloat, waves: CGFloat, speed: CGFloat, tall: CGFloat) {
+        func wave(_ layer: CGFloat, ink: CGFloat, waves: CGFloat, speed: CGFloat, tall: CGFloat, calm: CGFloat) {
             context.beginPath()
             for index in 0...(points * 2 + 1) {
                 let above = index <= points
                 let u = CGFloat(above ? index : points * 2 + 1 - index) / CGFloat(points)
-                let swing = 0.55 + 0.45 * sin(u * 2 * .pi * waves - time * speed * 3 + layer)
+                let swing = calm + (1 - calm) * sin(u * 2 * .pi * waves - time * speed * 3 + layer)
                 let reach = 1 + (middle - 1) * tall * loud * pow(max(sin(.pi * u), 0), 1.6) * swing
                 let point = CGPoint(x: u * size.width, y: above ? middle - reach : middle + reach)
                 if index == 0 { context.move(to: point) } else { context.addLine(to: point) }
@@ -115,7 +165,7 @@ struct VoiceMotion {
 
     /// Nine thick bars that jump with the voice, the middle ones most.
     private func pulse(_ context: CGContext, _ size: CGSize) {
-        let span = CGFloat(Self.pulses * 11 - 5), unit = min(1, size.width / span), first = (size.width - span * unit) / 2
+        let span = CGFloat(Self.pulses * 11 - 5), unit = min(size.width, size.height * VoicePicture.pulse.widest) / span, first = (size.width - span * unit) / 2
         context.setLineCap(.round)
         for index in 0..<Self.pulses {
             let out = CGFloat(abs(index - Self.pulses / 2)) / CGFloat(Self.pulses / 2)
@@ -126,13 +176,17 @@ struct VoiceMotion {
 
     /// Every bar is a moment of the voice, and all of them run to the left.
     private func bars(_ context: CGContext, _ size: CGSize) {
-        let wide: CGFloat = 3, pitch: CGFloat = 5.5
+        guard size.width > 0, size.height > 0 else { return }
+        // The same number of bars in any room, but fewer in a narrow one, where so many would be hairlines.
+        let span = min(size.width, size.height * VoicePicture.bars.widest), left = (size.width - span) / 2
+        let count = min(Self.running, max(1, Int(span / (size.height * 0.14))))
+        let pitch = span / CGFloat(count), wide = pitch * 0.55
         context.setLineCap(.round)
-        for back in 0...(Int(size.width / pitch) + 1) {
-            let x = size.width - (CGFloat(back) + part) * pitch
+        for back in 0...(count + 1) {
+            let x = span - (CGFloat(back) + part) * pitch
             // They fade at both ends, and the newest one grows in.
-            let seen = Self.smooth((x + wide) / (pitch * 5)) * Self.smooth((size.width - x) / (pitch * 2))
-            bar(context, size, x: x, wide: wide, loud: before(back) * seen, ink: seen)
+            let seen = Self.smooth((x + wide) / (pitch * 5)) * Self.smooth((span - x) / (pitch * 2))
+            bar(context, size, x: left + x, wide: wide, loud: before(back) * seen, ink: seen)
         }
     }
 
@@ -178,7 +232,7 @@ struct VoiceCanvas: UIViewRepresentable {
     }
 
     final class Face: UIView {
-        var picture = VoicePicture.row
+        var picture = VoicePicture.liquid
         var level: CGFloat?
         var moves = true { didSet { if moves != oldValue { run() } } }
         private var motion = VoiceMotion()

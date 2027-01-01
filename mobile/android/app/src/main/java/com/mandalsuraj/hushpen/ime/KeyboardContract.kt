@@ -171,7 +171,8 @@ data class KeyboardPrefs(
                 echoCanceler = flag("kb.echoCanceler", d.echoCanceler),
                 inputGain = preferences.getInt("kb.inputGain", d.inputGain).coerceIn(25, 400),
                 gifs = flag("kb.gifs", d.gifs),
-                voicePicture = enumOr(preferences.getString("kb.voicePicture", null), d.voicePicture),
+                // "Row" was the picture that rose from the keys.
+                voicePicture = enumOr(preferences.getString("kb.voicePicture", null).let { if (it == "Row") VoicePicture.Top.name else it }, d.voicePicture),
             )
         }
 

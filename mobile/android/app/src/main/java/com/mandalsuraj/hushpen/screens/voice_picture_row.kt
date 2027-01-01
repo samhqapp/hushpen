@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.R
 import com.mandalsuraj.hushpen.ime.KeyboardStyle
+import com.mandalsuraj.hushpen.ime.PictureHeight
+import com.mandalsuraj.hushpen.ime.PictureWidth
 import com.mandalsuraj.hushpen.ime.VoiceCanvas
 import com.mandalsuraj.hushpen.ime.VoicePicture
 import com.mandalsuraj.hushpen.ime.madeUpVoice
@@ -52,6 +56,7 @@ internal fun VoicePictureRow(chosen: VoicePicture, onPick: (VoicePicture) -> Uni
             VoicePicture.entries.chunked(2).forEach { pair ->
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
                     pair.forEach { Tile(it, it == chosen, seen, Modifier.weight(1f)) { onPick(it) } }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -70,7 +75,7 @@ private fun Tile(picture: VoicePicture, chosen: Boolean, moving: Boolean, modifi
             Modifier.fillMaxWidth().height(56.dp).clip(TileShape).background(style.board).border(if (chosen) 2.dp else 1.dp, if (chosen) ios.tint else ios.separator, TileShape),
             contentAlignment = Alignment.Center,
         ) {
-            val room = if (picture == VoicePicture.Row) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(30.dp).padding(horizontal = 14.dp)
+            val room = if (picture.behind) Modifier.fillMaxSize() else Modifier.fillMaxWidth(PictureWidth).fillMaxHeight(PictureHeight)
             VoiceCanvas(picture, style.voice, room, moving) { madeUpVoice(it) }
         }
         Row(Modifier.padding(vertical = 7.dp), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
