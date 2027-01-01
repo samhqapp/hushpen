@@ -3,6 +3,7 @@ package com.mandalsuraj.hushpen.screens
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mandalsuraj.hushpen.DownloadState
+import com.mandalsuraj.hushpen.core.LargeModel
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelDetails
 import com.mandalsuraj.hushpen.core.ModelStatus
@@ -15,6 +16,9 @@ import kotlinx.coroutines.flow.StateFlow
 
 interface ModelsData {
     val models: StateFlow<List<Model>>
+
+    /** The models this phone has too little memory for. */
+    val tooLarge: StateFlow<List<LargeModel>>
     val selectedModel: StateFlow<String>
     val selectedCleanupModel: StateFlow<String>
     val download: StateFlow<DownloadState>
@@ -34,10 +38,14 @@ interface ModelsData {
 
     /** What the catalog says about a model, or nothing before it is read. */
     fun details(id: String): ModelDetails?
+
+    /** The names of the languages a speech model hears. */
+    fun languages(id: String): List<String>
 }
 
 class ModelsViewModel(private val repository: ModelsData, private val downloads: DownloadControl) : ViewModel() {
     val models = repository.models
+    val tooLarge = repository.tooLarge
     val selectedModel = repository.selectedModel
     val selectedCleanupModel = repository.selectedCleanupModel
     val download = repository.download
@@ -48,6 +56,7 @@ class ModelsViewModel(private val repository: ModelsData, private val downloads:
     fun seenMoved() = repository.seenModelNotice()
 
     fun details(id: String) = repository.details(id)
+    fun languages(id: String) = repository.languages(id)
     fun refresh() = run { repository.refresh() }
     fun download(id: String) {
         mutableNotice.value = null

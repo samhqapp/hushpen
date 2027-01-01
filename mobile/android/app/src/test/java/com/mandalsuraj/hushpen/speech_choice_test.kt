@@ -3,7 +3,7 @@ package com.mandalsuraj.hushpen
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
-import com.mandalsuraj.hushpen.screens.foldedPacks
+import com.mandalsuraj.hushpen.screens.frontPack
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -28,12 +28,13 @@ class SpeechChoiceTest {
         assertEquals(base.id, unsavedSpeech(listOf(tiny, base))?.id)
     }
 
-    @Test fun onlyPacksNobodyAskedForWaitBehindTheirRow() {
-        val models = listOf(
-            tiny, speech("tinyasr-fr"), speech("tinyasr-hi", ready = true), speech("tinyasr-ja"),
-            Model("tinyasr-ko", "TinyASR", ModelKind.SPEECH, 1u, false, ModelStatus.DAMAGED), speech("base-q5_1"),
-        )
-        assertEquals(listOf("tinyasr-fr"), foldedPacks(models, "tinyasr-ja").map { it.id })
+    @Test fun thePackInUseStandsForAllPacksAndWithoutOneTheRecommendedPackDoes() {
+        val packs = listOf(speech("tinyasr-fr"), tiny, speech("tinyasr-hi", ready = true))
+        assertEquals("tinyasr-hi", frontPack(packs, "tinyasr-hi")?.id)
+        assertEquals("tinyasr-en", frontPack(packs, "base-q5_1")?.id)
+        assertEquals("A chosen pack that is not here is not in use.", "tinyasr-en", frontPack(packs, "tinyasr-fr")?.id)
+        assertEquals("tinyasr-hi", frontPack(packs - tiny, "base-q5_1")?.id)
+        assertNull(frontPack(emptyList(), "base-q5_1"))
     }
 
     @Test fun aLanguageChangesOnlyBetweenDownloadedTinyAsrPacks() {

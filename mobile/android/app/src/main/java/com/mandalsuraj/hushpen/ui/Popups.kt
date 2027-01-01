@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +41,9 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -90,6 +94,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
@@ -230,7 +235,7 @@ fun IosMenu(open: Boolean, anchor: Anchor, items: List<MenuItem>, onClose: () ->
             .widthIn(min = if (small) 224.dp else 250.dp)
             .width(IntrinsicSize.Max)
             .card(RoundedCornerShape(30.dp), ios.card, ios.separator)
-            .edgeFade(scroll)
+            .edgeFade(scroll, ground = ios.card)
             .verticalScroll(scroll, flingBehavior = appleFling())
             .padding(vertical = if (small) 7.5.dp else 10.dp),
     ) {
@@ -409,13 +414,35 @@ private fun Capsule(text: String, color: Color, modifier: Modifier, onClick: () 
  * Apple's sheet: a card that floats 8 from the edges, with a cross at the left and, when [onDone] is there, a blue check at the right.
  * The check closes the sheet by itself, and [content] gets the same way to close it.
  */
+@Composable
+fun IosSheet(title: String, onClose: () -> Unit, onDone: (() -> Unit)? = null, canFinish: Boolean = true, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) = Sheet(title, onClose, onDone, canFinish) { close ->
+    val scroll = rememberScrollState()
+    Column(
+        Modifier
+            .weight(1f, fill = false)
+            .edgeFade(scroll, ground = LocalIos.current.page)
+            .verticalScroll(scroll, flingBehavior = appleFling())
+            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
+    ) { content(close) }
+}
+
+/** The same sheet for a long list: its rows are made only when they come into view, and the page stays in sight above it. */
+@Composable
+fun IosListSheet(title: String, onClose: () -> Unit, content: LazyListScope.() -> Unit) = Sheet(title, onClose) {
+    val list = rememberLazyListState()
+    val most = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } * .85f
+    LazyColumn(
+        Modifier.weight(1f, fill = false).heightIn(max = most).edgeFade(list, ground = LocalIos.current.page), list,
+        WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).asPaddingValues(), flingBehavior = appleFling(), content = content,
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun IosSheet(title: String, onClose: () -> Unit, onDone: (() -> Unit)? = null, canFinish: Boolean = true, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+private fun Sheet(title: String, onClose: () -> Unit, onDone: (() -> Unit)? = null, canFinish: Boolean = true, body: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
     val ios = LocalIos.current
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val scroll = rememberScrollState()
     // Over another app's page, as when a file is shared, only Android's own band makes sure that its three buttons can be seen.
     val band = LocalActivity.current?.window?.isNavigationBarContrastEnforced == true
     // Material's own dimming ends at the keyboard, and beside its round corners the page would stay bright. The window's ground goes on behind it.
@@ -465,13 +492,7 @@ fun IosSheet(title: String, onClose: () -> Unit, onDone: (() -> Unit)? = null, c
                         GlassButton(R.drawable.f7_checkmark, "Done", Modifier.align(Alignment.CenterEnd), fill = if (canFinish) tint else ios.off, enabled = canFinish, iconSize = SignSize) { onDone(); close() }
                     }
                 }
-                Column(
-                    Modifier
-                        .weight(1f, fill = false)
-                        .edgeFade(scroll)
-                        .verticalScroll(scroll, flingBehavior = appleFling())
-                        .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
-                ) { content(::close) }
+                body(::close)
             }
         }
     }

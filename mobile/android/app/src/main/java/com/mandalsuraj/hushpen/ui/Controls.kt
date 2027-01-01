@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -50,6 +51,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -262,6 +264,13 @@ fun RowLine(start: Dp = LocalPageFrame.current.inset, end: Dp = LocalPageFrame.c
         val wide = 1.dp.toPx()
         drawRect(color, Offset(from.toPx(), -wide), Size(size.width - (from + to).toPx(), wide))
     })
+}
+
+/** The finest line there is, between two parts of one card. It fades out at both ends. */
+@Composable
+fun FadedLine() {
+    val color = LocalIos.current.separator
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(with(LocalDensity.current) { 1.toDp() }).background(Brush.horizontalGradient(0f to Color.Transparent, .06f to color, .94f to color, 1f to Color.Transparent)))
 }
 
 /** The arrow of a row that opens a page. Its ink ends where a value without an arrow would. A [turn] of 90 points it down. */

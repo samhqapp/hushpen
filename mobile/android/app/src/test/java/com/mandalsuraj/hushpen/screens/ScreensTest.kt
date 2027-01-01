@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.DownloadState
+import com.mandalsuraj.hushpen.core.LargeModel
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
@@ -315,21 +316,43 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         assertEquals(List(steps.size) { "done" }, asked)
     }
 
-    @Test fun theOtherTinyAsrLanguagesOpenBelowTheRecommendedModel() {
-        fun pack(id: String, name: String, recommended: Boolean = false) = Model(id, name, ModelKind.SPEECH, 33_500_000u, recommended, ModelStatus.MISSING)
+    private fun pack(id: String, name: String, status: ModelStatus = ModelStatus.MISSING) = Model(id, name, ModelKind.SPEECH, 33_500_000u, id == "tinyasr-en", status)
+
+    @Test fun theOtherLanguagePacksOpenInASheet() {
         models.selectedModel.value = "tinyasr-en"
-        models.models.value = listOf(pack("tinyasr-en", "TinyASR English", recommended = true), pack("tinyasr-fr", "TinyASR French"), model(ModelStatus.READY).copy(recommended = false))
+        models.models.value = listOf(pack("tinyasr-en", "TinyASR English"), pack("tinyasr-fr", "TinyASR French"), pack("tinyasr-hi", "TinyASR Hindi", ModelStatus.READY), model(ModelStatus.READY).copy(recommended = false))
         val settingsPage = SettingsViewModel(settings)
         show { ModelsScreen(modelsPage, settingsPage, actions.beforeDownload) { } }
-        compose.onNodeWithTag("models.tinyasr-fr").assertDoesNotExist()
-        compose.onNodeWithTag("models.packs").performScrollTo().performClick()
-        compose.waitForIdle()
         checkLayout()
-        picture("models-packs")
-        compose.onNodeWithTag("models.tinyasr-fr").performScrollTo().assertIsDisplayed()
+        picture("models")
+        compose.onNodeWithTag("packs.tinyasr-fr").assertDoesNotExist()
+        compose.onNodeWithTag("models.packs").performScrollTo().performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        picture("models-packs", compose.onNodeWithTag("packs.tinyasr-fr"))
+        compose.onNodeWithText("Hindi, Marathi, Urdu").assertExists()
+        compose.onNodeWithContentDescription("Delete TinyASR Hindi").assertExists()
+        compose.onNodeWithContentDescription("Use TinyASR Hindi").performClick()
+        compose.onNodeWithTag("packs.tinyasr-fr").assertExists()
         compose.onNodeWithContentDescription("Download TinyASR French").performClick()
         compose.waitForIdle()
         assertEquals(listOf("notice"), asked)
+        assertEquals("tinyasr-hi", models.selectedModel.value)
+    }
+
+    @Test fun aPackThatDownloadsShowsOnThePageAndAModelThatIsTooLargeSaysWhatItNeeds() {
+        models.models.value = listOf(pack("tinyasr-en", "TinyASR English", ModelStatus.READY), pack("tinyasr-fr", "TinyASR French"))
+        models.selectedModel.value = "tinyasr-en"
+        models.tooLarge.value = listOf(LargeModel("unified", "Nemotron Unified", ModelKind.SPEECH, 1_300_000_000u, "Runs on this computer", 8u.toUByte()))
+        models.download.value = DownloadState("tinyasr-fr", 12_000_000u, 33_500_000u)
+        downloads.status.value = DownloadStatus("tinyasr-fr")
+        val settingsPage = SettingsViewModel(settings)
+        show { ModelsScreen(modelsPage, settingsPage, actions.beforeDownload) { } }
+        compose.onNodeWithText("French: Downloading 12 MB of 34 MB").assertExists()
+        compose.onNodeWithText("GB of memory", substring = true).performScrollTo()
+        compose.onNodeWithContentDescription("Download Nemotron Unified").assertDoesNotExist()
+        checkLayout()
+        picture("models-download")
     }
 
     @Test fun aFailedModelDownloadSaysWhyAndEveryStepCanWait() {

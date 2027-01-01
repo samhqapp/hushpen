@@ -16,6 +16,7 @@ import com.mandalsuraj.hushpen.core.DownloadProgress
 import com.mandalsuraj.hushpen.core.Engine
 import com.mandalsuraj.hushpen.core.History
 import com.mandalsuraj.hushpen.core.HistoryEntry
+import com.mandalsuraj.hushpen.core.LargeModel
 import com.mandalsuraj.hushpen.core.ModelDetails
 import com.mandalsuraj.hushpen.core.NewHistoryEntry
 import com.mandalsuraj.hushpen.core.LivePartial
@@ -175,6 +176,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     private val cleaning = AtomicInteger()
     private val mutableModels = MutableStateFlow<List<Model>>(emptyList())
     override val models: StateFlow<List<Model>> = mutableModels
+    private val mutableTooLarge = MutableStateFlow<List<LargeModel>>(emptyList())
+    override val tooLarge: StateFlow<List<LargeModel>> = mutableTooLarge
     private val mutableSelected = MutableStateFlow(preferences.getString("speechModel", "").orEmpty())
     override val selectedModel: StateFlow<String> = mutableSelected
     private val mutableMoved = MutableStateFlow<String?>(null)
@@ -236,6 +239,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             mutablePresets.value = presetStore.list()
             if (mutableRemote.value.enabled) mutableDesktops.value = remoteClient.desktops()
             mutableModels.value = catalog.models()
+            mutableTooLarge.value = catalog.tooLarge()
             leaveRetiredModel()
             if (mutableSelected.value.isEmpty()) {
                 val first = unsavedSpeech(mutableModels.value)
@@ -425,6 +429,8 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
     }
 
     override fun details(id: String): ModelDetails? = if (ready) catalog.details(id) else null
+
+    override fun languages(id: String): List<String> = if (ready) catalog.facts(id)?.languages.orEmpty().map { it.name } else emptyList()
 
     /** With TinyASR also the languages of its other downloaded packs. Choosing one of them changes the pack. */
     private fun languagesOf(id: String): List<SpeechLanguage> {
