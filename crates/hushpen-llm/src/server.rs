@@ -409,6 +409,7 @@ impl Worker {
                                     );
                                 }
                             }
+                            hushpen_core::memory::release_unused();
                             continue;
                         }
                         Err(RecvTimeoutError::Timeout) => {
@@ -427,8 +428,6 @@ impl Worker {
                             let again = remembered.clone().unwrap_or_else(|| spec.clone());
                             return SessionEnd::Reload(again);
                         }
-                        drop(job_spec);
-                        hushpen_core::memory::release_unused();
                         load_ms = 0;
                     }
                     Work::Load(new) if new.same_model(spec) => {
