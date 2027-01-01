@@ -44,7 +44,7 @@ struct StorageScreen: View {
             // Earlier versions kept recordings of any length. This is the only way to get their space back.
             if recordings > 0 { Section("Recordings") { row("Saved recordings", detail: nil, bytes: recordings, .recordings) } }
         }
-        .scrollEdgeFade()
+        .scrollEdgeFade(over: Color(.systemGroupedBackground))
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Storage")
         .navigationBarTitleDisplayMode(.inline)

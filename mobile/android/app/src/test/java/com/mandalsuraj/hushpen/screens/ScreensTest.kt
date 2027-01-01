@@ -31,6 +31,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mandalsuraj.hushpen.DownloadState
+import com.mandalsuraj.hushpen.core.LargeModel
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.ModelKind
 import com.mandalsuraj.hushpen.core.ModelStatus
@@ -55,10 +57,14 @@ import com.mandalsuraj.hushpen.data.HistoryItem
 import com.mandalsuraj.hushpen.data.StorageUsage
 import com.mandalsuraj.hushpen.download.DownloadFailure
 import com.mandalsuraj.hushpen.download.DownloadStatus
+import com.mandalsuraj.hushpen.ui.AppFrame
 import com.mandalsuraj.hushpen.ui.HushpenTheme
 import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.LocalIos
+import com.mandalsuraj.hushpen.ui.MainButton
+import com.mandalsuraj.hushpen.ui.TabItem
+import com.mandalsuraj.hushpen.ui.WithActions
 import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -315,21 +321,43 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         assertEquals(List(steps.size) { "done" }, asked)
     }
 
-    @Test fun theOtherTinyAsrLanguagesOpenBelowTheRecommendedModel() {
-        fun pack(id: String, name: String, recommended: Boolean = false) = Model(id, name, ModelKind.SPEECH, 33_500_000u, recommended, ModelStatus.MISSING)
+    private fun pack(id: String, name: String, status: ModelStatus = ModelStatus.MISSING) = Model(id, name, ModelKind.SPEECH, 33_500_000u, id == "tinyasr-en", status)
+
+    @Test fun theOtherLanguagePacksOpenInASheet() {
         models.selectedModel.value = "tinyasr-en"
-        models.models.value = listOf(pack("tinyasr-en", "TinyASR English", recommended = true), pack("tinyasr-fr", "TinyASR French"), model(ModelStatus.READY).copy(recommended = false))
+        models.models.value = listOf(pack("tinyasr-en", "TinyASR English"), pack("tinyasr-fr", "TinyASR French"), pack("tinyasr-hi", "TinyASR Hindi", ModelStatus.READY), model(ModelStatus.READY).copy(recommended = false))
         val settingsPage = SettingsViewModel(settings)
         show { ModelsScreen(modelsPage, settingsPage, actions.beforeDownload) { } }
-        compose.onNodeWithTag("models.tinyasr-fr").assertDoesNotExist()
-        compose.onNodeWithTag("models.packs").performScrollTo().performClick()
-        compose.waitForIdle()
         checkLayout()
-        picture("models-packs")
-        compose.onNodeWithTag("models.tinyasr-fr").performScrollTo().assertIsDisplayed()
+        picture("models")
+        compose.onNodeWithTag("packs.tinyasr-fr").assertDoesNotExist()
+        compose.onNodeWithTag("models.packs").performScrollTo().performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        picture("models-packs", compose.onNodeWithTag("packs.tinyasr-fr"))
+        compose.onNodeWithText("Hindi, Marathi, Urdu").assertExists()
+        compose.onNodeWithContentDescription("Delete TinyASR Hindi").assertExists()
+        compose.onNodeWithContentDescription("Use TinyASR Hindi").performClick()
+        compose.onNodeWithTag("packs.tinyasr-fr").assertExists()
         compose.onNodeWithContentDescription("Download TinyASR French").performClick()
         compose.waitForIdle()
         assertEquals(listOf("notice"), asked)
+        assertEquals("tinyasr-hi", models.selectedModel.value)
+    }
+
+    @Test fun aPackThatDownloadsShowsOnThePageAndAModelThatIsTooLargeSaysWhatItNeeds() {
+        models.models.value = listOf(pack("tinyasr-en", "TinyASR English", ModelStatus.READY), pack("tinyasr-fr", "TinyASR French"))
+        models.selectedModel.value = "tinyasr-en"
+        models.tooLarge.value = listOf(LargeModel("unified", "Nemotron Unified", ModelKind.SPEECH, 1_300_000_000u, "Runs on this computer", 8u.toUByte()))
+        models.download.value = DownloadState("tinyasr-fr", 12_000_000u, 33_500_000u)
+        downloads.status.value = DownloadStatus("tinyasr-fr")
+        val settingsPage = SettingsViewModel(settings)
+        show { ModelsScreen(modelsPage, settingsPage, actions.beforeDownload) { } }
+        compose.onNodeWithText("French: Downloading 12 MB of 34 MB").assertExists()
+        compose.onNodeWithText("GB of memory", substring = true).performScrollTo()
+        compose.onNodeWithContentDescription("Download Nemotron Unified").assertDoesNotExist()
+        checkLayout()
+        picture("models-download")
     }
 
     @Test fun aFailedModelDownloadSaysWhyAndEveryStepCanWait() {
@@ -442,6 +470,15 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         val line = compose.onNode(hasText(long) and hasClickAction()).getBoundsInRoot()
         assertTrue("$line in $screen", line.left >= 7.5.dp && line.right <= screen.right - 7.5.dp)
         picture("long-menu", compose.onAllNodes(isRoot()).onLast())
+    }
+
+    @Test fun besideAListTheTabsStayUnderTheButtonsOfAPage() {
+        val tabs = Tab.entries.map { TabItem(it.root.title, it.icon, it == Tab.History) { } }
+        show { AppFrame(tabs, tabBar = false) { WithActions(true, { MainButton("Copy", Modifier.testTag("copy")) { } }) { ListScreen("Dictation", {}) { } } } }
+        // A phone goes back from the page, and its tabs give the buttons their place.
+        compose.onAllNodesWithText("Stats").assertCountEquals(if (room.startsWith("tablet")) 1 else 0)
+        if (room.startsWith("tablet")) assertTrue(compose.onNodeWithTag("copy").getBoundsInRoot().bottom < compose.onNodeWithText("Stats").getBoundsInRoot().top)
+        picture("actions")
     }
 
     companion object {

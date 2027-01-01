@@ -26,13 +26,13 @@ internal val ToolbarItem.short: String
 
 internal val ToolbarItem.icon: Int
     get() = when (this) {
-        ToolbarItem.Clipboard -> R.drawable.ms_content_paste
-        ToolbarItem.Undo -> R.drawable.f7_arrow_uturn_left
+        ToolbarItem.Clipboard -> R.drawable.bar_clipboard
+        ToolbarItem.Undo -> R.drawable.f7_arrow_uturn_left_light
         ToolbarItem.Redo -> R.drawable.f7_arrow_uturn_right
-        ToolbarItem.Presets -> R.drawable.f7_text_badge_checkmark
-        ToolbarItem.Language -> R.drawable.ms_translate
-        ToolbarItem.PasteLast -> R.drawable.f7_text_insert
-        ToolbarItem.ReadAloud -> R.drawable.f7_speaker_2
-        ToolbarItem.Edit -> R.drawable.f7_pencil
-        ToolbarItem.KeyboardPicker -> R.drawable.f7_keyboard
+        ToolbarItem.Presets -> R.drawable.bar_wand
+        ToolbarItem.Language -> R.drawable.f7_globe
+        ToolbarItem.PasteLast -> R.drawable.bar_insert
+        ToolbarItem.ReadAloud -> R.drawable.bar_speaker
+        ToolbarItem.Edit -> R.drawable.bar_edit
+        ToolbarItem.KeyboardPicker -> R.drawable.bar_keyboard
     }

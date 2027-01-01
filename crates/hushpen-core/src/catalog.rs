@@ -352,6 +352,8 @@ pub const PHONE_RETIRED_SPEECH: [&str; 1] = [SPEECH_TURBO];
 pub const PHONE_MEMORY_FACTOR: u64 = 3;
 const PHONE_UNKNOWN_MEMORY: u64 = 2_100_000_000;
 const PHONE_CLEANUP_MEMORY: u64 = 4_000_000_000;
+/// The memory sizes phones are sold with, in GB.
+const PHONE_SIZES: [u8; 7] = [2, 3, 4, 6, 8, 12, 16];
 
 fn phone_memory(physical_memory_bytes: u64) -> u64 {
     if physical_memory_bytes == 0 {
@@ -406,6 +408,26 @@ pub fn phone_models(physical_memory_bytes: u64) -> Vec<&'static ModelEntry> {
                 .filter(|_| memory >= PHONE_CLEANUP_MEMORY)
                 .filter_map(|id| catalog.llm(id)),
         )
+        .collect()
+}
+
+/// The phone models that need more memory than this phone has, each with the smallest phone that
+/// runs it, as the size in GB it is sold with. A phone never downloads or loads one of these.
+pub fn phone_models_too_large(physical_memory_bytes: u64) -> Vec<(&'static ModelEntry, u8)> {
+    let offered = phone_models(physical_memory_bytes);
+    phone_models(u64::MAX)
+        .into_iter()
+        .filter(|entry| !offered.iter().any(|other| other.id == entry.id))
+        .filter_map(|entry| {
+            let size = PHONE_SIZES.into_iter().find(|size| {
+                // The system keeps a part for itself and reports the rest.
+                let reported = u64::from(*size) * (1 << 30) / 100 * 85;
+                phone_models(reported)
+                    .iter()
+                    .any(|other| other.id == entry.id)
+            })?;
+            Some((entry, size))
+        })
         .collect()
 }
 

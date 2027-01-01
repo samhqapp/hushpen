@@ -173,7 +173,7 @@ class HushpenInputMethod : InputMethodService(), LifecycleOwner, ViewModelStoreO
                 moveCursor = ::moveCursor, moveLines = { moveCursor(it, vertical = true) },
                 otherKeyboards = ::otherKeyboards, switchTo = ::switchTo, showKeyboardPicker = ::showKeyboardPicker,
                 undo = { editHistory(redo = false) }, redo = { editHistory(redo = true) },
-                openSettings = { open(MainActivity.OPEN_KEYBOARD_SETTINGS) },
+                openSettings = { open(MainActivity.OPEN_KEYBOARD_SETTINGS) }, openAllSettings = { open(MainActivity.OPEN_SETTINGS) },
                 openApp = { open(pageFor(model.state.value.notice) ?: Intent.ACTION_MAIN) },
                 hide = { requestHideSelf(0) }, openModels = { open(DownloadService.OPEN_MODELS) }, pickWord = ::pickWord,
             )

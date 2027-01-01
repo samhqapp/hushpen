@@ -92,7 +92,7 @@ private struct HuggingFaceSheet: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .scrollEdgeFade()
+            .scrollEdgeFade(over: Color(.systemGroupedBackground))
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Hugging Face")
             .navigationBarTitleDisplayMode(.inline)

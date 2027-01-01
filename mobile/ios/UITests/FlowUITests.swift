@@ -370,7 +370,7 @@ final class FlowUITests: XCTestCase {
         flip("keyboard.settings.textCleanup", in: editor)
         element("keyboard.settings.all", in: editor).tap()
         let cleanup = phone.switches["settings.cleanup"]
-        XCTAssertTrue(phone.navigationBars["Settings"].waitForExistence(timeout: 20), "All Settings opens the app's Settings page")
+        XCTAssertTrue(phone.navigationBars["Settings"].waitForExistence(timeout: 20), "Open all settings opens the app's Settings page")
         scroll(to: cleanup)
         attach(phone, name: "Settings from the keyboard", keep: true)
         for _ in 0..<10 where cleanup.value as? String != "1" { sleep(1) }
@@ -443,16 +443,12 @@ final class FlowUITests: XCTestCase {
         expectKeyboardOn()
     }
 
-    /// The rows are at the top while a part of the setup is missing, and under Advanced once all of it is done.
+    /// The rows are at the top while a part of the setup is missing, and far down the page once all of it is done.
     private func expectKeyboardOn() {
         let marks = ["Keyboard On", "Full Access Allowed"].map { state in
             phone.descendants(matching: .any).matching(NSPredicate(format: "label == %@", state)).firstMatch
         }
-        if !element("onboarding.keyboard", in: phone).waitForExistence(timeout: 5) {
-            let advanced = element("settings.advanced", in: phone)
-            scroll(to: advanced)
-            advanced.tap()
-        }
+        XCTAssertTrue(phone.navigationBars["Settings"].waitForExistence(timeout: 10))
         for mark in marks { scroll(to: mark) }
     }
 

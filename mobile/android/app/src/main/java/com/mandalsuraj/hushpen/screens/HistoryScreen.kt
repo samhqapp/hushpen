@@ -152,7 +152,7 @@ fun HistoryScreen(model: HistoryViewModel, open: String?, step: Pair<String, () 
             days.forEachIndexed { index, (day, entries) ->
                 item(key = "day:$day") {
                     Text(
-                        dayLabel(context, entries.first().createdMs), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = LocalIos.current.secondary,
+                        remember(day, today) { dayLabel(context, entries.first().createdMs) }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = LocalIos.current.secondary,
                         // Beside a page the cards have no color of their own, so the days stand in line with the texts.
                         modifier = Modifier.animateItem().padding(horizontal = CardSide + if (LocalPageFrame.current.list) 16.dp else 4.dp)
                             .padding(top = if (index == 0) 0.dp else 18.dp).semantics { heading() },
@@ -184,7 +184,7 @@ private fun ExportButton(model: HistoryViewModel) {
 
 /**
  * One dictation: its text, then the time, the numbers and a copy icon on one line. While selecting, a circle takes the icon's place.
- * Beside a page on a tablet the cards lie on the sidebar color, and the open one is marked.
+ * Beside a page on a tablet the cards lie on the color of that half, and the open one is marked.
  */
 @Composable
 internal fun HistoryCard(
@@ -215,16 +215,18 @@ internal fun HistoryCard(
     }
 }
 
-/** When it was, and as many of its numbers as have room beside that. */
+/** When it was, and as many of its numbers as have room beside that. Home leaves out how long the model [took]. */
 @Composable
-internal fun EntryFacts(entry: HistoryItem, modifier: Modifier = Modifier) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+internal fun EntryFacts(entry: HistoryItem, modifier: Modifier = Modifier, took: Boolean = true) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
     val small = MaterialTheme.typography.bodySmall
-    Text(timeLabel(LocalContext.current, entry.createdMs), style = small, fontWeight = FontWeight.SemiBold, maxLines = 1)
-    Spacer(Modifier.width(8.dp))
-    Box(Modifier.weight(1f)) { FirstThatFits(listOf(entry.facts(took = true), entry.facts(took = false), wordCount(entry.words)), small, LocalIos.current.secondary) }
+    val context = LocalContext.current
+    Text(remember(context, entry.createdMs) { timeLabel(context, entry.createdMs) }, style = small, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    Spacer(Modifier.width(if (took) 8.dp else 6.dp))
+    val facts = remember(entry, took) { listOfNotNull(if (took) entry.facts(took = true) else null, entry.facts(took = false), wordCount(entry.words)).distinct() }
+    FirstThatFits(facts, small, LocalIos.current.secondary, Modifier.weight(1f))
 }
 
-private fun HistoryItem.facts(took: Boolean) = listOfNotNull("Speaking time ${spokenLabel(spokenMs)}", "Processing time ${tookLabel(tookMs)}".takeIf { took && tookMs > 0 }, wordCount(words)).joinToString(" \u00B7 ")
+private fun HistoryItem.facts(took: Boolean) = listOfNotNull("Spoke ${spokenLabel(spokenMs)}", "Transcribed in ${tookLabel(tookMs)}".takeIf { took && tookMs > 0 }, wordCount(words)).joinToString(" \u00B7 ")
 
 /** Share, Copy and Delete within reach of the thumb, for one dictation or for all the chosen ones. */
 @Composable

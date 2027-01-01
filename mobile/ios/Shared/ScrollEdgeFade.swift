@@ -9,6 +9,44 @@ extension View {
     }
 }
 
+extension View {
+    /// The same look over one even color, `ground`. A mask draws the whole page a second time in every picture of a
+    /// scroll. Two strips of the ground over its ends look the same and cost next to nothing.
+    func scrollEdgeFade(over ground: Color) -> some View {
+        modifier(ScrollEdgeFadeStrips(ground: ground))
+    }
+}
+
+struct ScrollEdgeFadeStrips: ViewModifier {
+    let ground: Color
+    @State private var edges = ScrollEdgeFadeMask.Edges()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            // The insets change with every step of a large title that folds away, so only the strips themselves animate.
+            .onScrollGeometryChange(for: ScrollEdgeFadeMask.Edges.self, of: ScrollEdgeFadeMask.edges) { _, next in edges = next }
+            .overlay {
+                Color.clear
+                    .overlay(alignment: .top) { strip(edges.insets.top, shows: edges.top) }
+                    .overlay(alignment: .bottom) { strip(edges.insets.bottom, shows: edges.bottom).scaleEffect(y: -1) }
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+    }
+
+    /// The ground over the hidden inset, then less and less of it.
+    private func strip(_ inset: CGFloat, shows: Bool) -> some View {
+        VStack(spacing: 0) {
+            ground.frame(height: max(inset, 0))
+            LinearGradient(colors: [ground, ground.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: ScrollEdgeFadeMask.depth)
+        }
+        .opacity(shows ? 1 : 0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: shows)
+    }
+}
+
 struct ScrollEdgeFadeMask: ViewModifier {
     static let depth: CGFloat = 20
 

@@ -1458,6 +1458,32 @@ fn a_loud_test_without_a_model_still_passes_the_level_check(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn the_words_of_a_skipped_mic_test_do_not_end_the_next_one(cx: &mut TestAppContext) {
+    let fixture = mac(cx, &["base"], "base");
+    go_to(cx, &fixture, Step::MicTest);
+    say(&fixture.rig, outcome_text("from the first test", "en"));
+    say(&fixture.rig, outcome_text("from the second test", "en"));
+    let record = |cx: &mut TestAppContext| {
+        fixture.act(cx, |me, cx| me.toggle_mic_test(cx)).unwrap();
+        level(cx, &fixture, 0.4);
+        fixture.act(cx, |me, cx| me.toggle_mic_test(cx)).unwrap();
+    };
+    record(cx);
+    fixture.act(cx, |me, cx| me.skip(cx));
+    fixture.act(cx, |me, cx| me.back(cx));
+    record(cx);
+
+    let first = fixture.rig.work.borrow_mut().pop_front().unwrap();
+    first();
+    cx.run_until_parked();
+    let test = fixture.read(cx, |me, _| me.mic_test().clone());
+    assert_eq!((test.phase, test.verdict), (MicPhase::Checking, None));
+
+    settle(cx, &fixture.rig);
+    assert!(fixture.read(cx, |me, _| me.mic_test().passed));
+}
+
+#[gpui_kit::test]
 fn the_model_step_is_ready_when_the_file_is_there_and_names_the_default(cx: &mut TestAppContext) {
     let missing = mac(cx, &[], "");
     go_to_unchecked(cx, &missing, Step::Model);

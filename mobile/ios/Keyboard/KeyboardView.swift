@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Apple's keyboard with a bar of our own over it: words and tools on one side, the voice pill on the other. The pill
+/// Apple's keyboard with a bar of our own over it: words and tools on one side, the microphone on the other. The microphone
 /// never leaves, so nothing moves when the bar changes.
 struct KeyboardView: View {
     let model: KeyboardModel
@@ -10,6 +10,7 @@ struct KeyboardView: View {
     var body: some View {
         VStack(spacing: 0) {
             Bar(model: model).padding(.top, model.metrics.barTop).padding(.bottom, model.metrics.barFoot).frame(height: model.metrics.bar)
+                .background { BehindBar(model: model) }
             if model.query != nil {
                 SearchResults(model: model).frame(height: model.resultsHeight)
             }
@@ -82,7 +83,7 @@ private struct Bar: View {
 
     var body: some View {
         let pill = model.pill
-        HStack(spacing: 6) {
+        HStack(spacing: 0) {
             if model.leftHanded { voice }
             ZStack {
                 Strip(pill: pill, model: model)
@@ -101,10 +102,31 @@ private struct Bar: View {
         .padding(.trailing, model.insets.right)
     }
 
-    private var voice: some View { VoicePill(model: model) }
+    private var voice: some View { VoiceButton(model: model) }
 }
 
-/// What stands beside the pill for one state.
+/// The chosen picture of the voice. It reads the level alone, so nothing else in the bar is made again with it.
+private struct VoiceFace: View {
+    let model: KeyboardModel
+
+    var body: some View { VoiceCanvas(picture: model.voicePicture, level: model.level) }
+}
+
+/// The picture that lies behind the whole bar while the microphone listens.
+private struct BehindBar: View {
+    let model: KeyboardModel
+
+    var body: some View {
+        let shown = model.pill == .listening && model.voicePicture.behind
+        // The middle is where the cross and the check mark stand.
+        let over = model.voicePicture == .middle ? model.metrics.barTop - model.metrics.barFoot : 0
+        ZStack { if shown { VoiceFace(model: model).padding(.top, over).transition(.opacity) } }
+            .animation(.easeOut(duration: 0.2), value: shown)
+            .accessibilityHidden(true)
+    }
+}
+
+/// What stands beside the microphone for one state.
 private struct Strip: View {
     let pill: KeyboardPill
     let model: KeyboardModel
@@ -116,21 +138,26 @@ private struct Strip: View {
         case .starting: Part(order: 0) { text("Starting") }
         case .listening:
             HStack(spacing: 0) {
-                Part(order: 0) { round("xmark", label: "Cancel dictation", id: "keyboard.cancel", action: model.cancel) }
+                Part(order: 0) { tool("xmark", label: "Cancel dictation", id: "keyboard.cancel", action: model.cancel) }
                 Part(order: 1) {
-                    HStack(spacing: 10) {
-                        Waveform(level: model.level).foregroundStyle(Palette.blue).frame(height: 24)
-                        Elapsed(since: model.listeningSince)
+                    GeometryReader { room in
+                        let high = model.metrics.bar * VoicePicture.height
+                        HStack(spacing: 12) {
+                            Elapsed(since: model.listeningSince).fixedSize()
+                            if !model.voicePicture.behind {
+                                VoiceFace(model: model)
+                                    .frame(maxWidth: min(room.size.width * VoicePicture.width, high * model.voicePicture.widest))
+                                    .frame(height: high)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .padding(.horizontal, 14)
-                    .frame(height: VoicePill.size.height)
-                    .background(Palette.wave, in: Capsule())
                 }
-                .padding(.leading, 8)
             }
         case .transcribing, .cleaning:
             HStack(spacing: 0) {
-                Part(order: 0) { round("xmark", label: pill == .cleaning ? "Cancel cleanup" : "Cancel dictation", id: "keyboard.cancel", action: model.cancel) }
+                Part(order: 0) { tool("xmark", label: pill == .cleaning ? "Cancel cleanup" : "Cancel dictation", id: "keyboard.cancel", action: model.cancel) }
                 Spacer(minLength: 0)
                 Part(order: 1) { text(pill.label) }
                 Spacer(minLength: 0)
@@ -169,26 +196,31 @@ private struct Strip: View {
         } else if model.words != .none && !model.hasSelection {
             WordsRow(model: model)
         } else {
-            HStack(spacing: model.metrics.isPad ? 10 : 4) {
-                if model.leftHanded { Spacer(minLength: 0) }
-                tool("gearshape", label: "Keyboard settings", id: "keyboard.settings") { model.open(.settings) }
-                tool("arrow.uturn.backward", label: "Undo typing", id: "keyboard.edit.undo", enabled: model.canUndoEdit, action: model.undoEdit)
-                tool("arrow.uturn.forward", label: "Redo typing", id: "keyboard.edit.redo", enabled: model.canRedoEdit, action: model.redoEdit)
-                if model.hasSelection && model.fullAccess {
-                    tool("wand.and.sparkles", label: "Clean up", id: "keyboard.edit.cleanup") { model.cleanSelection { openURL($0) } }
-                    tool("waveform.and.mic", label: "Edit by voice", id: "keyboard.edit.voice") { model.editByVoice { openURL($0) } }
-                } else if model.fullAccess {
-                    PasteButton(payloadType: String.self) { strings in
-                        if let text = strings.first { model.controller?.insertVerbatim(text) }
+            // The microphone stands at the other end, so every tool has the same gap before or after it.
+            HStack(spacing: 0) {
+                even { tool("gearshape", label: "Keyboard settings", id: "keyboard.settings") { model.open(.settings) } }
+                if model.fullAccess && !model.hasSelection {
+                    even {
+                        PasteTool { model.controller?.insertVerbatim($0) }
+                            .frame(width: 44, height: model.metrics.tool)
                     }
-                    .labelStyle(.iconOnly)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.small)
-                    .frame(width: 44, height: model.metrics.tool)
-                    .accessibilityIdentifier("keyboard.paste")
                 }
-                if !model.leftHanded { Spacer(minLength: 0) }
+                even { tool("arrow.uturn.backward", label: "Undo typing", id: "keyboard.edit.undo", enabled: model.canUndoEdit, action: model.undoEdit) }
+                even { tool("arrow.uturn.forward", label: "Redo typing", id: "keyboard.edit.redo", enabled: model.canRedoEdit, action: model.redoEdit) }
+                if model.fullAccess && model.hasSelection {
+                    even { tool("wand.and.sparkles", label: "Clean up", id: "keyboard.edit.cleanup") { model.cleanSelection { openURL($0) } } }
+                    even { tool("waveform.and.mic", label: "Edit by voice", id: "keyboard.edit.voice") { model.editByVoice { openURL($0) } } }
+                }
             }
+        }
+    }
+
+    /// A tool with its share of the free room on the side of the microphone.
+    private func even(@ViewBuilder _ tool: () -> some View) -> some View {
+        HStack(spacing: 0) {
+            if model.leftHanded { Spacer(minLength: 0) }
+            tool()
+            if !model.leftHanded { Spacer(minLength: 0) }
         }
     }
 
@@ -197,7 +229,7 @@ private struct Strip: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 19))
-                .foregroundStyle(!enabled ? Palette.dimInk : on ? Palette.blue : Palette.label.opacity(0.75))
+                .foregroundStyle(!enabled ? Palette.dimInk : on ? Palette.blue : Palette.icon)
                 .frame(width: 44, height: model.metrics.tool)
                 .contentShape(Rectangle())
         }
@@ -230,20 +262,6 @@ private struct Strip: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(TapStyle(onPress: model.keyFeedback))
-        .accessibilityIdentifier(id)
-    }
-
-    private func round(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(Palette.label)
-                .frame(width: 34, height: 34)
-                .glassEffect(.regular.tint(Palette.buttonTint).interactive(), in: Circle())
-                .contentShape(Circle().inset(by: (34 - model.metrics.tool) / 2))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
         .accessibilityIdentifier(id)
     }
 }
@@ -369,11 +387,9 @@ private struct Elapsed: View {
 
 // MARK: - Voice
 
-/// The icon follows the recording. Only the engine determines the color.
-struct VoicePill: View {
+/// The microphone at the end of the bar, an icon like the others. It is empty until the speech model is loaded, then filled.
+struct VoiceButton: View {
     let model: KeyboardModel
-
-    static let size = CGSize(width: 62, height: 34)
 
     var body: some View {
         let look = VoicePillLook.resting(access: model.fullAccess, linked: model.url != nil || model.pill == .listening, speech: model.speech)
@@ -394,23 +410,36 @@ struct VoicePill: View {
     }
 
     private func face(_ look: VoicePillLook) -> some View {
-        let gray = look != .ready
-        return Capsule()
-            .fill(gray ? Palette.waiting : Palette.action)
-            .overlay {
-                if model.pill == .starting || model.pill == .transcribing || model.pill == .cleaning {
-                    ProgressView().tint(.white)
-                } else {
-                    Image(systemName: model.pill == .listening ? "checkmark" : "mic.fill")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
+        let ready = look == .ready
+        return ZStack {
+            switch model.pill {
+            case .starting, .transcribing, .cleaning: ProgressView()
+            case .listening: Image(systemName: "checkmark").foregroundStyle(Palette.icon)
+            default:
+                // The filled one comes over the empty one, which leaves only then, so the icon is never thinner in between.
+                Image(systemName: "mic").foregroundStyle(Palette.waiting)
+                    // Without Full Access nothing will load.
+                    .overlay { if !ready && model.fullAccess { Shine().mask { Image(systemName: "mic") } } }
+                    .opacity(ready ? 0 : 1)
+                    .animation(ready ? .linear(duration: 0.01).delay(0.22) : nil, value: ready)
+                Image(systemName: "mic.fill").foregroundStyle(Palette.icon)
+                    .opacity(ready ? 1 : 0)
+                    .animation(.easeOut(duration: 0.22), value: ready)
             }
-            .overlay { if look == .loading { Shimmer().clipShape(Capsule()) } }
-            .frame(width: Self.size.width, height: Self.size.height)
-            .frame(height: model.metrics.tool)
-            .contentShape(Rectangle())
+        }
+        .font(.system(size: 19))
+        .frame(width: 44, height: model.metrics.tool)
+        // A finger has as much room as the pill of before: the margin of the bar on one side, and some of the gap on the other.
+        .contentShape(Reach(leading: model.leftHanded ? 8 : 18, trailing: model.leftHanded ? 18 : 8))
     }
+}
+
+/// The frame of a control and some room on its left and its right.
+private struct Reach: Shape {
+    let leading: CGFloat
+    let trailing: CGFloat
+
+    func path(in rect: CGRect) -> Path { Path(CGRect(x: rect.minX - leading, y: rect.minY, width: rect.width + leading + trailing, height: rect.height)) }
 }
 
 /// Starts a dictation: in place while the app holds the microphone, else through the app, which iOS asks for.
@@ -435,17 +464,17 @@ struct DictateLink<Label: View>: View {
     }
 }
 
-/// A light that keeps crossing the pill.
-private struct Shimmer: View {
+/// One faint light that crosses the microphone slowly and then rests. Nothing around it is drawn again.
+private struct Shine: View {
     @State private var over = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { proxy in
-            LinearGradient(colors: [.clear, .white.opacity(0.7), .clear], startPoint: .leading, endPoint: .trailing)
-                .frame(width: proxy.size.width * 0.6)
-                .offset(x: proxy.size.width * (over ? 1 : -0.6))
-                .animation(.linear(duration: 1.2).repeatForever(autoreverses: false), value: over)
+            LinearGradient(colors: [.clear, .white.opacity(0.8), .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(width: proxy.size.width * 1.3)
+                .offset(x: proxy.size.width * (over ? 1 : -1.3))
+                .animation(.linear(duration: 2.4).delay(1.6).repeatForever(autoreverses: false), value: over)
         }
         .opacity(reduceMotion ? 0 : 1)
         .allowsHitTesting(false)
@@ -462,7 +491,7 @@ private struct QuickSettings: View {
     @State private var snippets: [KeyboardSnippet] = []
     @State private var presets: [[String: String]] = []
 
-    var body: some View {
+    private var list: some View {
         ScrollView {
             VStack(spacing: 0) {
                 if !model.fullAccess {
@@ -480,48 +509,23 @@ private struct QuickSettings: View {
                     toggle("Left-handed keyboard", "hand.point.left", on: model.leftHanded, key: KeyboardSetting.leftHandedKey)
                 }
                 .disabled(!model.fullAccess)
-                Link(destination: KeyboardSetting.page) {
-                    HStack(spacing: 12) {
-                        icon("gearshape")
-                        Text("All Settings").foregroundStyle(Palette.label)
-                        Spacer()
-                        Image(systemName: "arrow.up.forward").font(.system(size: 14, weight: .semibold)).foregroundStyle(.tertiary)
-                    }
-                    .frame(height: Self.row)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(TapStyle(onPress: model.keyFeedback))
-                .accessibilityIdentifier("keyboard.settings.all")
-                HStack {
-                    icon("globe")
-                    Text("Spelling")
-                    Spacer()
+                choice("Spelling", "globe", shows: Self.name(of: model.language), id: "language") {
                     Picker("Spelling", selection: Binding(get: { model.language }, set: { model.language = $0 })) {
-                        ForEach(KeyboardModel.languages, id: \.self) { language in
-                            Text(Locale.current.localizedString(forIdentifier: language) ?? language).tag(language)
-                        }
+                        ForEach(KeyboardModel.languages, id: \.self) { Text(Self.name(of: $0)).tag($0) }
                     }
-                    .labelsHidden()
-                    .accessibilityIdentifier("keyboard.settings.language")
                 }
-                .frame(minHeight: Self.row)
                 if model.fullAccess {
                     if !presets.isEmpty {
-                        HStack {
-                            icon("text.quote")
-                            Text("Cleanup Preset")
-                            Spacer()
+                        choice("Cleanup Preset", "text.quote", shows: presets.first { $0["id"] == preset }?["name"] ?? "App default", id: "preset") {
                             Picker("Cleanup Preset", selection: $preset) {
                                 Text("App default").tag("")
                                 ForEach(presets, id: \.self) { item in
                                     if let id = item["id"], let name = item["name"] { Text(name).tag(id) }
                                 }
                             }
-                            .labelsHidden()
-                            .accessibilityIdentifier("keyboard.settings.preset")
                         }
-                        .frame(minHeight: Self.row)
                         .disabled(!model.cleanup)
+                        .overlay(alignment: .top) { Divider().padding(.leading, 38) }
                     }
                     ForEach(snippets) { snippet in
                         Button { model.controller?.insertVerbatim(snippet.text) } label: {
@@ -538,17 +542,19 @@ private struct QuickSettings: View {
                     }
                 }
             }
-            .font(.system(size: 17))
-            .padding(.horizontal, 16)
-            .background(Palette.group, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .frame(maxWidth: 560)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity)
+            .modifier(SettingsCard())
         }
         .scrollIndicators(.hidden)
         .scrollEdgeEffectHidden(true, for: .all)
         .scrollEdgeFade()
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            list
+            // Under the list and not in it, so it is always in sight.
+            allSettings
+        }
         .onAppear {
             guard model.fullAccess else { return }
             snippets = KeyboardSnippet.read(root: KeyboardStatus.groupRoot)
@@ -561,6 +567,38 @@ private struct QuickSettings: View {
 
     private func icon(_ name: String) -> some View {
         Image(systemName: name).font(.system(size: 17)).foregroundStyle(Palette.blue).frame(width: 26).accessibilityHidden(true)
+    }
+
+    private var allSettings: some View {
+        Link(destination: KeyboardSetting.page) {
+            HStack(spacing: 12) {
+                icon("gearshape")
+                Text("Open all settings").foregroundStyle(Palette.label)
+                Spacer()
+                Image(systemName: "arrow.up.forward").font(.system(size: 14, weight: .semibold)).foregroundStyle(.tertiary)
+            }
+            .frame(height: Self.row)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(TapStyle(onPress: model.keyFeedback))
+        .accessibilityIdentifier("keyboard.settings.all")
+        .modifier(SettingsCard())
+    }
+
+    private static func name(of language: String) -> String { Locale.current.localizedString(forIdentifier: language) ?? language }
+
+    /// A row that opens a menu. What is chosen takes all the room beside the title and stays on one line, which the
+    /// label of a plain picker does not.
+    private func choice(_ title: String, _ symbol: String, shows value: String, id: String, @ViewBuilder menu: () -> some View) -> some View {
+        HStack(spacing: 12) {
+            icon(symbol)
+            Text(title).foregroundStyle(Palette.label).lineLimit(1).fixedSize()
+            Menu { menu() } label: { ChoiceValue(text: value) }
+                .accessibilityLabel(title)
+                .accessibilityValue(value)
+                .accessibilityIdentifier("keyboard.settings.\(id)")
+        }
+        .frame(height: Self.row)
     }
 
     private var vibration: some View {
@@ -590,5 +628,35 @@ private struct QuickSettings: View {
         .frame(height: Self.row)
         .overlay(alignment: .bottom) { Divider().padding(.leading, 38) }
         .accessibilityIdentifier("keyboard.settings.\(key)")
+    }
+}
+
+/// The chosen value at the end of a row, on one line, with three dots when the rest of the row is too short for it.
+private struct ChoiceValue: View {
+    let text: String
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(text).font(.system(size: 17)).lineLimit(1).truncationMode(.tail)
+            Image(systemName: "chevron.up.chevron.down").font(.system(size: 13))
+        }
+        .foregroundStyle(enabled ? Palette.blue : Palette.dimInk)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        .contentShape(Rectangle())
+    }
+}
+
+/// The card of the keyboard's settings, as wide as a phone also on a tablet.
+private struct SettingsCard: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: 17))
+            .padding(.horizontal, 16)
+            .background(Palette.group, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .frame(maxWidth: 560)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
     }
 }

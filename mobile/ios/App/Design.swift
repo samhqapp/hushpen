@@ -97,15 +97,13 @@ struct CardRow: View {
     let symbol: String
     var detail: String?
     var value = ""
-    /// The cards below it show. Only for a row that opens in place.
-    var open = false
 
     var body: some View {
         HStack {
             RowTitle(title: title, symbol: symbol, detail: detail)
             Spacer(minLength: 8)
             Text(value).foregroundStyle(.secondary)
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel)).rotationEffect(.degrees(open ? 90 : 0)).accessibilityHidden(true)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel)).accessibilityHidden(true)
         }
         .card()
         .contentShape(Rectangle())
@@ -114,7 +112,7 @@ struct CardRow: View {
 
 /// For a page without dictations: how to make the first one.
 @MainActor var howToDictate: String {
-    "To dictate, tap a text field in any app, hold the globe key and choose Hushpen. Then tap the blue microphone button above the keys. Your dictations stay on this \(deviceKind)."
+    "To dictate, tap a text field in any app, hold the globe key and choose Hushpen. Then tap the microphone above the keys. Your dictations stay on this \(deviceKind)."
 }
 
 /// The same as a card, with the button that opens a text field in Hushpen once everything is set up.
@@ -181,6 +179,19 @@ struct CardBackground: ViewModifier {
 
 extension View {
     func card(padding: CGFloat = 16, fill: Bool = false) -> some View { modifier(CardBackground(padding: padding, fill: fill)) }
+}
+
+/// A faint line between two parts of a card that fades at its ends.
+struct FadedDivider: View {
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        let line = Color(.separator)
+        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: line, location: 0.06), .init(color: line, location: 0.94), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
+            .frame(height: 1 / scale)
+            .padding(.horizontal, 12)
+            .accessibilityHidden(true)
+    }
 }
 
 /// A card title: an accent symbol and a name, with an optional quiet reading at the end.

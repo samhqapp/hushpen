@@ -5,6 +5,7 @@ import com.mandalsuraj.hushpen.DownloadState
 import com.mandalsuraj.hushpen.core.DictionaryEntry
 import com.mandalsuraj.hushpen.data.CleanupPreset
 import com.mandalsuraj.hushpen.data.HistoryPrefs
+import com.mandalsuraj.hushpen.core.LargeModel
 import com.mandalsuraj.hushpen.core.Model
 import com.mandalsuraj.hushpen.core.SpeechLanguage
 import com.mandalsuraj.hushpen.download.DownloadControl
@@ -208,6 +209,7 @@ class ScreenViewModelsTest {
 
     internal class FakeModels : ModelsData {
         override val models = MutableStateFlow<List<Model>>(emptyList())
+        override val tooLarge = MutableStateFlow<List<LargeModel>>(emptyList())
         override val selectedModel = MutableStateFlow("base-q5_1")
         override val selectedCleanupModel = MutableStateFlow("s1-mini")
         override val download = MutableStateFlow(DownloadState())
@@ -227,6 +229,7 @@ class ScreenViewModelsTest {
         override suspend fun delete(id: String) { actions += "delete:$id" }
         override fun cancelDownload() { actions += "cancel" }
         override fun details(id: String) = null
+        override fun languages(id: String) = if (id == "tinyasr-hi") listOf("Hindi", "Marathi", "Urdu") else listOf("French", "German")
     }
 
     internal class FakeDownloads : DownloadControl {

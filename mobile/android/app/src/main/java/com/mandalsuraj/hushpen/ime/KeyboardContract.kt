@@ -56,6 +56,7 @@ data class KeyboardPrefs(
     val inputGain: Int = 100,
     /** The GIF search asks a service on the internet, so it waits for the user's yes. */
     val gifs: Boolean = false,
+    val voicePicture: VoicePicture = VoicePicture.Liquid,
 ) {
     fun togglePin(item: ToolbarItem) = copy(pins = if (item in pins) pins - item else pins + item)
 
@@ -108,6 +109,7 @@ data class KeyboardPrefs(
         .putBoolean("kb.echoCanceler", echoCanceler)
         .putInt("kb.inputGain", inputGain)
         .putBoolean("kb.gifs", gifs)
+        .putString("kb.voicePicture", voicePicture.name)
 
     companion object {
         const val HeightSteps = 5
@@ -169,6 +171,8 @@ data class KeyboardPrefs(
                 echoCanceler = flag("kb.echoCanceler", d.echoCanceler),
                 inputGain = preferences.getInt("kb.inputGain", d.inputGain).coerceIn(25, 400),
                 gifs = flag("kb.gifs", d.gifs),
+                // "Row" was the picture that rose from the keys.
+                voicePicture = enumOr(preferences.getString("kb.voicePicture", null).let { if (it == "Row") VoicePicture.Top.name else it }, d.voicePicture),
             )
         }
 
@@ -296,6 +300,8 @@ class KeyboardActions(
     /** A tapped suggestion takes the place of the word at the cursor. */
     val pickWord: (String) -> Unit = {},
     val moveLines: (Int) -> Unit = {},
+    /** Leaves the keyboard too, for the whole Settings page of the app. */
+    val openAllSettings: () -> Unit = {},
 ) {
     /** The same keys, typing into a search field of the keyboard. The editor stays as it is. */
     fun into(field: () -> String, change: (String) -> Unit, done: () -> Unit) = KeyboardActions(
@@ -313,5 +319,6 @@ class KeyboardActions(
         openApp = openApp,
         hide = hide,
         openModels = openModels,
+        openAllSettings = openAllSettings,
     )
 }

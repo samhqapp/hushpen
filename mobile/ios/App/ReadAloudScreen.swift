@@ -570,7 +570,7 @@ struct ReadAloudScreen: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .scrollEdgeFade()
+        .scrollEdgeFade(over: Color(.systemGroupedBackground))
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Read Aloud")
         .navigationBarTitleDisplayMode(.large)

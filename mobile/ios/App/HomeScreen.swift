@@ -13,17 +13,13 @@ struct HomeScreen: View {
     let showHistory: () -> Void
     let showModels: () -> Void
     let practice: (() -> Void)?
-    @AppStorage("typingSpeed") private var typingSpeed = 40
     @State private var quickSettings = false
     /// Counts the taps on Stop, for the tap under the finger: the button is gone by then.
     @State private var stopped = 0
     @State private var position = ScrollPosition(edge: .bottom)
-    @State private var numbersOpen = false
     /// The dictation that shows its buttons. Only one at a time.
     @State private var opened: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var type
-    @Environment(\.verticalSizeClass) private var height
     @ScaledMetric private var iconWidth = 24.0
 
     private var onboarding: OnboardingModel { runtime.onboarding }
@@ -32,8 +28,6 @@ struct HomeScreen: View {
 
     private var speech: [Model] { models.models.filter { $0.kind == .speech } }
     private var current: Model? { speech.first { $0.id == models.selectedModel } ?? speech.first { $0.recommended } }
-    /// The open numbers stay above the list, so they need room for both. Without it, a tap opens Stats.
-    private var numbersFit: Bool { height != .compact && !type.isAccessibilitySize }
     private var motion: Animation? { reduceMotion ? nil : .snappy(duration: 0.2) }
 
     var body: some View {
@@ -57,8 +51,8 @@ struct HomeScreen: View {
         // A list shorter than the page starts under the numbers.
         .defaultScrollAnchor(.top, for: .alignment)
         .scrollPosition($position)
-        .scrollEdgeFade()
-        .safeAreaInset(edge: .top, spacing: 0) { numbers.padding(.horizontal, 16).padding(.top, 4) }
+        .scrollEdgeFade(over: Color(.systemGroupedBackground))
+        .safeAreaInset(edge: .top, spacing: 0) { WeekNumbers(history: history, showStats: showStats).padding(.horizontal, 16).padding(.top, 4) }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Home")
         .toolbarTitleDisplayMode(.inlineLarge)
@@ -121,50 +115,6 @@ struct HomeScreen: View {
         }
     }
 
-    /// One row that opens in place to the rings.
-    private var numbers: some View {
-        let summary = StatsSummary(activity: history.activity, range: .week, typingSpeed: typingSpeed)
-        let saved = durationParts(summary.savedSeconds)
-        let open = numbersOpen && numbersFit
-        return VStack(spacing: 0) {
-            Button {
-                if numbersFit { withAnimation(motion) { numbersOpen.toggle() } } else { showStats() }
-            } label: {
-                HStack(spacing: 12) {
-                    SmallRings(summary: summary)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(wordCount(UInt32(summary.words))).font(.headline)
-                        Text("this week \u{B7} \(saved.value) \(saved.unit) saved").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    Image(systemName: numbersFit ? "chevron.down" : "chevron.right")
-                        .font(.footnote.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel))
-                        .rotationEffect(.degrees(open ? 180 : 0))
-                        .accessibilityHidden(true)
-                }
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .frame(minHeight: 52)
-            }
-            .buttonStyle(RowPress())
-            .accessibilityElement(children: .combine)
-            .accessibilityValue(numbersFit ? open ? "Expanded" : "Collapsed" : "")
-            .accessibilityHint(numbersFit ? "" : "Opens Stats")
-            .accessibilityIdentifier("home.words")
-            if open {
-                VStack(spacing: 6) {
-                    // The card's spacers center it beside the calendar of Stats. Here they would take the whole page.
-                    RingsCard(summary: summary, size: 128).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.top, 8)
-                    Button(action: showStats) { MoreRow(title: "Open Stats") }
-                        .buttonStyle(RowPress())
-                        .accessibilityIdentifier("home.stats")
-                }
-                .transition(.opacity)
-            }
-        }
-        .card(padding: RowPress.inset)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-    }
-
     /// What is still missing before dictation works: the keyboard, the microphone, a speech model.
     private var setup: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -205,6 +155,64 @@ struct HomeScreen: View {
         case .damaged: return "Damaged"
         default: return "Download"
         }
+    }
+}
+
+/// This week in one row that opens in place to the rings. A view of its own, so the numbers are counted again only when the history changes.
+private struct WeekNumbers: View {
+    let history: HistoryModel
+    let showStats: () -> Void
+    @AppStorage("typingSpeed") private var typingSpeed = 40
+    @State private var numbersOpen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.verticalSizeClass) private var height
+
+    /// The open numbers stay above the list, so they need room for both. Without it, a tap opens Stats.
+    private var numbersFit: Bool { height != .compact && !type.isAccessibilitySize }
+    private var motion: Animation? { reduceMotion ? nil : .snappy(duration: 0.2) }
+
+    var body: some View {
+        let summary = StatsSummary(activity: history.activity, range: .week, typingSpeed: typingSpeed)
+        let saved = durationParts(summary.savedSeconds)
+        let open = numbersOpen && numbersFit
+        return VStack(spacing: 0) {
+            Button {
+                if numbersFit { withAnimation(motion) { numbersOpen.toggle() } } else { showStats() }
+            } label: {
+                HStack(spacing: 12) {
+                    SmallRings(summary: summary)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(wordCount(UInt32(summary.words))).font(.headline)
+                        Text("this week \u{B7} \(saved.value) \(saved.unit) saved").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: numbersFit ? "chevron.down" : "chevron.right")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel))
+                        .rotationEffect(.degrees(open ? 180 : 0))
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .frame(minHeight: 52)
+            }
+            .buttonStyle(RowPress())
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(numbersFit ? open ? "Expanded" : "Collapsed" : "")
+            .accessibilityHint(numbersFit ? "" : "Opens Stats")
+            .accessibilityIdentifier("home.words")
+            if open {
+                VStack(spacing: 6) {
+                    // The card's spacers center it beside the calendar of Stats. Here they would take the whole page.
+                    RingsCard(summary: summary, size: 128).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.top, 8)
+                    Button(action: showStats) { MoreRow(title: "Open Stats") }
+                        .buttonStyle(RowPress())
+                        .accessibilityIdentifier("home.stats")
+                }
+                .transition(.opacity)
+            }
+        }
+        .card(padding: RowPress.inset)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 }
 
@@ -409,19 +417,6 @@ private struct MoreRow: View {
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 48)
-    }
-}
-
-/// A faint line between two rows that fades at its ends.
-private struct FadedDivider: View {
-    @Environment(\.displayScale) private var scale
-
-    var body: some View {
-        let line = Color(.separator)
-        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: line, location: 0.06), .init(color: line, location: 0.94), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
-            .frame(height: 1 / scale)
-            .padding(.horizontal, 12)
-            .accessibilityHidden(true)
     }
 }
 
