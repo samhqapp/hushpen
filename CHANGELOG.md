@@ -4,6 +4,8 @@
 
 ### Faster
 
+- **Cohere Transcribe 2 Nano is faster on Macs with an M3, M4 or M5 chip**
+  running macOS 26 or later.
 - **Hushpen on Windows can use your graphics card for transcription and AI
   cleanup.** Hushpen checks which device is faster. You can turn off **Use
   the GPU** in Settings.

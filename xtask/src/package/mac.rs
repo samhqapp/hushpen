@@ -41,6 +41,10 @@ fn make_zip(app: &Path, zip: &Path) -> Result<(), String> {
 
 pub fn build(ctx: &Ctx, formats: &[Format]) -> Result<Vec<PathBuf>, String> {
     let work = ctx.work_dir("mac")?;
+    let nano = ctx.binaries.join("hushpen_nano");
+    if cfg!(target_arch = "aarch64") && nano.is_file() {
+        super::copy(&nano, &work.join("hushpen_nano"))?;
+    }
     let mut resources = ctx.resources(&work, "app")?;
     // macOS 26 and later draw the Icon Composer icon in Assets.car (CFBundleIconName) at full
     // size; the .icns stays for older systems.

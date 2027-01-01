@@ -811,7 +811,7 @@ mod search_tests {
             models
                 .all_rows()
                 .iter()
-                .filter(|row| matches(row, query))
+                .filter(|row| matches(row, query, models.local_bytes(row)))
                 .map(|row| row.entry.id.clone())
                 .collect()
         })
