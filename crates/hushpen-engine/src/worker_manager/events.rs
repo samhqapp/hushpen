@@ -24,6 +24,9 @@ impl<P: Protocol> Manager<P> {
             }
             Signal::Loaded(loaded) => self.on_loaded(loaded),
             Signal::Unloaded(reason) => {
+                if reason == hushpen_core::llm_protocol::UnloadReason::Requested {
+                    self.unloading = self.unloading.saturating_sub(1);
+                }
                 self.log.write(
                     Level::Info,
                     "UNLOADED",

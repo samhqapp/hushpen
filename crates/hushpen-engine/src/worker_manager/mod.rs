@@ -114,6 +114,8 @@ struct Manager<P: Protocol> {
     current: Option<P::Spec>,
     /// The model was in memory when the last child went down, so the new child loads it at once.
     warm: bool,
+    /// Requested unloads awaiting a reply from this child. Idle unloads do not count.
+    unloading: usize,
     sent_loads: VecDeque<LoadEntry<P::Spec>>,
     unsent_loads: VecDeque<LoadEntry<P::Spec>>,
     pending: VecDeque<Pending<P>>,
@@ -145,6 +147,7 @@ impl<P: Protocol> Manager<P> {
             broken: None,
             current: None,
             warm: false,
+            unloading: 0,
             sent_loads: VecDeque::new(),
             unsent_loads: VecDeque::new(),
             pending: VecDeque::new(),

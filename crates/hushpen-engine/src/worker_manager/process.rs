@@ -118,7 +118,8 @@ impl<P: Protocol> Manager<P> {
         if let Some(child) = running.child.as_mut() {
             let _ = child.kill();
         }
-        self.warm = self.model.is_some();
+        self.warm = self.model.is_some() && self.unloading == 0;
+        self.unloading = 0;
 
         let failure = Failure::new(P::CRASHED, reason);
         let jobs: Vec<u64> = self.inflight.keys().copied().collect();
