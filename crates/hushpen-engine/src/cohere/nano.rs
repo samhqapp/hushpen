@@ -50,6 +50,11 @@ struct Session {
     greeting: Option<std::thread::JoinHandle<io::Result<BufReader<ChildStdout>>>>,
 }
 
+// SAFETY: the C++ handle owns its context and result. Only the loader
+// touches it before transfer and the receiving engine has exclusive use.
+struct Loaded(Standard);
+unsafe impl Send for Loaded {}
+
 impl Nano {
     pub(super) fn load(path: &Path, options: LoadOptions) -> io::Result<Self> {
         let helper = std::env::current_exe()?.with_file_name("hushpen_nano");
@@ -67,16 +72,35 @@ impl Nano {
             live_standby: Arc::new(()),
         };
         let cold = !engine.cache.is_file();
-        engine.restart()?;
         if cold {
-            engine.standby = Some(Standard::load(path, options).map_err(io::Error::other)?);
+            // Compiling the standard Metal kernels can take longer than
+            // repacking Nano. Neither loader may hold up the other.
+            let (tx, rx) = mpsc::channel();
+            engine.start(Some(tx.clone()))?;
+            let path = path.to_owned();
+            std::thread::Builder::new()
+                .name("nano-standby".into())
+                .spawn(move || {
+                    if let Ok(model) = Standard::load(&path, options) {
+                        let _ = tx.send(Some(Loaded(model)));
+                    }
+                })?;
+            if let Ok(Some(Loaded(model))) = rx.recv_timeout(Duration::from_secs(60)) {
+                engine.standby = Some(model);
+                return Ok(engine);
+            }
         } else {
-            engine.session.as_mut().unwrap().ready(&CancelFlag::new())?;
+            engine.restart()?;
         }
+        engine.session.as_mut().unwrap().ready(&CancelFlag::new())?;
         Ok(engine)
     }
 
     fn restart(&mut self) -> io::Result<()> {
+        self.start(None)
+    }
+
+    fn start(&mut self, notify: Option<mpsc::Sender<Option<Loaded>>>) -> io::Result<()> {
         self.stop();
         let mut child = Command::new(&self.helper)
             .arg(&self.path)
@@ -91,6 +115,9 @@ impl Nano {
             output.read_exact(&mut ready)?;
             if &ready != b"ready\n" {
                 return Err(io::Error::other("invalid Nano greeting"));
+            }
+            if let Some(tx) = notify {
+                let _ = tx.send(None);
             }
             Ok(output)
         });
@@ -419,6 +446,35 @@ fi
         let result = guarded(&mut child, &cancel, || output.read_exact(&mut [0]));
         assert!(result.is_err());
         assert!(!child.wait().unwrap().success());
+    }
+
+    #[test]
+    fn ready_helper_does_not_wait_for_standby() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ready.sh");
+        std::fs::write(&path, "echo ready\nread -r request\n").unwrap();
+        let mut engine = Nano {
+            path,
+            helper: "/bin/sh".into(),
+            cache: dir.path().join("cache"),
+            options: LoadOptions {
+                gpu: true,
+                threads: 1,
+            },
+            standby: None,
+            session: None,
+            live_standby: Arc::new(()),
+        };
+        let (tx, rx) = mpsc::channel();
+        engine.start(Some(tx.clone())).unwrap();
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(2)), Ok(None)));
+        engine
+            .session
+            .as_mut()
+            .unwrap()
+            .ready(&CancelFlag::new())
+            .unwrap();
+        assert!(!engine.use_standby());
     }
 
     #[test]
