@@ -34,32 +34,30 @@ enum Turn {
 
 fn fetch(turns: &[Turn]) -> Arc<Fetch> {
     let turns = Mutex::new(turns.to_vec());
-    Arc::new(
-        move |data: &DataDir, progress: &mut dyn FnMut(Progress)| {
-            let turn = {
-                let mut turns = turns.lock().unwrap();
-                if turns.len() > 1 {
-                    turns.remove(0)
-                } else {
-                    turns[0]
-                }
-            };
-            let total = entry().bytes();
-            progress(Progress::Bytes {
-                done: total / 4,
-                total,
-            });
-            if turn == Turn::Breaks {
-                return Err(Failure {
-                    code: DOWNLOAD_FAILED,
-                    detail: "the connection broke".into(),
-                });
+    Arc::new(move |data: &DataDir, progress: &mut dyn FnMut(Progress)| {
+        let turn = {
+            let mut turns = turns.lock().unwrap();
+            if turns.len() > 1 {
+                turns.remove(0)
+            } else {
+                turns[0]
             }
-            place(data, &entry());
-            progress(Progress::Verifying);
-            Ok(Outcome::Done)
-        },
-    )
+        };
+        let total = entry().bytes();
+        progress(Progress::Bytes {
+            done: total / 4,
+            total,
+        });
+        if turn == Turn::Breaks {
+            return Err(Failure {
+                code: DOWNLOAD_FAILED,
+                detail: "the connection broke".into(),
+            });
+        }
+        place(data, &entry());
+        progress(Progress::Verifying);
+        Ok(Outcome::Done)
+    })
 }
 
 fn rig(cx: &mut TestAppContext, turns: &[Turn], prepare: impl FnOnce(&Storage)) -> Rig {
@@ -168,7 +166,10 @@ fn get_shows_the_progress_and_remove_takes_every_file(cx: &mut TestAppContext) {
         let (_, model) = files::paths(&rig.storage.data, model()).next().unwrap();
         encoder::installed(&model).is_some()
     };
-    assert!(engine_finds(&rig), "the next job uses it, without a restart");
+    assert!(
+        engine_finds(&rig),
+        "the next job uses it, without a restart"
+    );
 
     rig.models
         .update(cx, |models, cx| models.delete(ID, cx))
