@@ -112,7 +112,7 @@ struct CardRow: View {
 
 /// For a page without dictations: how to make the first one.
 @MainActor var howToDictate: String {
-    "To dictate, tap a text field in any app, hold the globe key and choose Hushpen. Then tap the blue microphone button above the keys. Your dictations stay on this \(deviceKind)."
+    "To dictate, tap a text field in any app, hold the globe key and choose Hushpen. Then tap the microphone above the keys. Your dictations stay on this \(deviceKind)."
 }
 
 /// The same as a card, with the button that opens a text field in Hushpen once everything is set up.

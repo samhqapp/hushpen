@@ -139,7 +139,7 @@ private fun SkipStep(onClick: () -> Unit) =
 private fun Try(words: String, onWords: (String) -> Unit, setup: OnboardingState, ready: Boolean, loading: String?, onPicker: () -> Unit, onDone: () -> Unit) = Column(Modifier.fillMaxSize()) {
     val able = setup.keyboardSelected && setup.microphoneGranted
     val text = when {
-        able && ready -> "Tap the field, then the blue mic on the keyboard, and say a sentence."
+        able && ready -> "Tap the field, then the microphone above the keys, and say a sentence."
         able && loading != null -> "The speech model is downloading. Type a few words while you wait."
         else -> "Type a few words. You can finish the skipped steps on the Home page."
     }
