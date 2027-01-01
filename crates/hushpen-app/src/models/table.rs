@@ -871,6 +871,8 @@ fn row(palette: Palette, models: &Entity<Models>, line: Line, rated: bool) -> An
 /// The soft blue under the best model, in the place of [`ui::row_fill`].
 fn best_fill(palette: Palette) -> impl IntoElement {
     div()
+        .id(hook::id("models", "best"))
+        .test_support()
         .absolute()
         .top_0()
         .bottom_0()
