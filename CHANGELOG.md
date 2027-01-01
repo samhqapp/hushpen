@@ -26,8 +26,12 @@
   text, sound, app names or dates. You read it first, then save it as a file or
   open a GitHub issue with it filled in. Hushpen never sends it by itself.
 - **Models shows the two models in use on top.** Every row has one button of the
-  same width, a click on Model, Accuracy, Speed or Size sorts the list, and the
-  choice stays after a restart. A click on a row opens its details.
+  same width, a click on Model, Accuracy, Speed or Size sorts the cleanup and voice
+  models, and the choice stays after a restart. A click on a row opens its details.
+- **Three questions help you pick a speech model.** Say what matters more, if you
+  worry about RAM and how long you talk. The list sorts itself, with the best model
+  for you on top and the words right and time we measured beside each one. It
+  follows your dictation language, and your answers stay after a restart.
 - **The TinyASR language packs have their own sheet with a search.** Use on a
   pack for another language also changes the dictation language, and says so.
 - **Settings starts from the problem.** It opens on the settings people change
