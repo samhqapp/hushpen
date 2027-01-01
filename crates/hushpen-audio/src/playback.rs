@@ -426,7 +426,8 @@ pub fn write_wav(path: &Path, rate: u32, samples: &[f32]) -> Result<(), Playback
 
 /// The output thread: opens the device and holds the stream until the player is dropped.
 fn run(queue: &Receiver<()>, track: &Arc<Mutex<Track>>) {
-    let stream = match open_output(track) {
+    let host = crate::host::OutputHost::take();
+    let stream = match open_output(&host, track) {
         Ok(stream) => stream,
         Err(message) => {
             log::warn!("could not open the output device for playback: {message}");
@@ -444,13 +445,12 @@ fn run(queue: &Receiver<()>, track: &Arc<Mutex<Track>>) {
     drop(stream);
 }
 
-fn open_output(track: &Arc<Mutex<Track>>) -> Result<cpal::Stream, String> {
-    let host = crate::host::default_host();
+fn open_output(host: &cpal::Host, track: &Arc<Mutex<Track>>) -> Result<cpal::Stream, String> {
     let device = host
         .default_output_device()
         .ok_or("there is no output device")?;
     let (device, config) =
-        crate::host::with_config(&host, device, |device| device.default_output_config())
+        crate::host::with_config(host, device, |device| device.default_output_config())
             .map_err(|error| error.to_string())?;
     let mut stream_config = config.config();
     let (rate, channels) = (

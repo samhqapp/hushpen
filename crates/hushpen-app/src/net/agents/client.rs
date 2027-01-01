@@ -1,6 +1,9 @@
 use super::*;
 use std::process::ExitCode;
 
+/// The sound of the test on the Agents page.
+const SAMPLE: &[u8] = include_bytes!("../../../../hushpen-engine/tests/fixtures/speech-short.wav");
+
 pub struct TestResult {
     pub answer: String,
     pub ms: u64,
@@ -13,13 +16,7 @@ pub fn test_part(part: &str) -> Result<TestResult, String> {
     let start = Instant::now();
     let a = current(|s| s.access.clone())?;
     let value = match part {
-        "transcribe" => upload(
-            &a,
-            include_bytes!("../../../../hushpen-engine/tests/fixtures/speech-short.wav"),
-            "wav",
-            "Hushpen test",
-            None,
-        )?,
+        "transcribe" => upload(&a, SAMPLE, "wav", "Hushpen test", None)?,
         "clean" => submit(
             &a,
             part,
@@ -196,6 +193,10 @@ fn execute(name: &str, args: Vec<String>) -> Result<Value, String> {
         let [path] = args.as_slice() else {
             return Err("Use hushpen transcribe FILE.".into());
         };
+        // What the Agents page copies, so it works as it is, with no file of the user.
+        if path == "--sample" {
+            return upload(&access, SAMPLE, "wav", agent, Some(&live));
+        }
         let path = Path::new(path);
         if !path.is_file() {
             return Err("Choose a readable audio file.".into());

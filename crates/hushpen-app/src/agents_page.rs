@@ -128,7 +128,8 @@ impl Part {
             program.to_owned()
         };
         match self {
-            Part::Transcribe => format!("{program} transcribe {sample}"),
+            // The program brings this sound, so there is no file to look for.
+            Part::Transcribe => format!("{program} transcribe --sample"),
             _ => format!("{program} {} \"{sample}\"", self.key()),
         }
     }
