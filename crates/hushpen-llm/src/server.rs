@@ -11,6 +11,7 @@
 use crate::backend::{
     Backend, CancelFlag, JobError, JobKind, JobSpec, LoadError, LoadSpec, Session, SessionEnd,
 };
+use hushpen_core::cleanup::guard;
 use hushpen_core::error;
 use hushpen_core::idle::IdleAction;
 use hushpen_core::llm_prompt::{COMMAND_SYSTEM, PromptFamily, command_user};
@@ -161,6 +162,7 @@ fn read_requests(
                 system,
                 user,
                 max_tokens,
+                limit_reply,
             } => submit(
                 output,
                 jobs,
@@ -168,6 +170,7 @@ fn read_requests(
                 job,
                 JobSpec {
                     kind: JobKind::Cleanup,
+                    longest_reply: limit_reply.then(|| guard::longest_reply(&user)),
                     system,
                     user,
                     max_tokens,
@@ -188,6 +191,7 @@ fn read_requests(
                     system: COMMAND_SYSTEM.to_owned(),
                     user: command_user(&instruction, &selection),
                     max_tokens,
+                    longest_reply: None,
                 },
             ),
             LlmRequest::Unload => {

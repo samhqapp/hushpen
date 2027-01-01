@@ -65,6 +65,8 @@ pub struct JobSpec {
     pub system: String,
     pub user: String,
     pub max_tokens: u32,
+    /// A reply longer than this many characters is of no use: the job stops there and fails.
+    pub longest_reply: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

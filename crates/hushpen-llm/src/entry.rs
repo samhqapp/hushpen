@@ -171,6 +171,7 @@ fn run_smoke(runtime: &LlamaRuntime, smoke: &Smoke) -> ExitCode {
             system: CLEANUP_SYSTEM.to_owned(),
             user: SMOKE_SENTENCE.to_owned(),
             max_tokens: 128,
+            longest_reply: None,
         };
         let cancel = CancelFlag::new();
         let first = session.run(&job, &cancel);

@@ -37,6 +37,7 @@ impl Outcome {
     /// The outcome of a job that the worker or its supervisor failed with `code`.
     pub fn of_failure(code: &str) -> Self {
         match code {
+            LLM_GUARD_REJECTED => Outcome::GuardRejected,
             LLM_TIMEOUT => Outcome::Timeout,
             LLM_UNAVAILABLE | crate::error::LLM_NO_MODEL => Outcome::Unavailable,
             _ => Outcome::Error,
@@ -93,6 +94,11 @@ mod tests {
         assert_eq!(Outcome::of_failure(LLM_TIMEOUT), Outcome::Timeout);
         assert_eq!(Outcome::of_failure(LLM_UNAVAILABLE), Outcome::Unavailable);
         assert_eq!(Outcome::of_failure(LLM_NO_MODEL), Outcome::Unavailable);
+        // The worker stops a reply that grew too long for a cleanup.
+        assert_eq!(
+            Outcome::of_failure(LLM_GUARD_REJECTED),
+            Outcome::GuardRejected
+        );
         for code in [LLM_CRASHED, LLM_LOAD_FAILED, LLM_GENERATE_FAILED] {
             assert_eq!(Outcome::of_failure(code), Outcome::Error, "{code}");
         }

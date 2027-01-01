@@ -208,7 +208,7 @@ private fun Keyboard(
         Modifier
             .fillMaxWidth()
             .onGloballyPositioned { board.frame = it.boundsInRoot() }
-            .toolTouch(board, drag, { pins }, { it.enabled(now) }, { edit() }, { use(it) }) { order -> model.update { it.copy(pins = order) } },
+            .toolTouch(board, drag, { pins }, { it.enabled(now) && !it.waits(now, panel) }, { edit() }, { use(it) }) { order -> model.update { it.copy(pins = order) } },
     ) {
         Column(
             Modifier
