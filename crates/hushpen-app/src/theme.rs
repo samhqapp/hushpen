@@ -24,16 +24,16 @@ macro_rules! tokens {
 /// The Dark colors as `0xRRGGBBAA`.
 pub mod dark {
     tokens!(TABLE: u32 {
-        CONTENT = 0x1E1E1EFF, "dark-content";
-        SIDEBAR = 0x2B2B2DFF, "dark-sidebar";
-        SIDEBAR_BLUR = 0x2B2B2DCC, "dark-sidebar-blur";
-        GROUP = 0xFFFFFF0D, "dark-group";
-        SELECTION = 0xFFFFFF1A, "dark-selection";
-        CONTROL = 0xFFFFFF1F, "dark-control";
-        LABEL = 0xFFFFFFD9, "dark-label";
-        LABEL_SECONDARY = 0xFFFFFF8C, "dark-label-secondary";
+        CONTENT = 0x1C1C1EFF, "dark-content";
+        SIDEBAR = 0x242426FF, "dark-sidebar";
+        SIDEBAR_BLUR = 0x242426CC, "dark-sidebar-blur";
+        GROUP = 0x28282AFF, "dark-group";
+        SELECTION = 0xFFFFFF1C, "dark-selection";
+        CONTROL = 0xFFFFFF16, "dark-control";
+        LABEL = 0xFFFFFFEE, "dark-label";
+        LABEL_SECONDARY = 0xFFFFFF97, "dark-label-secondary";
         LABEL_TERTIARY = 0xFFFFFF40, "dark-label-tertiary";
-        SEPARATOR = 0xFFFFFF1A, "dark-separator";
+        SEPARATOR = 0xFFFFFF14, "dark-separator";
         ACCENT = 0x0A84FFFF, "dark-accent";
         SUCCESS = 0x30D158FF, "dark-success";
         WARNING = 0xFF9F0AFF, "dark-warning";
@@ -48,16 +48,16 @@ pub mod dark {
 /// The Light colors as `0xRRGGBBAA`.
 pub mod light {
     tokens!(TABLE: u32 {
-        CONTENT = 0xF5F5F5FF, "light-content";
-        SIDEBAR = 0xE8E8EAFF, "light-sidebar";
-        SIDEBAR_BLUR = 0xE8E8EACC, "light-sidebar-blur";
-        GROUP = 0x00000009, "light-group";
-        SELECTION = 0x00000017, "light-selection";
-        CONTROL = 0x00000014, "light-control";
-        LABEL = 0x000000D9, "light-label";
-        LABEL_SECONDARY = 0x00000080, "light-label-secondary";
+        CONTENT = 0xF4F4F5FF, "light-content";
+        SIDEBAR = 0xEDEDEFFF, "light-sidebar";
+        SIDEBAR_BLUR = 0xEDEDEFCC, "light-sidebar-blur";
+        GROUP = 0xFFFFFFFF, "light-group";
+        SELECTION = 0x00000013, "light-selection";
+        CONTROL = 0x0000000E, "light-control";
+        LABEL = 0x000000E2, "light-label";
+        LABEL_SECONDARY = 0x00000091, "light-label-secondary";
         LABEL_TERTIARY = 0x00000042, "light-label-tertiary";
-        SEPARATOR = 0x0000001A, "light-separator";
+        SEPARATOR = 0x00000014, "light-separator";
         ACCENT = 0x007AFFFF, "light-accent";
         SUCCESS = 0x34C759FF, "light-success";
         WARNING = 0xFF9500FF, "light-warning";
@@ -186,7 +186,6 @@ pub mod history_timing {
     pub const NETWORK: u32 = 0xFBBF24FF;
     pub const BAR_HEIGHT: f32 = 6.0;
     pub const DOT: f32 = 7.0;
-    pub const CARD_WIDTH: f32 = 340.0;
 }
 
 /// Corner radii in logical pixels.
@@ -214,9 +213,10 @@ pub mod radius {
     }
     tokens!(TABLE: f32 {
         NONE = 0.0, "none";
-        BUTTON = 5.0, "button";
-        SELECTION = 6.0, "selection";
-        GROUP = 8.0, "group";
+        BUTTON = 7.0, "button";
+        MENU = 8.0, "menu";
+        SELECTION = 9.0, "selection";
+        GROUP = 18.0, "group";
         APP_ICON = 16.0, "app-icon";
         WINDOW = 10.0, "window";
         FULL = 9999.0, "full";
@@ -239,22 +239,29 @@ pub mod space {
         SIDEBAR_TOP = 48.0, "sidebar-top";
         TOOLBAR_HEIGHT = 52.0, "toolbar-height";
         ONBOARDING_WIDTH = 640.0, "onboarding-width";
-        WINDOW_WIDTH = 940.0, "window-width";
-        WINDOW_HEIGHT = 600.0, "window-height";
+        WINDOW_WIDTH = 1175.0, "window-width";
+        WINDOW_HEIGHT = 750.0, "window-height";
+        PAGE_MARGIN = 37.0, "page-margin";
         SHEET_WIDTH = 460.0, "sheet-width";
     });
 }
 
 /// Sizes taken from the `components` block of DESIGN.md.
 pub mod size {
-    pub const NAV_ITEM_HEIGHT: f32 = 28.0;
-    pub const NAV_ITEM_PADDING: f32 = 8.0;
+    pub const NAV_ITEM_HEIGHT: f32 = 32.0;
+    pub const NAV_ITEM_PADDING: f32 = 10.0;
     pub const NAV_ICON: f32 = 16.0;
+    /// The app icon at the top of the sidebar, and the microphone circle at its foot.
+    pub const SIDEBAR_BADGE: f32 = 32.0;
     /// The icon of a quiet icon button, such as Details in a Models row.
     pub const QUIET_ICON: f32 = 14.0;
-    pub const ROW_MIN_HEIGHT: f32 = 36.0;
-    pub const ROW_PADDING: f32 = 10.0;
-    pub const BUTTON_HEIGHT: f32 = 22.0;
+    pub const ROW_MIN_HEIGHT: f32 = 44.0;
+    /// The space at the left and right of a row, and of the lines between rows.
+    pub const ROW_PADDING: f32 = 20.0;
+    /// A row of a card with a title, such as Quick settings, and the space between two cards.
+    pub const CARD_ROW_HEIGHT: f32 = 40.0;
+    pub const CARD_GAP: f32 = 18.0;
+    pub const BUTTON_HEIGHT: f32 = 26.0;
     pub const BUTTON_PADDING: f32 = 12.0;
     pub const TRAFFIC_LIGHT: f32 = 12.0;
     /// The left edge of the first window control, native on macOS and drawn on Linux.
@@ -419,8 +426,21 @@ pub const TITLE: TextToken = TextToken {
     weight: 700.0,
     line_height: 1.2,
 };
+/// The big number of a figure on Home.
+pub const STAT: TextToken = TextToken {
+    size: 30.0,
+    weight: 600.0,
+    line_height: 1.2,
+};
+/// The text of the open transcript in History.
+pub const READER: TextToken = TextToken {
+    size: 16.0,
+    weight: 400.0,
+    line_height: 1.65,
+};
+/// The view title, and the title of a card.
 pub const TOOLBAR_TITLE: TextToken = TextToken {
-    size: 13.0,
+    size: 15.0,
     weight: 600.0,
     line_height: 1.0,
 };
@@ -440,6 +460,12 @@ pub const BUTTON: TextToken = TextToken {
     line_height: 1.0,
 };
 pub const SECONDARY: TextToken = TextToken {
+    size: 12.0,
+    weight: 400.0,
+    line_height: 1.3,
+};
+/// The second line of a dense list. No text of the app is smaller.
+pub const SMALL: TextToken = TextToken {
     size: 11.0,
     weight: 400.0,
     line_height: 1.3,
@@ -448,9 +474,6 @@ pub const SECONDARY: TextToken = TextToken {
 /// The room above and below a tight line that its letters may use. At 13 px, "g" and "y" reach
 /// 1.4 px under a line as high as the type.
 const TIGHT_ROOM: f32 = 2.0;
-
-/// The height of a toolbar title with that room, for `chrome_top`.
-pub const TIGHT_TITLE_HEIGHT: f32 = TOOLBAR_TITLE.size + 2.0 * TIGHT_ROOM;
 
 pub trait StyledType: Styled + Sized {
     fn text_token(self, token: TextToken) -> Self {
@@ -721,7 +744,7 @@ fn apply(cx: &mut App) {
     Theme::update(cx, |theme| {
         theme.font_family = FONT_FAMILY.into();
         theme.radius = px(radius::BUTTON);
-        theme.radius_lg = px(radius::GROUP);
+        theme.radius_lg = px(radius::MENU);
         // No focus ring or border on any kit control (fields, text areas, sliders): the caret
         // or the house focus fill shows focus (D-32).
         theme.focus_ring = false;
@@ -788,11 +811,6 @@ pub mod hud {
         pub const STATUS_SUCCESS: u32 = 0x30D158;
         /// The edge of the pill: white 10% on the pill fill, the separator of DESIGN.md.
         pub const BAR_EDGE: u32 = 0x353535;
-        /// The status marks: their glyph color at 18% on the pill fill.
-        pub const MARK_DONE: u32 = 0x223F29;
-        pub const MARK_CANCELLED: u32 = 0x383838;
-        pub const MARK_ERROR: u32 = 0x473633;
-        pub const MARK_BLOCKED: u32 = 0x473C2C;
     }
 
     pub mod size {
@@ -801,7 +819,7 @@ pub mod hud {
         pub const INSET: f32 = 12.0;
         pub const BUTTON_INSET: f32 = 4.0;
         pub const DOT: f32 = 6.0;
-        pub const ROUND_GLYPH: f32 = 11.0;
+        pub const ROUND_GLYPH: f32 = 11.5;
         pub const TEXT_BUTTON_HEIGHT: f32 = 24.0;
         pub const TEXT_BUTTON_PADDING: f32 = 10.0;
     }
@@ -950,11 +968,13 @@ mod tests {
         let Some(design) = design_md() else { return };
         for (name, token) in [
             ("title", TITLE),
+            ("stat", STAT),
             ("toolbar-title", TOOLBAR_TITLE),
             ("heading", HEADING),
             ("body", BODY),
             ("button", BUTTON),
             ("secondary", SECONDARY),
+            ("small", SMALL),
         ] {
             let block: Vec<&str> = design
                 .lines()
@@ -1000,7 +1020,7 @@ mod tests {
         assert_eq!(size_of("menu", "maxWidth"), size::MENU_MAX_WIDTH);
         assert_eq!(size_of("menu", "maxHeight"), size::MENU_LIST_MAX_HEIGHT);
         assert_eq!(size_of("menu-row", "height"), size::MENU_ROW_HEIGHT);
-        assert_eq!(component("menu", "rounded"), "{rounded.group}");
+        assert_eq!(component("menu", "rounded"), "{rounded.menu}");
         assert_eq!(
             component("app-window", "width"),
             "{spacing.window-width}",
@@ -1031,12 +1051,12 @@ mod tests {
     #[test]
     fn the_sidebar_fills_are_the_design_sidebar_colors() {
         use chrome::Sidebar;
-        assert_eq!(chrome::SIDEBAR_SOLID_DARK, 0x2B2B2D);
-        assert_eq!(chrome::SIDEBAR_SOLID_LIGHT, 0xE8E8EA);
-        assert_eq!(Sidebar::Solid.fill(true), Some(rgba(0x2B2B2DFF)));
-        assert_eq!(Sidebar::Solid.fill(false), Some(rgba(0xE8E8EAFF)));
-        assert_eq!(Sidebar::Blurred.fill(true), Some(rgba(0x2B2B2DCC)));
-        assert_eq!(Sidebar::Blurred.fill(false), Some(rgba(0xE8E8EACC)));
+        assert_eq!(chrome::SIDEBAR_SOLID_DARK, 0x242426);
+        assert_eq!(chrome::SIDEBAR_SOLID_LIGHT, 0xEDEDEF);
+        assert_eq!(Sidebar::Solid.fill(true), Some(rgba(0x242426FF)));
+        assert_eq!(Sidebar::Solid.fill(false), Some(rgba(0xEDEDEFFF)));
+        assert_eq!(Sidebar::Blurred.fill(true), Some(rgba(0x242426CC)));
+        assert_eq!(Sidebar::Blurred.fill(false), Some(rgba(0xEDEDEFCC)));
         assert_eq!(Sidebar::Native.fill(true), None);
         assert_eq!(Sidebar::Native.fill(false), None);
     }
@@ -1081,8 +1101,8 @@ mod tests {
     fn each_appearance_reads_its_own_tokens() {
         let dark = Palette::of(Appearance::Dark);
         let light = Palette::of(Appearance::Light);
-        assert_eq!(dark.content, rgba(0x1E1E1EFF));
-        assert_eq!(light.content, rgba(0xF5F5F5FF));
+        assert_eq!(dark.content, rgba(0x1C1C1EFF));
+        assert_eq!(light.content, rgba(0xF4F4F5FF));
         assert_eq!(dark.accent, rgba(0x0A84FFFF));
         assert_eq!(light.accent, rgba(0x007AFFFF));
         assert_eq!(dark.on_accent, light.on_accent);

@@ -275,6 +275,7 @@ pub struct PopUp<'a> {
 pub struct SizedPopUp<'a> {
     button: PopUp<'a>,
     width: Option<f32>,
+    most: Option<f32>,
 }
 
 impl<'a> From<PopUp<'a>> for SizedPopUp<'a> {
@@ -282,6 +283,7 @@ impl<'a> From<PopUp<'a>> for SizedPopUp<'a> {
         Self {
             button,
             width: None,
+            most: None,
         }
     }
 }
@@ -292,6 +294,17 @@ impl<'a> PopUp<'a> {
         SizedPopUp {
             button: self,
             width: Some(width),
+            most: None,
+        }
+    }
+
+    /// Cuts the current value at `most` pixels, in a card with less room than a page. `None`
+    /// keeps the usual limit.
+    pub fn at_most(self, most: Option<f32>) -> SizedPopUp<'a> {
+        SizedPopUp {
+            button: self,
+            width: None,
+            most,
         }
     }
 }
@@ -303,7 +316,11 @@ pub fn pop_up<'a>(
     pop_up: impl Into<SizedPopUp<'a>>,
     toggle: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let SizedPopUp { button, width } = pop_up.into();
+    let SizedPopUp {
+        button,
+        width,
+        most,
+    } = pop_up.into();
     let PopUp {
         id,
         label,
@@ -313,6 +330,9 @@ pub fn pop_up<'a>(
         menu,
     } = button;
     let mut button = menu_button(palette, id.clone(), label, current, enabled, focus, toggle);
+    if let Some(most) = most {
+        button = button.max_w(px(most.min(size::POP_UP_MAX_WIDTH)));
+    }
     if let Some(width) = width {
         button = button.w(px(width)).max_w(px(width)).justify_between();
     }
@@ -505,7 +525,7 @@ impl RenderOnce for Host {
             .pb(px(SHADOW_BLUR + SHADOW_DOWN - POPUP_WINDOW_MARGIN))
             .child(panel(palette, menu, &focus, &scroll, search, fixed_width));
         host.on_key_down(keys)
-            .content(motion::arrive(surface, arrival, -motion::TRAVEL))
+            .content(motion::arrive(surface, arrival, -motion::NUDGE))
     }
 }
 
@@ -684,7 +704,7 @@ fn panel(
         .min_w(px(fixed_width.unwrap_or(min_width)))
         .max_w(px(fixed_width.unwrap_or(size::MENU_MAX_WIDTH)))
         .p(px(size::MENU_PADDING))
-        .rounded(px(radius::GROUP))
+        .rounded(px(radius::MENU))
         .border(theme::hairline())
         .border_color(palette.separator)
         .bg(if actions {

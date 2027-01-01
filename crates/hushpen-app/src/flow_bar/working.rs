@@ -168,12 +168,12 @@ fn still_ms(style: Style) -> f32 {
     }
 }
 
-const FLOW_MS: f32 = 1_300.0;
-const RIBBON_MS: f32 = 1_700.0;
-const RIPPLE_MS: f32 = 1_800.0;
+const FLOW_MS: f32 = 1_885.0;
+const RIBBON_MS: f32 = 2_465.0;
+const RIPPLE_MS: f32 = 2_610.0;
 // The long wait is the calmer look: its ripple must be slower than the flow it follows.
 const _: () = assert!(RIPPLE_MS > FLOW_MS);
-const BREATHE_MS: f32 = 2_200.0;
+const BREATHE_MS: f32 = 3_190.0;
 
 fn frame(style: Style, t: f32) -> Vec<Bead> {
     (0..BEADS)

@@ -2,6 +2,7 @@
 //! goes with it, and the reprocess that needs the engine. The rows themselves are read and
 //! changed by the History view.
 
+use super::facts::Ran;
 use super::{Controller, failure_for};
 use crate::{ai_cleanup, hook};
 use futures::channel::oneshot;
@@ -12,12 +13,13 @@ use hushpen_core::dictionary;
 use hushpen_core::error::{ENGINE_NO_SPEECH, HISTORY_WRITE_FAILED};
 use hushpen_core::transcript::strip_blank_markers;
 use hushpen_engine::{JobOutcome, TranscribeSpec, Transcription, dictation_language};
-use hushpen_store::history::{self, Reprocessed, Row, Segment};
+use hushpen_store::history::{self, Facts, Reprocessed, Row, Segment};
 use hushpen_store::retention::{self, Retention};
 use hushpen_store::settings::SettingsStore;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 mod archive;
 
@@ -31,6 +33,8 @@ pub(super) struct Pending {
     pub language_requested: Option<String>,
     /// What the user said to do with the selection, in Command Mode.
     pub instruction: Option<String>,
+    /// The speech model was in memory when the recording stopped.
+    pub in_memory: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,7 +130,7 @@ impl Controller {
         status: RowStatus,
         text: &Option<String>,
         code: Option<&'static str>,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
         let (insert_outcome, target_app) = if self.run_of(session).note.saved.is_some() {
             ("note".to_owned(), None)
@@ -163,6 +167,18 @@ impl Controller {
                 stages,
             )
         };
+        let speech_wall = speech
+            .and_then(|speech| speech.remote_wall.get())
+            .map(|wall| wall.as_millis() as u64);
+        let clip = Duration::from_millis(u64::try_from(run.pending.duration_ms).unwrap_or(0));
+        let ran = Ran {
+            since: speech.and_then(|speech| speech.started.checked_sub(clip)),
+            in_memory: run.pending.in_memory,
+            remote_speech: speech_wall.is_some(),
+            cleanup: ai.as_ref().map(|record| record.timing).unwrap_or_default(),
+        };
+        let facts = self.facts(&ran, cx);
+        let run = self.run_of(session);
         let pending = &run.pending;
         let non_empty = |text: &str| Some(text.to_owned()).filter(|text| !text.is_empty());
         let status_key = match status {
@@ -177,9 +193,6 @@ impl Controller {
             _ => non_empty(&pending.raw),
         };
         let command = run.command;
-        let speech_wall = speech
-            .and_then(|speech| speech.remote_wall.get())
-            .map(|wall| wall.as_millis() as u64);
         let cleanup = ai.as_ref().map(|record| record.timing).unwrap_or_default();
         let row = Row {
             id: id.clone(),
@@ -216,6 +229,7 @@ impl Controller {
             audio_path: keep_audio.then(|| format!("audio/{id}.wav")),
             audio_removed_at: dropped_audio.then_some(created_at),
             source_name: None,
+            facts: Some(facts),
         };
         if let Err(error) = history::save(&self.storage.database, &row, &segments) {
             log::error!("{HISTORY_WRITE_FAILED} the history row was not saved: {error}");
@@ -242,7 +256,7 @@ impl Controller {
         self.history_revision += 1;
         #[cfg(target_os = "macos")]
         if keep_audio && !command && status == RowStatus::Done && row.duration_ms >= 60_000 {
-            self.compact_recording(session, id.clone(), _cx);
+            self.compact_recording(session, id.clone(), cx);
         }
         self.last_row = Some(id);
         hook::record_event("history", &format!("saved {}", row.status));
@@ -251,16 +265,10 @@ impl Controller {
     /// Marks the local cleanup model as used today, for the anonymous usage number. The row
     /// names only the speech model.
     fn mark_cleanup_model(&self, created_at: i64) {
-        let stored = self
-            .storage
-            .settings
-            .get("cleanup.llm.modelId")
-            .and_then(|value| value.as_str().map(str::to_owned))
-            .unwrap_or_default();
-        let Some(entry) = hushpen_core::catalog::embedded().chosen_llm(&stored) else {
+        let Some(model) = self.cleanup_model_id() else {
             return;
         };
-        if let Err(error) = history::add_day_model(&self.storage.database, created_at, &entry.id) {
+        if let Err(error) = history::add_day_model(&self.storage.database, created_at, &model) {
             log::warn!("the cleanup model of the day was not saved: {error}");
         }
     }
@@ -345,6 +353,8 @@ impl Controller {
         };
         let endpoint = self.ai_uses_endpoint();
         let timeout = self.ai_timeout();
+        let in_memory = self.holds_speech_model();
+        let microphone = row.facts.as_ref().and_then(|facts| facts.microphone);
         let started = std::time::Instant::now();
         let _ = token.speech.set(super::runs::Speech::new(started, enabled));
         let retry = move || {
@@ -387,7 +397,13 @@ impl Controller {
                 .get()
                 .and_then(|s| s.remote_wall.get())
                 .map(|w| w.as_millis() as u64);
-            Ok(Reprocessed {
+            let ran = Ran {
+                since: Some(started),
+                in_memory,
+                remote_speech: wall.is_some(),
+                cleanup: ai.timing,
+            };
+            let result = Reprocessed {
                 process_ms: Some(started.elapsed().as_millis().max(1) as i64),
                 transcribe_ms: i64::try_from(done.decode_ms).ok(),
                 network_ms: network_ms(wall, Some(done.decode_ms), ai.timing.network_ms),
@@ -402,7 +418,9 @@ impl Controller {
                 rule_text: rule,
                 llm_text: ai.text,
                 llm_outcome: enabled.then(|| ai.outcome.key().to_owned()),
-            })
+                facts: None,
+            };
+            Ok((result, ran))
         };
         let (reply, answer) = oneshot::channel();
         let spawned = (self.spawn)(Box::new(move || {
@@ -421,6 +439,14 @@ impl Controller {
                 .await
                 .unwrap_or(Err("Transcribing again was canceled."));
             let _ = this.update(cx, |me, cx| {
+                let outcome = outcome.map(|(result, ran): (Reprocessed, Ran)| Reprocessed {
+                    // The audio is the old one, so it still comes from the old microphone.
+                    facts: Some(Facts {
+                        microphone,
+                        ..me.facts(&ran, cx)
+                    }),
+                    ..result
+                });
                 me.reprocessed(&id, outcome, cx);
             });
         })

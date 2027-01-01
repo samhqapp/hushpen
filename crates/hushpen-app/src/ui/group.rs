@@ -3,7 +3,7 @@
 
 use super::secondary;
 use crate::motion;
-use crate::theme::{self, HEADING, Palette, StyledType, radius, size, space};
+use crate::theme::{self, HEADING, Palette, StyledType, TOOLBAR_TITLE, radius, size, space};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
@@ -51,10 +51,56 @@ pub fn group_frame(
     group
 }
 
-/// The line between two rows of a group. It spans the whole width of the group.
+/// The room under the last row of a card, so its control ends as far from the bottom edge of the
+/// card as from the side.
+pub const CARD_END: f32 = size::ROW_PADDING - (size::CARD_ROW_HEIGHT - size::BUTTON_HEIGHT) / 2.0;
+
+/// The head of a card: its title, a few muted words under it, and at most one control or value
+/// at the right. It goes first in a [`group_frame`].
+pub fn card_head(
+    palette: Palette,
+    heading_id: SharedString,
+    title: impl Into<SharedString>,
+    about: impl Into<SharedString>,
+    trailing: Option<AnyElement>,
+) -> impl IntoElement {
+    let title = title.into();
+    div()
+        .flex()
+        .items_start()
+        .gap(px(space::MD))
+        .w_full()
+        .flex_none()
+        .px(px(size::ROW_PADDING))
+        .pt(px(size::CARD_GAP))
+        .pb(px(space::MD))
+        .child(
+            super::text_column()
+                .gap(px(space::XS))
+                .child(
+                    div()
+                        .id(heading_id)
+                        .test_support()
+                        .role(Role::Heading)
+                        .aria_label(title.clone())
+                        .text_token(TOOLBAR_TITLE)
+                        .text_color(palette.label)
+                        .truncate_tight()
+                        .child(title),
+                )
+                .child(
+                    super::title(palette)
+                        .text_color(palette.label_secondary)
+                        .child(about.into()),
+                ),
+        )
+        .children(trailing)
+}
+
+/// The line between two rows of a group. It is as wide as the text and the controls of the rows.
 pub fn line(palette: Palette) -> impl IntoElement {
     div()
-        .w_full()
+        .mx(px(size::ROW_PADDING))
         .flex_none()
         .h(theme::hairline())
         .bg(palette.separator)

@@ -18,7 +18,7 @@ fn open_history_shows_the_window_on_the_history_view(cx: &mut TestAppContext) {
     let (handle, shell) = shell(cx);
     let calls = cx.update(|cx| install_fake(cx, handle, true));
     let open = open_history(shell.clone(), None);
-    cx.update(|cx| open("row-1", cx));
+    cx.update(|cx| open(Some("row-1"), cx));
     cx.run_until_parked();
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.active()),
@@ -32,7 +32,7 @@ fn open_history_makes_its_native_calls_after_the_app_is_free(cx: &mut TestAppCon
     let (handle, shell) = shell(cx);
     let native = cx.update(|cx| install_reentrant(cx, handle, true, cx.to_async()));
     let open = open_history(shell, None);
-    cx.update(|cx| open("row-1", cx));
+    cx.update(|cx| open(Some("row-1"), cx));
     cx.run_until_parked();
     assert_eq!(native.calls.get(), 2, "the order front and the activation");
 }

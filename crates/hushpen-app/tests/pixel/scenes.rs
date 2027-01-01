@@ -121,7 +121,6 @@ pub enum Scene {
     Shell,
     /// Home with about eight months of seeded dictations and the default speech model.
     Home,
-    HomeExpanded,
     HomeRecent,
     /// Home on first run: no history and no speech model.
     HomeEmpty,
@@ -156,6 +155,10 @@ pub enum Scene {
     ModelsBottom,
     /// The details sheet of the default speech model.
     ModelsDetails,
+    /// The sheet of the TinyASR language packs.
+    ModelsPacks,
+    /// The speech table scrolled under the names of its columns.
+    ModelsHead,
     /// "fast" in the Models search field: rows from two sections, and the others hidden.
     ModelsSearch,
     /// A Models query no model matches.
@@ -412,7 +415,6 @@ impl Scene {
         match self {
             Scene::Shell => "shell".into(),
             Scene::Home => "home".into(),
-            Scene::HomeExpanded => "home-expanded".into(),
             Scene::HomeRecent => "home-recent".into(),
             Scene::HomeEmpty => "home-empty".into(),
             Scene::Onboarding(step) => format!("onboarding-{}", step.key()),
@@ -435,6 +437,8 @@ impl Scene {
             Scene::Models => "models".into(),
             Scene::ModelsBottom => "models-bottom".into(),
             Scene::ModelsDetails => "models-details".into(),
+            Scene::ModelsPacks => "models-packs".into(),
+            Scene::ModelsHead => "models-head".into(),
             Scene::ModelsSearch => "models-search".into(),
             Scene::ModelsNoMatch => "models-search-empty".into(),
             Scene::ModelsCleanupReady => "models-cleanup-ready".into(),
@@ -493,6 +497,8 @@ impl Scene {
             Scene::Models,
             Scene::ModelsBottom,
             Scene::ModelsDetails,
+            Scene::ModelsPacks,
+            Scene::ModelsHead,
             Scene::ModelsSearch,
             Scene::ModelsNoMatch,
             Scene::ModelsCleanupReady,
@@ -558,7 +564,6 @@ impl Scene {
             self,
             Scene::Shell
                 | Scene::Home
-                | Scene::HomeExpanded
                 | Scene::HomeRecent
                 | Scene::HomeEmpty
                 | Scene::Menu(_)
@@ -577,6 +582,7 @@ impl Scene {
         matches!(
             self,
             Scene::ModelsDetails
+                | Scene::ModelsPacks
                 | Scene::ModelsAccess
                 | Scene::Voices(_)
                 | Scene::EnhanceTune
@@ -916,7 +922,7 @@ fn seed_history(storage: &Storage) {
             kind: "dictation".into(),
             status: "completed".into(),
             duration_ms: 2_000 + index as i64 * 700,
-            model_id: Some("base".into()),
+            model_id: Some("base-q5_1".into()),
             language_detected: Some("en".into()),
             raw_text: Some(format!("{} um", text.to_lowercase())),
             rule_text: Some((*text).to_owned()),
@@ -1372,13 +1378,14 @@ fn click_scrolled(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle
 /// About reads the same in every baseline.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
-/// The main window at its least height showing `scene` in `appearance`.
+/// The main window at its design size showing `scene` in `appearance`.
 pub fn capture(scene: Scene, appearance: Appearance) -> Shot {
-    capture_at(scene, appearance, space::WINDOW_HEIGHT)
+    let window = (space::WINDOW_WIDTH, space::WINDOW_HEIGHT);
+    capture_at(scene, appearance, window)
 }
 
-/// The main window `height` points tall showing `scene` in `appearance`.
-pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
+/// The main window at `width` by `height` points showing `scene` in `appearance`.
+pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f32)) -> Shot {
     let _guard = ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1390,7 +1397,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
     let mac = matches!(scene, Scene::PermissionsChanged);
     hushpen_app::home::PIXEL_TODAY.store(SHOWCASE_TODAY, std::sync::atomic::Ordering::Relaxed);
     match scene {
-        Scene::Home | Scene::HomeExpanded | Scene::HomeRecent => {
+        Scene::Home | Scene::HomeRecent => {
             seed_model(&storage);
             seed_showcase(&storage);
         }
@@ -1459,6 +1466,8 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
         | Scene::ModelsAccess
         | Scene::ModelsBottom
         | Scene::ModelsDetails
+        | Scene::ModelsPacks
+        | Scene::ModelsHead
         | Scene::ModelsSearch
         | Scene::ModelsNoMatch => seed_models(&storage),
         Scene::ModelsCleanupReady => {
@@ -1540,7 +1549,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
     let voices_entity: Rc<RefCell<Option<Entity<VoiceLibrary>>>> = Rc::default();
     let voices_slot = Rc::clone(&voices_entity);
     let handle = cx
-        .open_window(size(px(space::WINDOW_WIDTH), px(height)), |window, cx| {
+        .open_window(size(px(width), px(height)), |window, cx| {
             let shell = cx.new(|cx| Shell::new(window, cx));
             let mic = cx.new(|cx| Mic::new(Rc::clone(&storage), Arc::new(OneMicrophone), cx));
             mic.update(cx, |mic, cx| mic.refresh(cx));
@@ -1691,7 +1700,6 @@ pub fn capture_at(scene: Scene, appearance: Appearance, height: f32) -> Shot {
                                 | Scene::PromptS1
                                 | Scene::ModelsCleanupReady
                                 | Scene::Home
-                                | Scene::HomeExpanded
                                 | Scene::HomeRecent
                         ) {
                             settings.attach_ai(
@@ -2036,7 +2044,6 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
     match scene {
         Scene::Shell => click(cx, handle, "sidebar.history"),
         Scene::Home | Scene::HomeEmpty | Scene::Onboarding(_) | Scene::Capabilities(_) => {}
-        Scene::HomeExpanded => click(cx, handle, "settings.quick.toggle"),
         Scene::HomeRecent => scroll_by(cx, handle, -5_000.0),
         Scene::PermissionsChanged => {
             // A stored grant that reads missing counts as lost only after the start reads
@@ -2188,6 +2195,14 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             click(cx, handle, "sidebar.models");
             scroll_by(cx, handle, -5_000.0);
         }
+        Scene::ModelsPacks => {
+            click(cx, handle, "sidebar.models");
+            click_scrolled(cx, handle, "models.packs");
+        }
+        Scene::ModelsHead => {
+            click(cx, handle, "sidebar.models");
+            scroll_by(cx, handle, -420.0);
+        }
         Scene::ModelsDetails => {
             click(cx, handle, "sidebar.models");
             let index = hushpen_core::catalog::embedded()
@@ -2195,7 +2210,9 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
                 .iter()
                 .position(|entry| entry.default)
                 .expect("a default speech model");
-            click(cx, handle, &format!("models.info.{index}"));
+            // The packs share one row, and the sheet of a pack opens over theirs.
+            click_scrolled(cx, handle, "models.packs");
+            click(cx, handle, &format!("models.pack.row.{index}"));
         }
         Scene::ModelsSearch | Scene::ModelsNoMatch => {
             click(cx, handle, "sidebar.models");

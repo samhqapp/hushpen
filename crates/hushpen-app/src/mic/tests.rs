@@ -94,6 +94,7 @@ fn device(id: &str, name: &str, is_default: bool) -> InputDevice {
         id: id.into(),
         name: name.into(),
         is_default,
+        ..InputDevice::default()
     }
 }
 
@@ -206,6 +207,29 @@ fn the_picker_offers_default_first_and_marks_the_saved_choice(cx: &mut TestAppCo
     assert_eq!(chosen, ["pulseaudio:vmic2_src"]);
     assert_eq!(label, "Second mic");
     assert!(!open, "a choice closes the picker");
+}
+
+#[gpui_kit::test]
+fn the_built_in_microphone_is_called_built_in_and_the_others_keep_their_name(
+    cx: &mut TestAppContext,
+) {
+    let labels = |cx: &mut TestAppContext, connections: [Option<Connection>; 2]| {
+        let rig = rig(cx, None);
+        let mut list = virtual_mics();
+        for (device, connection) in list.iter_mut().zip(connections) {
+            device.connection = connection;
+        }
+        devices(cx, &rig, list);
+        rig.mic.read_with(cx, |mic, _| {
+            let labels: Vec<_> = mic.choices().into_iter().map(|choice| choice.1).collect();
+            (labels, mic.saved_label())
+        })
+    };
+    let (list, button) = labels(cx, [Some(Connection::BuiltIn), Some(Connection::Usb)]);
+    assert_eq!(list, ["Default (Built-in)", "Built-in", "Second mic"]);
+    assert_eq!(button, "Default (Built-in)");
+    let (list, _) = labels(cx, [Some(Connection::BuiltIn); 2]);
+    assert_eq!(list, ["Default (Virtual mic)", "Virtual mic", "Second mic"]);
 }
 
 #[gpui_kit::test]

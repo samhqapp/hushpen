@@ -140,14 +140,14 @@ The tables show the order in this branch now. "None" means the page has no Advan
 | Page | Most used | Less used | Advanced |
 |---|---|---|---|
 | Sidebar | Home, History, Dictionary | Models, Devices, Settings | None |
-| Home | Dictation: status, Copy, Record, the last text. Quick settings: Language, Speech model, AI cleanup, then Microphone, Sounds, Mute other audio while dictating | Four number tiles, Words per day, Recent | None |
+| Home | Record. Quick settings: Language, Speech model, AI cleanup, then Microphone, Sounds, Mute other audio while dictating. Recent with a search | Four numbers, Words per day | None |
 | Home > Transcribe | Drop zone with Choose Files | Options (Model, Language, Translate to English), Queue | None |
 | Home > Read aloud | Text, Play, Export Audio | Voice model, Voice, Speed | Mix voices, Format |
-| History | Search, Select, Clear all | The list, Show more | None |
+| History | Search, the list, the open transcript with Copy, Play, Transcribe again, Export, Delete | Select, Clear all, Details | Save timing report |
 | Dictionary | Add a word | Add a word from a correction, your words, Word lists | None |
-| Models | Speech model in use now (folded), Models on this computer | Speech to Text, Text cleanup, Text to Speech | None |
-| Devices | Use models on other devices, Do not load models on this computer | Speech to Text, Text cleanup, Your devices, Cleanup options, AI cleanup | None |
-| Settings > General | Launch at login, Start hidden, Show the dictation bar, Position | Check for updates, Install updates automatically, Check now, Share anonymous usage | Show between dictations |
+| Models | The speech model and the cleanup model in use, Speech to text with Language packs | Text cleanup, Text to speech, Speaker labels | Speech model in use now (folded), Models on this computer |
+| Devices | Use models on other devices, Do not load models on this computer | Speech to text, Text cleanup, Your devices, Cleanup options, AI cleanup | None |
+| Settings > General | Launch at login, Start hidden, Window size, Show the dictation bar, Position | Check for updates, Install updates automatically, Check now, Share anonymous usage | Show between dictations |
 | Settings > Dictation | Record, the last text, Language | Keep dictation audio, Record calls and Never record calls in (Windows, macOS 14.6, and Linux with PipeWire) | Maximum length |
 | Settings > Shortcuts | Hold to dictate, Dictate without holding a key, Paste last transcript | Read aloud, Clean up selection, Edit by voice | Default shortcuts |
 | Settings > Audio | Microphone | Mute other audio while dictating, Sounds, Sound volume, Microphone boost | Clearer speech |
@@ -287,17 +287,19 @@ macOS, Windows and Linux have the same screens. A row names the system where it 
 
 | Screen | How to get there | What is on it |
 |---|---|---|
-| Main window | Start Hushpen, or tray > Show Hushpen | Sidebar: Home, History, Dictionary, Models, Devices, Settings. Title. Search on Settings and Models. The close button hides the window to the tray, or minimizes it when there is no tray. |
-| Home | Sidebar > Home | Dictation (status, Copy, Record, notices, the last text), Quick settings (Language, Speech model, AI cleanup, Microphone, Sounds, Mute other audio while dictating), four number tiles, Words per day, Recent with a Copy button on each row, Show more |
+| Main window | Start Hushpen, or tray > Show Hushpen | Sidebar: Home, History, Dictionary, Models, Devices, Settings. Title. Search on History, Settings and Models. The close button hides the window to the tray, or minimizes it when there is no tray. |
+| Home | Sidebar > Home | Record, notices, four numbers, Words per day for the last 52 weeks, Quick settings (Language, Speech model, AI cleanup, Microphone, Sounds, Mute other audio while dictating), Recent with a Copy button on each row, Show all and a search |
 | Transcribe | Home > Transcribe tab, or drop an audio file on the window | Drop zone with Choose Files, notices, Options (Model, Language, Translate to English), Queue with Copy, Export, Show in History, Retry, Remove |
 | Read aloud | Home > Read aloud tab, or drop a text file on the window | Status, Export Audio, Play, the text, Open Text File, Voice model, Voice, Speed, notices, Advanced (Mix voices, Format) |
-| History | Sidebar > History, or Home > Show more | Search, Select, Clear all, the list, suggestions with Add and Never suggest this, Show more |
+| History | Sidebar > History, or Home > Show all | Search, Select, Clear all, the list by day at the left, the open transcript at the right, suggestions with Add and Never suggest this |
 | History, choosing rows | History > Select | Number of rows, All, TXT, SRT, VTT, JSON |
-| History detail | A row in History or in Recent | Back, Copy original, Copy, Export, Transcribe again, Delete, the player, the text in each step, App, Model, Language, Result, When, Timing |
+| Open transcript | A row in History or in Recent. The newest one opens by itself. | Final, Cleaned and As heard, Undo cleanup, the text, Copy, Play, Transcribe again, Export, Delete, Details (each measured step, words, models, where it ran, app, result), Save timing report |
+| Timing report | History > Save timing report | The exact text of the report, Close, Save file, Open GitHub issue |
 | Dictionary | Sidebar > Dictionary | Write as, Heard as, Add, Add a word from a correction (Use copied text, Edit last dictation), your words, Word lists |
 | Word list preview | Dictionary > Word lists > Preview | Name, number of words, the words, Done |
-| Models | Sidebar > Models | Device menu, Benchmarks (web page), Speech model in use now, Models on this computer, Speech to Text, Text cleanup, Text to Speech |
-| Model details | Models > the (i) button | Description, languages, accuracy, speed, compression, memory, size, license, status, source, folder, checksum, Delete, Done |
+| Models | Sidebar > Models | Device menu, Benchmarks (web page), Search, the two models in use, a table for each kind of model that sorts by name, accuracy, speed or size, Speech model in use now, Models on this computer |
+| Language packs | Models > Speech to text > Language packs | Search, a row for each TinyASR pack with Get, Use or In use, Done |
+| Model details | Models > a row | Description, languages, accuracy, speed, compression, memory, size, license, status, source, folder, checksum, Delete, Done |
 | Devices | Sidebar > Devices | Use models on other devices, Do not load models on this computer, the order for speech and for cleanup, Your devices with Add API Service and Add Device, Cleanup options, AI cleanup (where it runs) |
 | Right-click menus in Devices | Right-click a row | Move, add to or remove from a list, Details, Share, Forget |
 | Add a Device > Remote | Devices > Add Device, or Models > Device > Add Device | Search, machines with Set Up, a field for another machine, six setup steps |

@@ -71,10 +71,6 @@ const WINDOW_LIGHTS: Rect = Rect {
     h: 52.0,
 };
 
-fn scale_of(image: &RgbaImage) -> f32 {
-    image.width() as f32 / 940.0
-}
-
 /// The controls and words inside which color is allowed, each with the control that owns it.
 fn color_owners(nodes: &[Node]) -> Vec<(String, Rect)> {
     let mut owners = vec![("window lights".to_owned(), WINDOW_LIGHTS)];
@@ -109,7 +105,7 @@ fn color_owners(nodes: &[Node]) -> Vec<(String, Rect)> {
 
 /// Lists each owner that holds colored pixels, and returns the colored pixels no owner holds.
 pub fn colored_regions(image: &RgbaImage, nodes: &[Node]) -> (String, Vec<String>) {
-    let scale = scale_of(image);
+    let scale = super::SCALE as f32;
     let owners = color_owners(nodes);
     let mut held = vec![0usize; owners.len()];
     let mut stray: Vec<(u32, u32)> = Vec::new();
@@ -172,7 +168,7 @@ fn differs(a: [u8; 4], b: [u8; 4]) -> bool {
 /// The lines of the capture: runs of at least 40 logical pixels, one or two physical pixels
 /// thick, that differ from the pixels on both sides.
 fn lines_of(image: &RgbaImage) -> Vec<Line> {
-    let scale = scale_of(image);
+    let scale = super::SCALE as f32;
     let min_run = (MIN_LINE * scale) as u32;
     let (width, height) = image.dimensions();
     let pixel = |x: u32, y: u32| image.get_pixel(x, y).0;

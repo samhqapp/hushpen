@@ -42,12 +42,10 @@ struct Snapshot {
     codes: Vec<&'static str>,
 }
 
-/// Record, what stops it, the transcript and the language. Without `all` it is the short form at
-/// the top of Home: no language, and a transcript only once there is one.
+/// Record, what stops it, the transcript and the language: the top of Settings, Dictation.
 pub fn render(
     dictation: &Entity<Dictation>,
     shell: &Entity<Shell>,
-    all: bool,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let view = snapshot(dictation, cx);
@@ -65,7 +63,74 @@ pub fn render(
     let palette = theme::palette(cx);
     let mut rows: Vec<AnyElement> =
         vec![header(palette, dictation, &view, &record_focus, &copy_focus).into_any_element()];
-    let [models_focus, keys_focus, language_link_focus] = &link_focus;
+    rows.extend(notices(palette, shell, &view, &link_focus));
+    if view.show_transcript {
+        rows.push(transcript_row(palette, &view).into_any_element());
+    }
+    rows.push(
+        language_row(palette, dictation, &view, &language_focus, &option_focus).into_any_element(),
+    );
+    if let Some(message) = view.language_notice {
+        rows.push(ui::notice_row(
+            palette,
+            hook::id("home", "language-notice"),
+            message.to_owned(),
+            Notice::Info,
+            Some(open_models(
+                palette,
+                shell,
+                "language-notice.models",
+                &link_focus[2],
+            )),
+        ));
+    }
+    ui::group(hook::id("home", "dictation"), palette, rows)
+}
+
+/// The Record button of the title bar on Home. It says Stop while Hushpen listens.
+pub fn record(dictation: &Entity<Dictation>, cx: &App) -> AnyElement {
+    let view = snapshot(dictation, cx);
+    let focus = &dictation.read(cx).record_focus;
+    record_button(theme::palette(cx), dictation, &view, focus).into_any_element()
+}
+
+/// What Home shows above the numbers, when there is something to say: why a dictation cannot
+/// start or what failed, and the words of the last one with Copy.
+pub fn home_rows(
+    dictation: &Entity<Dictation>,
+    shell: &Entity<Shell>,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let view = snapshot(dictation, cx);
+    let palette = theme::palette(cx);
+    let me = dictation.read(cx);
+    let mut rows = notices(palette, shell, &view, &me.link_focus);
+    if view.show_transcript && !view.transcript.is_empty() {
+        rows.push(
+            ui::row(palette)
+                .id(hook::id("home", "transcript"))
+                .test_support()
+                .role(Role::Paragraph)
+                .aria_value(view.transcript.clone())
+                .py(px(space::MD))
+                .gap(px(space::LG))
+                .child(div().flex_1().min_w_0().child(view.transcript.clone()))
+                .child(copy_button(palette, dictation, &me.copy_focus))
+                .into_any_element(),
+        );
+    }
+    rows
+}
+
+/// Why a dictation cannot start, or what the last one failed on, and why the global keys are off.
+fn notices(
+    palette: Palette,
+    shell: &Entity<Shell>,
+    view: &Snapshot,
+    link_focus: &[FocusHandle; 3],
+) -> Vec<AnyElement> {
+    let [models_focus, keys_focus, _] = link_focus;
+    let mut rows = Vec::new();
     if let Some((message, fix)) = view.notice.clone() {
         rows.push(ui::notice_row(
             palette,
@@ -102,36 +167,14 @@ pub fn render(
             )),
         ));
     }
-    if view.show_transcript && (all || !view.transcript.is_empty()) {
-        rows.push(transcript_row(palette, &view).into_any_element());
-    }
-    if !all {
-        return ui::group(hook::id("home", "dictation"), palette, rows);
-    }
-    rows.push(
-        language_row(palette, dictation, &view, &language_focus, &option_focus).into_any_element(),
-    );
-    if let Some(message) = view.language_notice {
-        rows.push(ui::notice_row(
-            palette,
-            hook::id("home", "language-notice"),
-            message.to_owned(),
-            Notice::Info,
-            Some(open_models(
-                palette,
-                shell,
-                "language-notice.models",
-                language_link_focus,
-            )),
-        ));
-    }
-    ui::group(hook::id("home", "dictation"), palette, rows)
+    rows
 }
 
 /// The language alone, as a row of a settings group, and the notice when the speech model does
-/// not know it.
+/// not know it. `card` makes it a row of the Quick settings card, with a button at most that wide.
 pub(crate) fn language_setting(
     dictation: &Entity<Dictation>,
+    card: Option<f32>,
     open_models: impl Fn(&mut App) + 'static,
     cx: &App,
 ) -> Vec<AnyElement> {
@@ -146,12 +189,17 @@ pub(crate) fn language_setting(
             });
         }
     };
-    let mut rows = vec![ui::menu_row(
-        palette,
-        &view.detail,
-        language_pop_up(dictation, &view, &me.language_focus, &me.option_focus),
-        toggle,
-    )];
+    let button = language_pop_up(dictation, &view, &me.language_focus, &me.option_focus);
+    let mut rows = vec![if card.is_some() {
+        ui::card_row(
+            palette,
+            hook::id("home", "language.row"),
+            "Language",
+            ui::pop_up(palette, button.at_most(card), move |_, cx| toggle(cx)),
+        )
+    } else {
+        ui::menu_row(palette, &view.detail, button, toggle)
+    }];
     // An English-only model says so under the title, and has no language to pick.
     if let Some(message) = view.language_notice.filter(|_| !view.picker_off) {
         let open = ui::button(
@@ -264,6 +312,53 @@ fn status_tone(palette: Palette, view: &Snapshot) -> Rgba {
     }
 }
 
+fn record_button(
+    palette: Palette,
+    dictation: &Entity<Dictation>,
+    view: &Snapshot,
+    focus: &FocusHandle,
+) -> impl IntoElement + use<> {
+    let listening = view.phase == Phase::Listening;
+    let label = if listening { "Stop" } else { "Record" };
+    let dictation = dictation.clone();
+    let enabled = view.can_record;
+    ui::button(
+        palette,
+        hook::id("home", "record"),
+        label,
+        Kind::Default,
+        enabled.then_some(focus),
+        enabled,
+        move |_: &mut Window, cx: &mut App| {
+            dictation.update(cx, |me, cx| {
+                // A refused start shows its reason in the notice row.
+                let _ = me.toggle(cx);
+            });
+        },
+    )
+}
+
+fn copy_button(
+    palette: Palette,
+    dictation: &Entity<Dictation>,
+    focus: &FocusHandle,
+) -> impl IntoElement + use<> {
+    let dictation = dictation.clone();
+    ui::button(
+        palette,
+        hook::id("home", "copy"),
+        "Copy",
+        Kind::Plain,
+        Some(focus),
+        true,
+        move |_: &mut Window, cx: &mut App| {
+            dictation.update(cx, |me, cx| {
+                let _ = me.copy(cx);
+            });
+        },
+    )
+}
+
 fn header(
     palette: Palette,
     dictation: &Entity<Dictation>,
@@ -271,26 +366,6 @@ fn header(
     record_focus: &FocusHandle,
     copy_focus: &FocusHandle,
 ) -> impl IntoElement + use<> {
-    let listening = view.phase == Phase::Listening;
-    let label = if listening { "Stop" } else { "Record" };
-    let record = {
-        let dictation = dictation.clone();
-        move |_: &mut Window, cx: &mut App| {
-            dictation.update(cx, |me, cx| {
-                // A refused start shows its reason in the notice row.
-                let _ = me.toggle(cx);
-            });
-        }
-    };
-    let copy = {
-        let dictation = dictation.clone();
-        move |_: &mut Window, cx: &mut App| {
-            dictation.update(cx, |me, cx| {
-                let _ = me.copy(cx);
-            });
-        }
-    };
-    let enabled = view.can_record;
     ui::icon_row(
         palette,
         IconName::AudioLines,
@@ -306,26 +381,8 @@ fn header(
             .text_color(status_tone(palette, view))
             .child(view.status.clone()),
     )
-    .children((!view.transcript.is_empty()).then(|| {
-        ui::button(
-            palette,
-            hook::id("home", "copy"),
-            "Copy",
-            Kind::Plain,
-            Some(copy_focus),
-            true,
-            copy,
-        )
-    }))
-    .child(ui::button(
-        palette,
-        hook::id("home", "record"),
-        label,
-        Kind::Default,
-        enabled.then_some(record_focus),
-        enabled,
-        record,
-    ))
+    .children((!view.transcript.is_empty()).then(|| copy_button(palette, dictation, copy_focus)))
+    .child(record_button(palette, dictation, view, record_focus))
 }
 
 /// The button of a notice whose fix is in Models.

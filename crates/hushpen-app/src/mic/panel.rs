@@ -89,11 +89,27 @@ fn snapshot(mic: &Entity<Mic>, cx: &App) -> Snapshot {
 
 /// The microphone pop-up alone, for the setup.
 pub fn picker(mic: &Entity<Mic>, enabled: bool, cx: &mut App) -> AnyElement {
-    let view = snapshot(mic, cx);
-    pop_up(theme::palette(cx), mic, &view, enabled)
+    picker_at_most(mic, enabled, None, cx)
 }
 
-fn pop_up(palette: Palette, mic: &Entity<Mic>, view: &Snapshot, enabled: bool) -> AnyElement {
+/// The same, at most `most` pixels wide.
+pub fn picker_at_most(
+    mic: &Entity<Mic>,
+    enabled: bool,
+    most: Option<f32>,
+    cx: &mut App,
+) -> AnyElement {
+    let view = snapshot(mic, cx);
+    pop_up(theme::palette(cx), mic, &view, enabled, most)
+}
+
+fn pop_up(
+    palette: Palette,
+    mic: &Entity<Mic>,
+    view: &Snapshot,
+    enabled: bool,
+    most: Option<f32>,
+) -> AnyElement {
     let toggle = {
         let mic = mic.clone();
         move |_: &mut Window, cx: &mut App| {
@@ -112,7 +128,8 @@ fn pop_up(palette: Palette, mic: &Entity<Mic>, view: &Snapshot, enabled: bool) -
             enabled,
             focus: &view.picker_focus,
             menu: view.picker_open.then(|| menu(mic, view)),
-        },
+        }
+        .at_most(most),
         toggle,
     )
 }
@@ -148,7 +165,7 @@ fn header(palette: Palette, mic: &Entity<Mic>, view: &Snapshot) -> AnyElement {
             .flex()
             .items_center()
             .gap(px(space::SM))
-            .child(pop_up(palette, mic, view, true))
+            .child(pop_up(palette, mic, view, true, None))
             .child(ui::button(
                 palette,
                 hook::id("home", "mic.record"),

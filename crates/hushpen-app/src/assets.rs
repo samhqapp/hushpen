@@ -171,6 +171,28 @@ const PROVIDERS: &[ProviderIcon] = &[
     provider!("generic", ""),
 ];
 
+macro_rules! pill {
+    ($($name:ident = $file:literal),+) => {
+        /// The marks of the flow bar: the icons of the app, with a heavier line and their weight
+        /// in the middle of the box, because they are 11.5 px small in a circle.
+        pub(crate) mod pill {
+            $(pub const $name: &str = concat!("icons/pill/", $file, ".svg");)+
+        }
+        const PILL: &[(&str, &[u8])] = &[
+            $((pill::$name, include_bytes!(concat!("../../../assets/icons/pill/", $file, ".svg")))),+
+        ];
+    };
+}
+
+pill!(
+    CROSS = "x",
+    CHECK = "check",
+    UNDO = "undo",
+    CLOCK = "clock",
+    STOP = "stop",
+    DOT = "dot"
+);
+
 pub(crate) fn model_icon(name: &str) -> &'static str {
     PROVIDERS
         .iter()
@@ -190,6 +212,9 @@ impl AssetSource for AppAssets {
         if let Some((_, _, data)) = PROVIDERS.iter().find(|(_, icon, _)| *icon == path) {
             return Ok(Some(Cow::Borrowed(*data)));
         }
+        if let Some((_, data)) = PILL.iter().find(|(icon, _)| *icon == path) {
+            return Ok(Some(Cow::Borrowed(*data)));
+        }
         match ShellIcons.load(path)? {
             Some(bytes) => Ok(Some(bytes)),
             None => KitAssets.load(path),
@@ -203,6 +228,11 @@ impl AssetSource for AppAssets {
                 .iter()
                 .filter(|(_, icon, _)| icon.starts_with(path))
                 .map(|(_, icon, _)| SharedString::from(*icon)),
+        );
+        listed.extend(
+            PILL.iter()
+                .filter(|(icon, _)| icon.starts_with(path))
+                .map(|(icon, _)| SharedString::from(*icon)),
         );
         listed.extend(KitAssets.list(path)?);
         Ok(listed)

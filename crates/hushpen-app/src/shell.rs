@@ -26,6 +26,7 @@ use crate::updater::{self, Updater};
 use crate::views::View;
 use crate::voices::VoiceLibrary;
 use gpui_kit::TestSupportExt as _;
+use gpui_kit::assets::IconName;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, ExternalPaths, FocusHandle,
     FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -49,6 +50,9 @@ pub struct Shell {
     settings_focus: Vec<FocusHandle>,
     /// The view Back returns to from Settings.
     return_to: View,
+    /// The view that showed when the two sidebar lists last traded places, so the list on its way
+    /// out keeps the row it had marked.
+    swapped_from: View,
     /// The Home | Transcribe | Read aloud tabs of the title bar.
     tab_focus: FocusHandle,
     home: Option<Entity<Home>>,
@@ -101,6 +105,7 @@ impl Shell {
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
             return_to: View::Home,
+            swapped_from: View::Home,
             tab_focus: cx.focus_handle().tab_stop(true),
             home: None,
             mic: None,
@@ -281,12 +286,6 @@ impl Shell {
             },
         )
         .detach();
-        let scroll = self.content_scroll.clone();
-        let on_screen = self.active == View::History;
-        history.update(cx, |history, _| {
-            history.use_scroll(scroll);
-            history.set_on_screen(on_screen);
-        });
         let home = cx.new(|cx| Home::new(history.clone(), cx));
         cx.subscribe(&home, |shell, _, request: &HomeRequest, cx| match request {
             HomeRequest::ShowHistory => shell.select(View::History, cx),
@@ -484,12 +483,13 @@ impl Shell {
                 self.return_to = self.active;
             }
             let left = std::mem::replace(&mut self.active, view);
+            if left.in_settings() != view.in_settings() {
+                self.swapped_from = left;
+            }
             self.content_scroll.set_offset(Point::default());
             self.edge_pull = motion::EdgePull::default();
             if let Some(history) = &self.history {
-                history.update(cx, |history, _| {
-                    history.set_on_screen(view == View::History)
-                });
+                history.update(cx, |history, _| history.dismiss_report());
             }
             hook::record_event("view", view.key());
             if let Some(storage) = &self.storage
@@ -503,6 +503,7 @@ impl Shell {
             if let Some(models) = &self.models {
                 models.update(cx, |models, cx| {
                     models.dismiss_details(cx);
+                    models.dismiss_packs(cx);
                     models.dismiss_access(cx);
                 });
             }
@@ -662,18 +663,53 @@ impl Shell {
         cx.stop_propagation();
     }
 
-    fn sidebar_title(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        self.title_bar(hook::id("sidebar", "top"), palette, cx)
+    /// The app icon, the word "Hushpen" and one short line on its version, under the window
+    /// controls.
+    fn sidebar_app(&self, palette: Palette, cx: &App) -> impl IntoElement + use<> {
+        let version = self
+            .updater
+            .as_ref()
+            .map(|updater| updater.read(cx).short_status());
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(space::SM + space::XXS))
+            .px(px(space::SM + size::NAV_ITEM_PADDING))
+            .pb(px(space::MD))
+            .on_mouse_down(MouseButton::Left, start_move)
+            .child(
+                gpui_kit::img(crate::assets::APP_ICON)
+                    .flex_none()
+                    .size(px(size::SIDEBAR_BADGE)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .child(
+                        ui::title(palette)
+                            .id(hook::id("sidebar", "name"))
+                            .test_support()
+                            .aria_label("Hushpen")
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Hushpen"),
+                    )
+                    .children(version.map(|text| {
+                        ui::secondary(palette)
+                            .id(hook::id("sidebar", "version"))
+                            .test_support()
+                            .aria_label(text.clone())
+                            .child(text)
+                    })),
+            )
     }
 
-    /// The strip at the top of the window: the window controls and the word "Hushpen" beside
-    /// them, on the chrome center line. It is also the place to drag the window by. On macOS
-    /// AppKit draws the traffic lights over it (see `window_chrome::traffic_light_position`) and
-    /// the spacer keeps their width clear; on Linux the app draws the circles itself.
+    /// The strip at the top of the window, with the window controls on the chrome center line.
+    /// It is also the place to drag the window by. On macOS AppKit draws the traffic lights over
+    /// it (see `window_chrome::traffic_light_position`); on Linux the app draws the circles.
     fn title_bar(
         &self,
         id: gpui_kit::SharedString,
-        palette: Palette,
         // Only the drawn Linux controls need the context.
         #[cfg_attr(target_os = "macos", expect(unused_variables))] cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -695,33 +731,14 @@ impl Shell {
                 .mt(px(theme::chrome_top(size::TRAFFIC_LIGHT)))
                 .child(crate::window_controls::controls(cx)),
         );
-        // The width of the two native lights and their gap, kept clear under AppKit's drawing.
-        #[cfg(target_os = "macos")]
-        let strip = strip.child(
-            div()
-                .w(px(2.0 * size::TRAFFIC_LIGHT + space::SM))
-                .flex_none(),
-        );
-        strip.child(
-            div()
-                .id(hook::id("sidebar", "name"))
-                .test_support()
-                .aria_label("Hushpen")
-                .flex_1()
-                .min_w_0()
-                .ml(px(space::LG))
-                .truncate_tight()
-                .mt(px(theme::chrome_top(theme::TIGHT_TITLE_HEIGHT)))
-                .text_token(TOOLBAR_TITLE)
-                .text_color(palette.label)
-                .child("Hushpen"),
-        )
+        strip
     }
 
     fn nav_item(
         &self,
         view: View,
         palette: Palette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         // The Transcribe and Read aloud tabs are part of Home, an open meeting of History.
@@ -735,6 +752,8 @@ impl Shell {
             active,
             palette,
             &self.nav_focus[view.index()],
+            window,
+            cx,
         )
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.select(view, cx)))
         .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
@@ -743,32 +762,33 @@ impl Shell {
     }
 
     /// The Settings sidebar: Back, the word Settings, one row per page, and About.
-    fn settings_items(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn settings_items(
+        &self,
+        palette: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let page = (self.active == View::Settings).then(|| self.settings_page(cx));
         let back = nav_row(
             hook::id("sidebar", "back"),
             "Back",
-            gpui_kit::assets::IconName::ChevronLeft,
+            IconName::ChevronLeft,
             false,
             palette,
             &self.settings_focus[0],
+            window,
+            cx,
         )
         .text_color(palette.label_secondary)
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.back(cx)))
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
             this.settings_nav_key(0, event, window, cx)
         }));
-        let heading = div()
+        let heading = settings_heading(palette)
             .id(hook::id("sidebar", "settings.heading"))
             .test_support()
             .role(Role::Heading)
-            .aria_label("Settings")
-            .px(px(size::NAV_ITEM_PADDING))
-            .pt(px(space::XS))
-            .pb(px(space::XS))
-            .text_token(theme::HEADING)
-            .text_color(palette.label)
-            .child("Settings");
+            .aria_label("Settings");
         let mut items = vec![back.into_any_element(), heading.into_any_element()];
         for (index, each) in settings::SettingsPage::ALL.into_iter().enumerate() {
             let row = nav_row(
@@ -778,6 +798,8 @@ impl Shell {
                 Some(each) == page,
                 palette,
                 &self.settings_focus[index + 1],
+                window,
+                cx,
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_settings(each, cx)))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
@@ -793,6 +815,8 @@ impl Shell {
             self.active == View::About,
             palette,
             &self.settings_focus[last],
+            window,
+            cx,
         )
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.select(View::About, cx)))
         .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
@@ -831,22 +855,89 @@ impl Shell {
                     None => status.to_owned(),
                 })
                 .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(space::SM + space::XXS))
                 .w_full()
                 .px(px(space::SM + size::NAV_ITEM_PADDING))
-                .pb(px(space::MD))
-                .child(ui::title(palette).child(status))
-                .children(key.map(|key| ui::secondary(palette).child(key))),
+                .pb(px(space::LG))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(size::SIDEBAR_BADGE))
+                        .rounded(px(radius::FULL))
+                        .bg(palette.group)
+                        .border(theme::hairline())
+                        .border_color(palette.separator)
+                        .child(
+                            svg()
+                                .path(IconName::Mic.path())
+                                .size(px(size::QUIET_ICON))
+                                .text_color(palette.label_secondary),
+                        ),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(
+                            ui::title(palette)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(status),
+                        )
+                        .children(key.map(|key| ui::secondary(palette).child(key))),
+                ),
         )
     }
 
-    fn sidebar(&self, palette: Palette, swap: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The list that just left the sidebar, as a picture: no ids, no clicks, no focus. The new
+    /// list is in place and answers from the first frame of the swap.
+    fn leaving_items(&self, palette: Palette, cx: &App) -> Vec<gpui_kit::Div> {
+        let row = |title, icon, active| {
+            let row = nav_look(title, icon, active, palette);
+            if active {
+                row.bg(palette.selection)
+            } else {
+                row
+            }
+        };
+        if self.active.in_settings() {
+            return View::SIDEBAR
+                .into_iter()
+                .map(|view| row(view.title(), view.icon(), view == View::Settings))
+                .collect();
+        }
+        let about = self.swapped_from == View::About;
+        let page = (!about).then(|| self.settings_page(cx));
+        let back = nav_look("Back", IconName::ChevronLeft, false, palette)
+            .text_color(palette.label_secondary);
+        [back, settings_heading(palette)]
+            .into_iter()
+            .chain(
+                settings::SettingsPage::ALL
+                    .into_iter()
+                    .map(|each| row(each.title(), each.icon(), Some(each) == page)),
+            )
+            .chain([row(View::About.title(), View::About.icon(), about)])
+            .collect()
+    }
+
+    fn sidebar(
+        &self,
+        palette: Palette,
+        swap: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let in_settings = self.active.in_settings();
         let items: Vec<AnyElement> = if in_settings {
-            self.settings_items(palette, cx)
+            self.settings_items(palette, window, cx)
         } else {
             View::SIDEBAR
                 .into_iter()
-                .map(|view| self.nav_item(view, palette, cx).into_any_element())
+                .map(|view| self.nav_item(view, palette, window, cx).into_any_element())
                 .collect()
         };
         let look = chrome::sidebar(cx);
@@ -866,89 +957,142 @@ impl Shell {
             Some(fill) => panel.bg(fill),
             None => panel,
         };
-        let list = div()
-            .flex()
-            .flex_col()
-            .gap(px(space::XXS))
-            .px(px(space::SM))
-            .children(items);
-        // The swap slides the new list in a few points from the side it comes from: Settings
-        // from the right, the main list back from the left.
-        let list = if swap < 1.0 {
-            let from = if in_settings { 1.0 } else { -1.0 };
-            list.opacity(swap)
-                .left(px(from * 2.0 * motion::TRAVEL * (1.0 - swap)))
+        let column = || {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(space::XXS))
+                .px(px(space::SM))
+        };
+        let list = column().children(items);
+        // The two lists trade places along one line: Settings comes from the right as the main
+        // list goes left, and Back runs the other way. The old list is gone by half way, so the
+        // two never read on top of each other.
+        let lists = if swap < 1.0 {
+            let from = if in_settings {
+                SWAP_TRAVEL
+            } else {
+                -SWAP_TRAVEL
+            };
+            let leaving = column()
+                .absolute()
+                .top_0()
+                .left(px(-from * swap))
+                .w_full()
+                .opacity((1.0 - 2.0 * swap).max(0.0))
+                .children(self.leaving_items(palette, cx));
+            let list = list
+                .opacity(((swap - 0.3) / 0.6).clamp(0.0, 1.0))
+                .left(px(from * (1.0 - swap)));
+            div().relative().child(leaving).child(list)
         } else {
-            list
+            div().child(list)
         };
         panel
-            .child(self.sidebar_title(palette, cx))
-            .child(list)
+            .child(self.title_bar(hook::id("sidebar", "top"), cx))
+            .child(self.sidebar_app(palette, cx))
+            .child(lists)
             .child(div().flex_1())
             .children(self.sidebar_status(palette, cx))
     }
 }
 
-/// One row of a sidebar: the icon and the name, filled while `active`.
-fn nav_row(
-    id: gpui_kit::SharedString,
-    title: &'static str,
-    icon: gpui_kit::assets::IconName,
-    active: bool,
-    palette: Palette,
-    focus: &FocusHandle,
-) -> impl StatefulInteractiveElement + Styled + IntoElement + use<> {
-    {
-        let item = div()
-            .id(id)
-            .test_support()
-            .track_focus(focus)
-            .role(Role::Button)
-            .aria_label(title)
-            .flex()
-            .items_center()
-            .gap(px(space::SM))
-            .w_full()
-            .h(px(size::NAV_ITEM_HEIGHT))
-            .flex_none()
-            .px(px(size::NAV_ITEM_PADDING))
-            .rounded(px(radius::SELECTION))
-            .cursor_pointer()
-            .text_token(BODY)
-            .text_color(palette.label)
-            // Keyboard focus is a fill a step above the row's own (D-32).
-            .focus_visible(move |style| {
-                style.bg(if active {
-                    palette.focus()
-                } else {
-                    palette.hover()
-                })
-            });
-        let item = if active {
-            item.bg(palette.selection).font_weight(FontWeight::MEDIUM)
-        } else {
-            item.hover(move |style| style.bg(palette.hover()))
-        };
-        item.child(
+/// How far the two sidebar lists travel while they trade places, in pixels.
+const SWAP_TRAVEL: f32 = 24.0;
+
+/// How a row of a sidebar looks, without its fill: the icon and the name.
+fn nav_look(title: &'static str, icon: IconName, active: bool, palette: Palette) -> gpui_kit::Div {
+    let row = div()
+        .flex()
+        .items_center()
+        .gap(px(space::SM + space::XXS))
+        .w_full()
+        .h(px(size::NAV_ITEM_HEIGHT))
+        .flex_none()
+        .px(px(size::NAV_ITEM_PADDING))
+        .rounded(px(radius::SELECTION))
+        .text_token(BODY)
+        .font_weight(FontWeight::MEDIUM);
+    let tone = if active {
+        palette.label
+    } else {
+        palette.label_secondary
+    };
+    row.text_color(tone)
+        .child(
             svg()
                 .path(icon.path())
                 .size(px(size::NAV_ICON))
                 .flex_none()
-                .text_color(if active {
-                    palette.label
-                } else {
-                    palette.label_secondary
-                }),
+                .text_color(tone),
         )
         .child(title)
-    }
+}
+
+/// The word Settings above the pages in the Settings sidebar.
+fn settings_heading(palette: Palette) -> gpui_kit::Div {
+    div()
+        .px(px(size::NAV_ITEM_PADDING))
+        .pt(px(space::XS))
+        .pb(px(space::XS))
+        .text_token(theme::HEADING)
+        .text_color(palette.label)
+        .child("Settings")
+}
+
+/// One row of a sidebar, filled while `active`. The fill fades from the row that was picked
+/// before to this one, and a lighter one follows the pointer.
+#[expect(clippy::too_many_arguments, reason = "the look of a row and its place")]
+fn nav_row(
+    id: gpui_kit::SharedString,
+    title: &'static str,
+    icon: IconName,
+    active: bool,
+    palette: Palette,
+    focus: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl StatefulInteractiveElement + Styled + IntoElement + use<> {
+    let (over, follow) = motion::hover(&id, window, cx);
+    let picked = if active { 1.0 } else { 0.0 };
+    let picked = motion::toward(format!("{id}.picked"), picked, motion::SLIDE, window, cx);
+    let fill = motion::blend(
+        theme::faded(palette.hover(), over),
+        palette.selection,
+        picked,
+    );
+    let row = nav_look(title, icon, active, palette)
+        .id(id)
+        .test_support()
+        .track_focus(focus)
+        .role(Role::Button)
+        .aria_label(title)
+        .cursor_pointer()
+        .on_hover(follow)
+        .active(move |style| style.bg(palette.selection))
+        // Keyboard focus is a fill a step above the row's own (D-32).
+        .focus_visible(move |style| {
+            style.bg(if active {
+                palette.focus()
+            } else {
+                palette.hover()
+            })
+        });
+    if fill.a > 0.0 { row.bg(fill) } else { row }
 }
 
 impl Shell {
     /// The title sits in the title bar area, on the chrome center line with the window controls,
     /// and has no line under it. Settings puts its search field at the right end, on the same
-    /// line. Home and Manual put the Home | Transcribe | Read aloud tabs there.
-    fn toolbar(&self, shell: &Entity<Shell>, palette: Palette, cx: &App) -> impl IntoElement {
+    /// line. Home and Manual put the Home | Transcribe | Read aloud tabs there. A new title and
+    /// new controls fade in where they are, with no travel.
+    fn toolbar(
+        &self,
+        shell: &Entity<Shell>,
+        palette: Palette,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement + use<> {
         let search = self.search_field(cx).map(|field| {
             let shell = shell.clone();
             div()
@@ -961,15 +1105,29 @@ impl Shell {
                 .child(field)
         });
         let on_home = matches!(self.active, View::Home | View::Manual);
-        let tabs = on_home
-            .then(|| home::tabs(shell, self.files.as_ref(), self.active, &self.tab_focus, cx))
-            .flatten()
-            .map(|tabs| {
-                div()
-                    .mt(px(theme::chrome_top(size::BUTTON_HEIGHT)))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(tabs)
-            });
+        let mut buttons: Vec<AnyElement> = Vec::new();
+        if on_home {
+            let tabs = home::tabs(shell, self.files.as_ref(), self.active, &self.tab_focus, cx);
+            buttons.extend(tabs.map(IntoElement::into_any_element));
+        }
+        match (self.active, &self.dictation, &self.history) {
+            (View::Home, Some(dictation), _) => {
+                buttons.push(dictation::panel::record(dictation, cx));
+            }
+            (View::History, _, Some(history)) => {
+                buttons.extend(history::panel::toolbar(history, cx));
+            }
+            _ => {}
+        }
+        let buttons = (!buttons.is_empty()).then(|| {
+            div()
+                .mt(px(theme::chrome_top(size::BUTTON_HEIGHT)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .flex_none()
+                .flex()
+                .gap(px(space::MD))
+                .children(buttons)
+        });
         // The Transcribe and Read aloud tabs keep the Home title.
         // Settings names its page; a search shows rows of every page, so it says Settings.
         let page = self
@@ -977,13 +1135,29 @@ impl Shell {
             .as_ref()
             .filter(|settings| settings.read(cx).query.trim().is_empty())
             .map(|settings| settings.read(cx).page);
-        let title = if on_home {
-            View::Home.title()
+        let (title, subtitle) = if on_home {
+            (View::Home.title(), self.active.subtitle())
         } else if let Some(page) = page.filter(|_| self.active == View::Settings) {
-            page.title()
+            (page.title(), page.subtitle())
         } else {
-            self.active.title()
+            (self.active.title(), self.active.subtitle())
         };
+        let mut shown = |id, key| {
+            let at = motion::change(hook::id("toolbar", id), key, motion::BASE, window, cx);
+            motion::fade(at)
+        };
+        let title_shown = shown("title", title);
+        let controls_shown = shown(
+            "controls",
+            match self.active {
+                View::Home | View::Manual => "tabs",
+                View::Settings | View::About => "settings",
+                View::Models => "models",
+                View::History => "history",
+                _ => "",
+            },
+        );
+        let line = || div().flex().items_center().h(px(2.0 * size::CHROME_CENTER));
         div()
             .id(hook::id("toolbar", "drag"))
             .test_support()
@@ -995,28 +1169,57 @@ impl Shell {
             .flex_none()
             .w_full()
             .h(px(space::TOOLBAR_HEIGHT))
-            .px(px(space::XXL))
+            .px(crate::window_chrome::page_margin(window))
             .on_mouse_down(MouseButton::Left, start_move)
             .child(
                 div()
-                    .id(hook::id("view", "title"))
-                    .test_support()
-                    .aria_label(title)
+                    .flex()
+                    .flex_1()
                     .min_w_0()
-                    .truncate_tight()
-                    .mt(px(theme::chrome_top(theme::TIGHT_TITLE_HEIGHT)))
-                    .text_token(TOOLBAR_TITLE)
-                    .text_color(palette.label)
-                    .child(title),
+                    // Words that do not fit beside the title go to a second line, which this
+                    // clips: they show whole or not at all.
+                    .flex_wrap()
+                    .content_start()
+                    .overflow_hidden()
+                    .gap_x(px(space::MD))
+                    .h(px(2.0 * size::CHROME_CENTER))
+                    .child(
+                        line().flex_none().child(
+                            div()
+                                .id(hook::id("view", "title"))
+                                .test_support()
+                                .aria_label(title)
+                                .truncate_tight()
+                                .text_token(TOOLBAR_TITLE)
+                                .text_color(theme::faded(palette.label, title_shown))
+                                .child(title),
+                        ),
+                    )
+                    .child(
+                        line().min_w_0().child(
+                            div()
+                                .id(hook::id("view", "subtitle"))
+                                .test_support()
+                                .aria_label(subtitle)
+                                .truncate()
+                                .text_token(BODY)
+                                .text_color(theme::faded(palette.label_secondary, title_shown))
+                                .child(subtitle),
+                        ),
+                    ),
             )
-            .children(tabs)
-            .children(search)
+            .children(search.map(|search| search.opacity(controls_shown)))
+            .children(buttons.map(|buttons| buttons.opacity(controls_shown)))
     }
 
     /// The search field of the active view, for the right end of the title row: Settings, with
-    /// About, and Models have one.
+    /// About, Models, and History have one.
     fn search_field(&self, cx: &App) -> Option<AnyElement> {
         match self.active {
+            View::History => self
+                .history
+                .as_ref()
+                .map(|history| history::panel::search_field(history, cx).into_any_element()),
             View::Settings | View::About => self
                 .settings
                 .as_ref()
@@ -1048,7 +1251,7 @@ impl Shell {
             return;
         }
         let cleared = match self.active {
-            View::Home => self
+            View::Home | View::History => self
                 .history
                 .clone()
                 .map(|history| history.update(cx, |history, cx| history.clear_search(window, cx))),
@@ -1091,6 +1294,10 @@ impl Shell {
                 self.content_scroll.scroll_to_bottom();
                 history.read(cx).search_input().clone()
             }),
+            View::History => self
+                .history
+                .as_ref()
+                .map(|history| history.read(cx).search_input().clone()),
             View::Settings | View::About => self
                 .settings
                 .as_ref()
@@ -1121,15 +1328,12 @@ impl Shell {
         palette: Palette,
         arrival: f32,
         pull: f32,
+        window: &mut Window,
         cx: &mut App,
     ) -> impl IntoElement {
         let view = self.active;
+        let margin = crate::window_chrome::page_margin(window);
         let target = shell.downgrade();
-        let quick = self
-            .settings
-            .as_ref()
-            .filter(|_| view == View::Home)
-            .map(|settings| settings::quick(settings, self.dictation.as_ref(), cx));
         let body = match (
             &self.mic,
             &self.models,
@@ -1137,39 +1341,48 @@ impl Shell {
             &self.history,
             view,
         ) {
-            (_, _, _, _, View::Home) => match &self.home {
-                Some(home) => div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(space::XXL))
-                    .w_full()
-                    .children(
-                        self.dictation
-                            .as_ref()
-                            .map(|dictation| dictation::panel::render(dictation, shell, false, cx)),
-                    )
-                    .children(quick)
-                    .child(
+            (_, _, _, _, View::Home) => {
+                match &self.home {
+                    Some(home) => {
+                        let (settings, dictation) = (self.settings.clone(), self.dictation.clone());
+                        // What needs an answer is above the numbers. Without any there is no group.
+                        let mut attention = dictation.as_ref().map_or_else(Vec::new, |dictation| {
+                            dictation::panel::home_rows(dictation, shell, cx)
+                        });
+                        if let Some(settings) = &settings {
+                            attention.extend(settings::attention(settings, dictation.as_ref(), cx));
+                        }
+                        home.update(cx, |home, _| home.quick = settings.zip(Some(dictation)));
                         div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(size::CARD_GAP))
                             .w_full()
-                            .on_key_down({
-                                let shell = shell.clone();
-                                move |event: &KeyDownEvent, window, cx| {
-                                    shell
-                                        .update(cx, |shell, cx| shell.search_key(event, window, cx))
-                                }
-                            })
-                            .child(home.clone()),
-                    )
-                    .into_any_element(),
-                None => placeholder(view, palette).into_any_element(),
-            },
+                            .children((!attention.is_empty()).then(|| {
+                                ui::group(hook::id("home", "attention"), palette, attention)
+                            }))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .on_key_down({
+                                        let shell = shell.clone();
+                                        move |event: &KeyDownEvent, window, cx| {
+                                            shell.update(cx, |shell, cx| {
+                                                shell.search_key(event, window, cx)
+                                            })
+                                        }
+                                    })
+                                    .child(home.clone()),
+                            )
+                            .into_any_element()
+                    }
+                    None => placeholder(view, palette).into_any_element(),
+                }
+            }
             (_, Some(models), _, _, View::Models) => {
                 models::panel::render(models, self.settings.as_ref(), cx).into_any_element()
             }
-            (_, _, _, Some(history), View::History) => {
-                history::panel::render(history, cx).into_any_element()
-            }
+            (_, _, _, Some(history), View::History) => history::panel::render(history, window, cx),
             (_, _, Some(dictionary), _, View::Dictionary) => {
                 dictionary::panel::render(dictionary, cx).into_any_element()
             }
@@ -1185,7 +1398,7 @@ impl Shell {
                 Some(devices) => div()
                     .flex()
                     .flex_col()
-                    .gap(px(space::XXL))
+                    .gap(px(space::XXXL))
                     .w_full()
                     .child(crate::devices::panel::render(devices, cx))
                     .children(self.settings.as_ref().and_then(|settings| {
@@ -1210,9 +1423,9 @@ impl Shell {
                     settings.query.trim().is_empty()
                         && settings.page == settings::SettingsPage::Dictation
                 });
-                let mut page = div().flex().flex_col().gap(px(space::XXL)).w_full();
+                let mut page = div().flex().flex_col().gap(px(space::XXXL)).w_full();
                 if on_dictation && let Some(dictation) = &self.dictation {
-                    page = page.child(dictation::panel::render(dictation, shell, true, cx));
+                    page = page.child(dictation::panel::render(dictation, shell, cx));
                 }
                 page.child(match &self.settings {
                     Some(settings) => {
@@ -1239,18 +1452,37 @@ impl Shell {
             .h_full()
             .rounded_r(px(chrome::sidebar(cx).window_radius()))
             .bg(palette.content)
-            .child(self.toolbar(shell, palette, cx))
+            .child(self.toolbar(shell, palette, window, cx))
             .children(
                 self.updater
                     .as_ref()
-                    .and_then(|updater| updater::banner(updater, cx)),
+                    .and_then(|updater| updater::banner(updater, margin, cx))
+                    .map(|banner| motion::joining("update.joining", banner)),
             )
             .children(
                 self.devices
                     .as_ref()
-                    .and_then(|devices| crate::devices::panel::removed_banner(devices, cx)),
+                    .and_then(|devices| crate::devices::panel::removed_banner(devices, margin, cx))
+                    .map(|banner| motion::joining("devices.joining", banner)),
             )
-            .child(
+            .child(if view == View::History && self.history.is_some() {
+                // The two sides of History scroll on their own, so the page takes the height.
+                div()
+                    .id(hook::id("content", "fixed"))
+                    .flex_1()
+                    .min_h_0()
+                    .child(motion::arrive(
+                        div()
+                            .size_full()
+                            .px(margin)
+                            .pt(px(space::SM))
+                            .pb(px(space::XXL))
+                            .child(body),
+                        arrival,
+                        motion::TRAVEL,
+                    ))
+                    .into_any_element()
+            } else {
                 div()
                     .id(hook::id("content", "scroll"))
                     .test_support()
@@ -1281,15 +1513,16 @@ impl Shell {
                         div()
                             .top(px(pull))
                             .w_full()
-                            .px(px(space::XXL))
-                            .pt(px(space::XS))
-                            .pb(px(space::XXL))
+                            .px(margin)
+                            .pt(px(space::SM))
+                            .pb(px(space::XXXL))
                             .child(body),
                         arrival,
                         motion::TRAVEL,
                     ))
-                    .child(ui::edge_fade(&self.content_scroll, palette.content)),
-            )
+                    .child(ui::edge_fade(&self.content_scroll, palette.content))
+                    .into_any_element()
+            })
     }
 }
 
@@ -1368,11 +1601,6 @@ impl Render for Shell {
             window.defer(cx, move |window, cx| window.focus(&home, cx));
         }
         self.onboarding_shown = onboarding.is_some();
-        // The window has no frame to resize by on Linux.
-        #[cfg(not(target_os = "macos"))]
-        let grip = Some(crate::window_chrome::resize_grip());
-        #[cfg(target_os = "macos")]
-        let grip: Option<gpui_kit::Div> = None;
         match onboarding {
             // Opaque: the window is transparent on macOS and onboarding has no sidebar.
             Some(onboarding) => {
@@ -1385,10 +1613,16 @@ impl Render for Shell {
                 let page = ui::covered(sheet.is_some(), || {
                     onboarding::panel::render(&onboarding, window, cx).into_any_element()
                 });
+                // The step keeps its size, so in the larger window it sits a little lower. Every
+                // step starts on the same line, whatever its height.
+                let spare = window.viewport_size().height
+                    - px(crate::window_chrome::frame(window))
+                    - crate::window_chrome::LEAST.height;
+                let lead = (spare / 4.0).max(px(0.0));
                 frame
                     .bg(palette.content)
                     .flex_col()
-                    .child(self.title_bar(hook::id("onboarding", "title-bar"), palette, cx))
+                    .child(self.title_bar(hook::id("onboarding", "title-bar"), cx))
                     .child(
                         div()
                             .id(hook::id("onboarding", "scroll"))
@@ -1397,12 +1631,12 @@ impl Render for Shell {
                             .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(&onboarding_scroll)
-                            .child(page)
+                            .child(div().pt(lead).child(page))
                             .child(ui::edge_fade(&onboarding_scroll, palette.content)),
                     )
                     .relative()
+                    .children(ui::sheet_leaving(sheet.is_some(), window, cx))
                     .children(sheet)
-                    .children(grip)
             }
             None => {
                 // The data folder move covers every view, so it comes first.
@@ -1423,7 +1657,11 @@ impl Render for Shell {
                         self.models
                             .as_ref()
                             .filter(|_| self.active == View::Models)
-                            .and_then(|models| models::sheet::render(models, window, cx))
+                            .and_then(|models| {
+                                // The details of a pack open over the packs and go back to them.
+                                models::sheet::render(models, window, cx)
+                                    .or_else(|| models::packs::render(models, window, cx))
+                            })
                     })
                     .or_else(|| {
                         let tuning = self
@@ -1448,6 +1686,13 @@ impl Render for Shell {
                         dictionary::panel::preview_sheet(dictionary, window, cx)
                     })
                     .or_else(|| {
+                        let history = self
+                            .history
+                            .as_ref()
+                            .filter(|_| self.active == View::History)?;
+                        history::report::sheet(history, window, cx)
+                    })
+                    .or_else(|| {
                         let devices = self
                             .devices
                             .as_ref()
@@ -1456,13 +1701,8 @@ impl Render for Shell {
                     });
                 // The content of a newly picked view fades in and rises into place; the sidebar
                 // and the title bar stay still.
-                // Settings pages, History details, and open notes arrive the same way.
+                // Settings pages and open notes arrive the same way.
                 let page = (self.active == View::Settings).then(|| self.settings_page(cx));
-                let history_detail = self.active == View::History
-                    && self
-                        .history
-                        .as_ref()
-                        .is_some_and(|history| history.read(cx).detail().is_some());
                 let note_open = self.active == View::Notes
                     && self
                         .notes
@@ -1470,7 +1710,7 @@ impl Render for Shell {
                         .is_some_and(|notes| notes.read(cx).open().is_some());
                 let arrival = motion::change(
                     hook::id("content", "view"),
-                    (self.active, page, history_detail || note_open),
+                    (self.active, page, note_open),
                     motion::BASE,
                     window,
                     cx,
@@ -1478,16 +1718,16 @@ impl Render for Shell {
                 let swap = motion::change(
                     hook::id("sidebar", "swap"),
                     self.active.in_settings(),
-                    motion::BASE,
+                    motion::SWAP,
                     window,
                     cx,
                 );
                 let pull = self.edge_pull.frame(window, cx);
                 let (sidebar, content) = ui::covered(sheet.is_some(), || {
-                    let sidebar = self.sidebar(palette, swap, cx).into_any_element();
+                    let sidebar = self.sidebar(palette, swap, window, cx).into_any_element();
                     (
                         sidebar,
-                        self.content(&shell, palette, arrival, pull, cx)
+                        self.content(&shell, palette, arrival, pull, window, cx)
                             .into_any_element(),
                     )
                 });
@@ -1499,8 +1739,8 @@ impl Render for Shell {
                     )
                     .child(sidebar)
                     .child(content)
+                    .children(ui::sheet_leaving(sheet.is_some(), window, cx))
                     .children(sheet)
-                    .children(grip)
             }
         }
     }
@@ -1663,6 +1903,33 @@ mod tests {
             home.1,
             "a later frame does not play it again"
         );
+    }
+
+    /// The two sidebar lists trade places slowly, but the new one takes a click from its first
+    /// frame, also when the move before it still runs.
+    #[gpui_kit::test]
+    fn a_second_click_never_waits_for_the_sidebar(cx: &mut TestAppContext) {
+        let (handle, shell) = open(cx);
+        cx.update(|cx| cx.set_global(motion::tests::Play));
+        let active = |cx: &mut TestAppContext| shell.read_with(cx, |shell, _| shell.active());
+        let row = rect(cx, handle, "sidebar.settings");
+        click(cx, handle, "sidebar.settings");
+        let start = rect(cx, handle, "sidebar.settings.audio");
+        assert_eq!(start.0, row.0 + SWAP_TRAVEL, "the page list starts beside");
+        assert!(
+            !present(cx, handle, "sidebar.home"),
+            "the old list is a picture"
+        );
+        click(cx, handle, "sidebar.settings.audio");
+        assert_eq!(active(cx), View::Settings);
+        click(cx, handle, "sidebar.back");
+        assert_eq!(active(cx), View::Home);
+        click(cx, handle, "sidebar.history");
+        assert_eq!(active(cx), View::History);
+        cx.executor().advance_clock(motion::SWAP);
+        cx.update_window(handle, |_, window, cx| window.simulate_next_frame(cx))
+            .unwrap();
+        assert_eq!(rect(cx, handle, "sidebar.settings"), row, "in place");
     }
 
     #[gpui_kit::test]
@@ -1992,7 +2259,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_content_pane_has_a_24_px_margin_and_groups_fill_its_width(cx: &mut TestAppContext) {
+    fn the_content_pane_has_one_margin_and_groups_fill_its_width(cx: &mut TestAppContext) {
         let (handle, _) = open(cx);
         let scroll = rect(cx, handle, "content.scroll");
         assert_eq!(scroll.0, space::SIDEBAR_WIDTH);
@@ -2000,7 +2267,7 @@ mod tests {
         let title = rect(cx, handle, "view.title");
         assert_eq!(
             title.0,
-            space::SIDEBAR_WIDTH + space::XXL,
+            space::SIDEBAR_WIDTH + space::PAGE_MARGIN,
             "title at the margin"
         );
         assert!(
@@ -2010,7 +2277,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn sidebar_rows_are_28_px_high_2_px_apart_and_start_below_the_window_buttons(
+    fn sidebar_rows_share_one_height_2_px_apart_and_start_below_the_window_buttons(
         cx: &mut TestAppContext,
     ) {
         let (handle, _) = open(cx);
@@ -2033,44 +2300,37 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_sidebar_names_the_app_beside_the_window_buttons(cx: &mut TestAppContext) {
+    fn the_sidebar_names_the_app_under_the_window_buttons(cx: &mut TestAppContext) {
         let (handle, _) = open(cx);
         let band = rect(cx, handle, "sidebar.top");
         assert_eq!(band.3, space::SIDEBAR_TOP, "the band stays 48 px");
-        let (label, x, y, w, h) = cx
+        let label = cx
             .update_window(handle, |_, window, _| {
-                let name = window.find("sidebar.name");
-                (
-                    name.label().map(str::to_owned),
-                    f32::from(name.bounds().origin.x),
-                    f32::from(name.bounds().origin.y),
-                    f32::from(name.bounds().size.width),
-                    f32::from(name.bounds().size.height),
-                )
+                window.find("sidebar.name").label().map(str::to_owned)
             })
             .unwrap();
         assert_eq!(label.as_deref(), Some("Hushpen"));
-        // 20 + 12 + 8 + 12 for the two circles, then 16 px of clear space.
-        let lights_end = size::TRAFFIC_LIGHT_INSET + 2.0 * size::TRAFFIC_LIGHT + space::SM;
-        assert_eq!(x, lights_end + space::LG, "16 px right of the last circle");
-        let center = y + h / 2.0;
-        assert!(
-            (center - size::CHROME_CENTER).abs() <= 0.5,
-            "the name centers at {center}, the chrome line is {}",
-            size::CHROME_CENTER
+        let (x, y, w, h) = rect(cx, handle, "sidebar.name");
+        assert!(y >= space::SIDEBAR_TOP, "below the window buttons, at {y}");
+        let icon = space::SM + size::NAV_ITEM_PADDING;
+        assert_eq!(
+            x,
+            icon + size::SIDEBAR_BADGE + space::SM + space::XXS,
+            "beside the app icon, which starts on the line of the row icons"
         );
+        assert!(x + w <= space::SIDEBAR_WIDTH - space::SM, "inside the band");
         assert!(
-            x + w <= space::SIDEBAR_WIDTH - space::SM,
-            "the word stays inside the band"
+            y + h <= rect(cx, handle, "sidebar.home").1,
+            "above the first row"
         );
     }
 
-    /// The window controls, the app name, and the view title share one center line. On macOS
-    /// the native lights are not in the tree; `window_chrome` pins their math.
+    /// The window controls and the view title share one center line. On macOS the native lights
+    /// are not in the tree; `window_chrome` pins their math.
     #[gpui_kit::test]
     fn the_chrome_shares_one_center_line(cx: &mut TestAppContext) {
         let (handle, _) = open(cx);
-        let mut ids = vec!["view.title", "sidebar.name"];
+        let mut ids = vec!["view.title", "view.subtitle"];
         if hushpen_core::os::Os::current() != hushpen_core::os::Os::Mac {
             ids.extend(["window.close", "window.minimize"]);
         }

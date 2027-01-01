@@ -230,7 +230,7 @@ fn scrolling_to_the_end_of_the_page_loads_the_next_page(cx: &mut TestAppContext)
     for _ in 0..4 {
         cx.update_window(view.handle, |_, window, cx| {
             window.scroll(
-                "content.scroll",
+                "history.rows",
                 ScrollDelta::Pixels(point(px(0.0), px(-20_000.0))),
                 cx,
             )
@@ -379,8 +379,13 @@ fn a_cancelled_row_is_labelled_not_transcribed_and_a_failed_row_shows_as_failed(
     assert_eq!(titles[0], "No speech was heard");
     assert_eq!(titles[1], "Not transcribed");
     let metas = metas(cx, &view);
-    assert!(metas[0].ends_with(" | Failed"), "{metas:?}");
-    assert!(metas[1].ends_with(" | Canceled"), "{metas:?}");
+    assert!(metas[0].ends_with(", Failed"), "{metas:?}");
+    assert!(metas[1].ends_with(", Canceled"), "{metas:?}");
+    assert_eq!(
+        label(cx, &view, "history.detail.note").as_deref(),
+        Some(History::failure_message("ENGINE_NO_SPEECH")),
+        "the reader says why there is no text"
+    );
 }
 
 #[test]
@@ -389,7 +394,8 @@ fn clip_length_switches_to_rounded_minutes_and_seconds_at_one_minute() {
     assert_eq!(panel::clip_duration(60_000), "1m 00s");
     assert_eq!(panel::clip_duration(64_500), "1m 05s");
     assert_eq!(panel::clip_duration(144_000), "2m 24s");
-    assert_eq!(panel::elapsed_seconds(0), "0.0 s");
+    assert_eq!(panel::elapsed(41), "41 ms");
+    assert_eq!(panel::elapsed(1_600), "1.6 s");
 }
 
 #[test]
@@ -410,114 +416,116 @@ fn short_time_changes_at_local_midnight() {
 }
 
 #[test]
-fn live_work_that_overlaps_recording_is_not_a_percentage_of_stop_latency() {
+fn a_row_says_where_and_when_and_only_an_unusual_result() {
     let mut row = row_of("A", 0, "hello");
-    row.process_ms = Some(500);
-    row.transcribe_ms = Some(450);
-    row.cleanup_ms = Some(300);
-    let facts = detail::timing_rows(&row);
-    assert!(facts.iter().all(|(_, _, value)| !value.contains('%')));
-    assert!(
-        facts
-            .iter()
-            .any(|(key, _, value)| *key == "cleanup" && value == "0.3 s")
+    let time = panel::when(0)[11..].to_owned();
+    row.process_ms = Some(2_000);
+    assert_eq!(panel::meta(&row), format!("GtkTarget, {time}"));
+    row.insert_outcome = Some("copied_only".into());
+    assert_eq!(
+        panel::meta(&row),
+        format!("GtkTarget, {time}, Copied, not pasted")
     );
-    assert_eq!(timing::wait_budget(Some(500), [700].into_iter()), None);
 }
 
-#[test]
-fn metadata_keeps_only_the_wait_and_detail_explains_each_stage() {
-    let mut row = row_of("A", 0, "hello");
-    row.process_ms = Some(2_000);
-    row.transcribe_ms = Some(300);
-    row.cleanup_ms = Some(1_600);
-    row.network_ms = Some(100);
-    row.audio_removed_at = Some(5000);
-    assert_eq!(
-        &panel::list_meta_parts(&row).parts[1..],
-        [
-            "GtkTarget",
-            "2.0 s",
-            "2.0 s wait",
-            "Pasted",
-            "Audio removed"
-        ]
-    );
-    assert_eq!(
-        detail::detail_header_parts(&row),
-        [
-            panel::when(0),
-            "GtkTarget".into(),
-            "Pasted".into(),
-            "Audio removed".into()
-        ]
-    );
-    assert_eq!(
-        timing::stages(&row)
-            .map(|s| s.percent(2000))
-            .collect::<Vec<_>>(),
-        [15, 80, 5]
-    );
-    let facts = detail::timing_rows(&row);
-    assert_eq!(
-        facts
-            .iter()
-            .map(|(_, label, value)| (*label, value.as_str()))
-            .collect::<Vec<_>>(),
-        [
-            ("You spoke", "2.0 s"),
-            ("Speech-to-text", "0.3 s (15% of wait)"),
-            ("AI cleanup", "1.6 s (80% of wait)"),
-            ("Network transfer", "0.1 s (5% of wait)"),
-            ("Total wait", "2.0 s after you stopped speaking"),
-        ]
-    );
-    row.process_ms = None;
-    row.network_ms = Some(0);
-    row.cleanup_ms = None;
-    row.duration_ms = 0;
-    assert_eq!(
-        detail::timing_rows(&row),
-        [("speech", "Speech-to-text", "0.3 s".into())]
-    );
-    assert_eq!(timing::wait_label(&row).as_deref(), Some("Timing"));
-    row.transcribe_ms = None;
-    assert!(detail::timing_rows(&row).is_empty());
-    assert!(timing::wait_label(&row).is_none());
+fn opened(cx: &mut TestAppContext, view: &Fixture) -> Value {
+    state(cx, view)["detail"]["id"].clone()
 }
 
 #[gpui_kit::test]
-fn hovering_wait_opens_a_floating_card_without_moving_the_row(cx: &mut TestAppContext) {
+fn the_reader_follows_the_newest_row_until_one_is_picked(cx: &mut TestAppContext) {
     let view = open(cx);
-    let mut row = row_of("A", 1_000, "hello");
-    row.process_ms = Some(2_000);
-    row.transcribe_ms = Some(300);
-    row.cleanup_ms = Some(1_600);
-    row.network_ms = Some(100);
-    history::save(&view.rig.storage.database, &row, &[]).unwrap();
+    seed(&view, "A", 1_000, "the lighthouse keeper");
     reload(cx, &view);
-    let before = bounds(cx, &view, "history.wait.A");
-    cx.update_window(view.handle, |_, window, cx| {
-        window.hover("history.wait.A", cx)
-    })
-    .unwrap();
+    assert_eq!(opened(cx, &view), "A");
+    seed(&view, "B", 2_000, "ok then");
+    reload(cx, &view);
+    assert_eq!(opened(cx, &view), "B", "the newest one shows by itself");
+
+    click(cx, &view, "history.row.1");
+    assert_eq!(opened(cx, &view), "A");
+    assert!(present(cx, &view, "history.row.0"), "the list stays");
+    seed(&view, "C", 3_000, "later words");
+    reload(cx, &view);
+    assert_eq!(opened(cx, &view), "A", "a picked row stays open");
+
+    view.history
+        .update(cx, |history, cx| history.set_query("later".into(), cx));
     frame(cx, &view);
-    cx.executor().advance_clock(Duration::from_millis(500));
+    assert_eq!(opened(cx, &view), "C", "a search shows its first result");
+    view.history
+        .update(cx, |history, cx| history.set_query("zzqqxx".into(), cx));
     frame(cx, &view);
-    assert_eq!(
-        label(cx, &view, "history.timing.tooltip").as_deref(),
-        Some("Ready in 2.0 s")
-    );
-    assert_eq!(bounds(cx, &view, "history.wait.A"), before);
+    assert_eq!(opened(cx, &view), Value::Null);
+    assert!(!present(cx, &view, "history.detail"));
 }
 
-#[test]
-fn older_rows_show_clip_length_without_processing() {
-    let row = row_of("A", 0, "hello");
-    assert_eq!(
-        &panel::list_meta_parts(&row).parts[1..],
-        ["GtkTarget", "2.0 s", "Pasted"]
-    );
+#[gpui_kit::test]
+fn the_row_after_a_deleted_one_opens_and_undo_opens_it_again(cx: &mut TestAppContext) {
+    let view = open(cx);
+    for (id, at) in [("A", 1_000), ("B", 2_000), ("C", 3_000)] {
+        seed(&view, id, at, id);
+    }
+    reload(cx, &view);
+
+    click(cx, &view, "history.row.1");
+    click(cx, &view, "history.delete");
+    assert_eq!(opened(cx, &view), "A", "the next one down");
+    click(cx, &view, "history.undo");
+    assert_eq!(opened(cx, &view), "B");
+    click(cx, &view, "history.row.2");
+    click(cx, &view, "history.delete");
+    assert_eq!(opened(cx, &view), "B", "the last one has none below it");
+}
+
+struct Browser(std::cell::RefCell<Vec<String>>);
+
+impl Opener for Browser {
+    fn open_url(&self, url: &str) -> std::result::Result<(), String> {
+        self.0.borrow_mut().push(url.to_owned());
+        Ok(())
+    }
+
+    fn open_path(&self, _: &std::path::Path) -> std::result::Result<(), String> {
+        Err("a report opens no file".to_owned())
+    }
+}
+
+#[gpui_kit::test]
+fn the_timing_report_is_read_first_and_opens_an_issue_only_on_a_press(cx: &mut TestAppContext) {
+    let view = open(cx);
+    let browser = Rc::new(Browser(std::cell::RefCell::default()));
+    let opener = Rc::clone(&browser);
+    view.history
+        .update(cx, |history, _| history.opener = opener);
+    let mut row = row_of("A", 1_000, "a secret sentence");
+    row.process_ms = Some(533);
+    history::save(&view.rig.storage.database, &row, &[]).unwrap();
+    reload(cx, &view);
+
+    view.history.update(cx, |history, _| {
+        history.reader_scroll.scroll_to_bottom();
+    });
+    frame(cx, &view);
+    frame(cx, &view);
+    click(cx, &view, "history.report");
+    let text = view
+        .history
+        .read_with(cx, |history, _| history.report_text().map(str::to_owned))
+        .expect("the sheet is open");
+    assert_eq!(label(cx, &view, "history.report.text"), Some(text.clone()));
+    assert!(text.contains("wait 533"), "{text}");
+    assert!(!text.contains("secret") && !text.contains("GtkTarget"));
+    assert!(browser.0.borrow().is_empty(), "nothing opened yet");
+
+    click(cx, &view, "history.report.issue");
+    let opened = browser.0.borrow().clone();
+    assert_eq!(opened.len(), 1);
+    assert!(opened[0].starts_with("https://github.com/samhqapp/hushpen/issues/new?"));
+    assert!(opened[0].contains("wait+533"));
+
+    click(cx, &view, "history.report.close");
+    assert!(!present(cx, &view, "history.report.text"));
 }
 
 fn metas(cx: &mut TestAppContext, view: &Fixture) -> Vec<String> {
@@ -568,12 +576,10 @@ fn times_show_in_the_offset_given_with_no_zone_name() {
 }
 
 #[gpui_kit::test]
-fn the_detail_view_shows_the_fields_of_the_row_and_back_returns_to_the_list(
-    cx: &mut TestAppContext,
-) {
+fn the_reader_shows_the_fields_of_the_row_beside_the_list(cx: &mut TestAppContext) {
     let view = open(cx);
     let mut row = row_of("A", 1_000, "hello there");
-    row.model_id = Some("base-q5_1".into());
+    row.model_id = Some(hushpen_core::catalog::SPEECH_DEFAULT.into());
     row.process_ms = Some(500);
     history::save(&view.rig.storage.database, &row, &[]).unwrap();
     reload(cx, &view);
@@ -583,31 +589,29 @@ fn the_detail_view_shows_the_fields_of_the_row_and_back_returns_to_the_list(
 
     assert!(present(cx, &view, "history.detail"));
     assert_eq!(
-        label(cx, &view, "history.detail.processing").as_deref(),
-        Some("0.5 s after you stopped speaking")
+        label(cx, &view, "history.detail.wait").as_deref(),
+        Some("500 ms")
     );
     assert_eq!(
         label(cx, &view, "history.detail.duration").as_deref(),
         Some("2.0 s")
     );
-    assert!(!present(cx, &view, "history.row.0"));
+    assert!(present(cx, &view, "history.row.0"));
     let detail = state(cx, &view)["detail"].clone();
     assert_eq!(detail["raw_text"], "raw hello there");
     assert_eq!(detail["rule_text"], "rule hello there");
     assert_eq!(detail["final_text"], "hello there");
     assert_eq!(detail["target_app"], "GtkTarget");
     assert_eq!(detail["duration_ms"], 2_000);
-    assert_eq!(detail["model_id"], "base-q5_1");
+    assert_eq!(detail["model_id"], hushpen_core::catalog::SPEECH_DEFAULT);
     assert_eq!(detail["language"], "en");
-    for field in [
-        "raw", "rule", "final", "app", "duration", "model", "language",
-    ] {
+    for field in ["final", "app", "duration", "words", "model", "language"] {
         assert!(
             present(cx, &view, &format!("history.detail.{field}")),
             "{field}"
         );
     }
-    assert!(!present(cx, &view, "history.detail.llm"));
+    assert!(!present(cx, &view, "history.detail.rule"), "one text shows");
     let shown = cx
         .update_window(view.handle, |_, window, _| {
             ["model", "language", "status"].map(|field| {
@@ -623,14 +627,11 @@ fn the_detail_view_shows_the_fields_of_the_row_and_back_returns_to_the_list(
     assert_eq!(
         shown,
         [
-            Some("Whisper Base Q5".to_owned()),
+            Some("Parakeet v3 Q4".to_owned()),
             Some("English".to_owned()),
             Some("Pasted".to_owned())
         ]
     );
-
-    click(cx, &view, "history.back");
-    assert!(present(cx, &view, "history.row.0"));
 }
 
 #[gpui_kit::test]
@@ -668,11 +669,7 @@ fn copy_puts_the_final_text_on_the_clipboard(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn each_transcript_stage_opens_a_floating_card_and_copies_its_own_text(cx: &mut TestAppContext) {
-    const CARD: &str = "history.transcript-popover";
-    const COPY: &str = "history.transcript-copy";
-    const TEXT: &str = "history.transcript-text";
-
+fn each_text_of_a_row_shows_whole_and_copy_takes_the_one_that_shows(cx: &mut TestAppContext) {
     let view = open(cx);
     let paragraph = "मेरा café résumé 🎙️ with two  spaces and a long line. ".repeat(80);
     let raw = format!("Raw\n{paragraph}\nTail\t ");
@@ -687,107 +684,28 @@ fn each_transcript_stage_opens_a_floating_card_and_copies_its_own_text(cx: &mut 
     history::save(&view.rig.storage.database, &row, &[]).unwrap();
     reload(cx, &view);
 
-    let row_height = bounds(cx, &view, "history.row.0").size.height;
-    cx.update_window(view.handle, move |_, window, cx| {
-        window.click_at("history.row.0", point(px(12.0), row_height / 2.0), cx)
-    })
-    .unwrap();
-    frame(cx, &view);
-
     for (field, expected) in [
         ("raw", raw),
         ("rule", rule),
         ("llm", cleanup),
         ("final", final_text),
     ] {
-        let target = format!("history.detail.{field}");
-        let row = format!("{target}.row");
-        let before = bounds(cx, &view, &row);
-        let target = gpui_kit::SharedString::from(target);
-        cx.update_window(view.handle, move |_, window, cx| window.hover(target, cx))
-            .unwrap();
+        view.history
+            .update(cx, |history, cx| history.show_version(field, cx));
         frame(cx, &view);
-
-        let card = bounds(cx, &view, CARD);
-        assert!(card.left() >= px(0.0) && card.right() <= px(space::WINDOW_WIDTH));
-        assert!(card.top() >= px(0.0) && card.bottom() <= px(space::WINDOW_HEIGHT));
-        let copy = bounds(cx, &view, COPY);
-        assert!(copy.left() > card.center().x && copy.right() <= card.right());
-        assert_eq!(bounds(cx, &view, &row), before);
-        if field == "raw" {
-            let text = bounds(cx, &view, TEXT);
-            assert!(text.size.height > card.size.height);
-            cx.update_window(view.handle, |_, window, cx| {
-                window.scroll(CARD, ScrollDelta::Pixels(point(px(0.0), px(-120.0))), cx)
-            })
-            .unwrap();
-            frame(cx, &view);
-            assert!(bounds(cx, &view, TEXT).top() < text.top());
-            assert_eq!(bounds(cx, &view, COPY), copy);
-            assert_eq!(bounds(cx, &view, &row), before);
-        }
-
-        click(cx, &view, COPY);
+        assert_eq!(
+            label(cx, &view, &format!("history.detail.{field}")).as_ref(),
+            Some(&expected),
+        );
+        view.history
+            .update(cx, |history, cx| history.copy_shown("A", cx));
+        frame(cx, &view);
         assert_eq!(
             crate::controller::testkit::clipboard(cx).as_deref(),
             Some(expected.as_str()),
             "{field}",
         );
-        cx.update_window(view.handle, |_, window, cx| {
-            window.hover("history.back", cx)
-        })
-        .unwrap();
-        frame(cx, &view);
-        cx.executor().advance_clock(Duration::from_millis(200));
-        frame(cx, &view);
-        assert!(!present(cx, &view, CARD));
     }
-}
-
-#[gpui_kit::test]
-fn a_pinned_transcript_closes_on_escape_without_leaving_detail(cx: &mut TestAppContext) {
-    let view = open(cx);
-    seed(&view, "A", 1_000, &"a very long transcript ".repeat(100));
-    reload(cx, &view);
-    click(cx, &view, "history.row.0");
-    click(cx, &view, "history.detail.final");
-    assert!(present(cx, &view, "history.transcript-popover"));
-    cx.update_window(view.handle, |_, window, cx| window.press("escape", cx))
-        .unwrap();
-    frame(cx, &view);
-    assert!(!present(cx, &view, "history.transcript-popover"));
-    assert!(present(cx, &view, "history.detail"));
-}
-
-#[gpui_kit::test]
-fn hovering_a_cut_history_title_opens_its_full_transcript_and_an_outside_click_closes_it(
-    cx: &mut TestAppContext,
-) {
-    let view = open(cx);
-    let transcript = format!("  Привет\n{}\n끝  ", "full list transcript ".repeat(50));
-    seed(&view, "A", 1_000, &transcript);
-    seed(&view, "B", 2_000, "the first entry");
-    reload(cx, &view);
-
-    assert!(!present(cx, &view, "history.transcript-popover"));
-    cx.update_window(view.handle, |_, window, cx| {
-        window.hover("history.name.1", cx)
-    })
-    .unwrap();
-    frame(cx, &view);
-    cx.executor().advance_clock(Duration::from_millis(600));
-    frame(cx, &view);
-
-    assert!(present(cx, &view, "history.row.1"));
-    assert!(present(cx, &view, "history.transcript-popover"));
-    click(cx, &view, "history.transcript-copy");
-    assert_eq!(
-        crate::controller::testkit::clipboard(cx).as_deref(),
-        Some(transcript.as_str()),
-    );
-
-    click(cx, &view, "history.search");
-    assert!(!present(cx, &view, "history.transcript-popover"));
 }
 
 fn seed_cleaned(view: &Fixture, id: &str, target: &str) {
@@ -824,33 +742,44 @@ fn undo_cleanup_in_the_detail_makes_the_rule_text_final_and_sends_nothing(cx: &m
 }
 
 #[gpui_kit::test]
-fn a_row_with_no_ai_text_offers_neither_undo_cleanup_nor_copy_original(cx: &mut TestAppContext) {
+fn a_row_with_one_text_offers_neither_undo_cleanup_nor_another_text(cx: &mut TestAppContext) {
     let view = open(cx);
-    seed(&view, "A", 1_000, "plain words");
+    let mut row = row_of("A", 1_000, "plain words");
+    row.raw_text = row.final_text.clone();
+    row.rule_text = row.final_text.clone();
+    history::save(&view.rig.storage.database, &row, &[]).unwrap();
     reload(cx, &view);
 
     click(cx, &view, "history.row.0");
 
     assert!(present(cx, &view, "history.copy"));
     assert!(!present(cx, &view, "history.undo-cleanup"));
-    assert!(!present(cx, &view, "history.copy-original"));
+    assert!(!present(cx, &view, "history.version"));
 }
 
 #[gpui_kit::test]
-fn a_terminal_row_still_offers_copy_original_and_it_copies_the_rule_text(cx: &mut TestAppContext) {
+fn the_text_before_the_cleanup_can_be_shown_and_copied(cx: &mut TestAppContext) {
     let view = open(cx);
     seed_cleaned(&view, "A", "XTerm");
     reload(cx, &view);
     crate::controller::testkit::put_on_clipboard(cx, "OLD");
 
     click(cx, &view, "history.row.0");
-    assert!(present(cx, &view, "history.copy-original"));
-    click(cx, &view, "history.copy-original");
+    click(cx, &view, "history.version.rule");
+    assert_eq!(
+        label(cx, &view, "history.detail.rule").as_deref(),
+        Some("the rule words")
+    );
+    click(cx, &view, "history.copy");
 
     assert_eq!(
         crate::controller::testkit::clipboard(cx).as_deref(),
         Some("the rule words")
     );
+    assert_eq!(label(cx, &view, "history.copy").as_deref(), Some("Copied"));
+    cx.executor().advance_clock(Duration::from_millis(1_300));
+    frame(cx, &view);
+    assert_eq!(label(cx, &view, "history.copy").as_deref(), Some("Copy"));
 }
 
 /// A row whose AI text was used, with a recording of `seconds`.
@@ -883,43 +812,39 @@ fn label(cx: &mut TestAppContext, view: &Fixture, id: &str) -> Option<String> {
 }
 
 #[gpui_kit::test]
-fn copy_is_an_icon_at_the_right_end_of_the_top_row_and_re_paste_is_gone(cx: &mut TestAppContext) {
+fn the_buttons_of_the_reader_stay_inside_its_card(cx: &mut TestAppContext) {
     let view = open(cx);
-    seed_cleaned(&view, "A", "GtkTarget");
+    seed_cleaned_with_wav(&view, 4);
     reload(cx, &view);
-    crate::controller::testkit::put_on_clipboard(cx, "OLD");
-    click(cx, &view, "history.row.0");
 
-    let header = bounds(cx, &view, "history.detail-header");
-    let back = bounds(cx, &view, "history.back");
-    let original = bounds(cx, &view, "history.copy-original");
-    let copy = bounds(cx, &view, "history.copy");
-    for (name, button) in [("back", back), ("original", original), ("copy", copy)] {
+    let list = bounds(cx, &view, "history.list");
+    let card = bounds(cx, &view, "history.detail");
+    assert!(list.right() < card.left(), "side by side");
+    for id in [
+        "history.version",
+        "history.undo-cleanup",
+        "history.copy",
+        "history.play",
+        "history.reprocess",
+        "history.export",
+        "history.delete",
+    ] {
+        let button = bounds(cx, &view, id);
         assert!(
-            button.top() >= header.top() && button.bottom() <= header.bottom(),
-            "{name} is in the top row"
+            button.left() > card.left() && button.right() < card.right(),
+            "{id}"
         );
     }
-    assert!(back.right() < original.left(), "Back stays on the left");
-    assert!(original.right() < copy.left(), "Copy comes last");
-    assert_eq!(
-        f32::from(header.right() - copy.right()),
-        crate::theme::size::ROW_PADDING,
-        "Copy ends at the row padding"
-    );
-    for icon in [original, copy] {
-        let side = crate::theme::size::BUTTON_HEIGHT;
-        assert_eq!(
-            (f32::from(icon.size.width), f32::from(icon.size.height)),
-            (side, side)
-        );
-    }
-    assert!(!present(cx, &view, "history.repaste"));
-
+    let copy = bounds(cx, &view, "history.copy").size;
     click(cx, &view, "history.copy");
     assert_eq!(
         crate::controller::testkit::clipboard(cx).as_deref(),
         Some("the AI words")
+    );
+    assert_eq!(
+        bounds(cx, &view, "history.copy").size,
+        copy,
+        "Copied is as wide as Copy"
     );
 }
 
@@ -943,122 +868,28 @@ fn copy_is_off_for_a_row_with_no_text(cx: &mut TestAppContext) {
     );
 }
 
-/// Opens the detail of a cleaned row with a recording, and checks that each `(id, name,
-/// tooltip)` is a square icon button with that name that shows that tooltip on hover. Each
-/// tooltip waits out its delay on the test clock, which must stay short of the 2 s device poll
-/// of the microphone, so one test checks at most three.
-fn assert_icon_buttons(cx: &mut TestAppContext, icons: &[(&str, &str, &str)]) {
-    const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
-    assert!(
-        icons.len() <= 3,
-        "the test clock would reach the device poll"
-    );
-    let view = open(cx);
-    seed_cleaned_with_wav(&view, 4);
-    reload(cx, &view);
-    click(cx, &view, "history.row.0");
-
-    for &(id, name, tip) in icons {
-        assert_eq!(label(cx, &view, id).as_deref(), Some(name), "{id}");
-        let side = bounds(cx, &view, id).size;
-        let expected = crate::theme::size::BUTTON_HEIGHT;
-        assert_eq!(
-            (f32::from(side.width), f32::from(side.height)),
-            (expected, expected),
-            "{id}"
-        );
-        let target = gpui_kit::SharedString::from(id.to_owned());
-        cx.update_window(view.handle, move |_, window, cx| window.hover(target, cx))
-            .unwrap();
-        frame(cx, &view);
-        cx.executor().advance_clock(TOOLTIP_DELAY);
-        frame(cx, &view);
-        assert_eq!(
-            label(cx, &view, "tooltip.text").as_deref(),
-            Some(tip),
-            "{id}"
-        );
-    }
-}
-
 #[gpui_kit::test]
-fn the_copy_buttons_are_icons_with_a_tooltip_and_a_name(cx: &mut TestAppContext) {
-    assert_icon_buttons(
-        cx,
-        &[
-            (
-                "history.copy-original",
-                "Copy original text",
-                "Copy original",
-            ),
-            ("history.copy", "Copy text", "Copy"),
-        ],
-    );
-}
-
-#[gpui_kit::test]
-fn the_recording_buttons_are_icons_with_a_tooltip_and_a_name(cx: &mut TestAppContext) {
-    assert_icon_buttons(
-        cx,
-        &[
-            ("history.export", "Export", "Export"),
-            ("history.reprocess", "Transcribe again", "Transcribe again"),
-            ("history.delete", "Delete transcript", "Delete"),
-        ],
-    );
-}
-
-#[gpui_kit::test]
-fn play_and_undo_cleanup_are_icons_with_a_tooltip_and_a_name(cx: &mut TestAppContext) {
-    assert_icon_buttons(
-        cx,
-        &[
-            ("history.play", "Play", "Play"),
-            ("history.undo-cleanup", "Undo AI cleanup", "Undo cleanup"),
-        ],
-    );
-}
-
-#[gpui_kit::test]
-fn undo_cleanup_sits_on_the_row_of_the_ai_text(cx: &mut TestAppContext) {
-    let view = open(cx);
-    seed_cleaned(&view, "A", "GtkTarget");
-    reload(cx, &view);
-    click(cx, &view, "history.row.0");
-
-    let row = bounds(cx, &view, "history.detail.llm.row");
-    let undo = bounds(cx, &view, "history.undo-cleanup");
-    assert!(undo.top() >= row.top() && undo.bottom() <= row.bottom());
-    assert_eq!(
-        f32::from(row.right() - undo.right()),
-        crate::theme::size::ROW_PADDING
-    );
-}
-
-#[gpui_kit::test]
-fn the_focus_moves_through_the_detail_in_the_order_it_is_drawn(cx: &mut TestAppContext) {
+fn the_focus_moves_through_the_reader_in_the_order_it_is_drawn(cx: &mut TestAppContext) {
     let view = open(cx);
     seed_cleaned_with_wav(&view, 4);
     reload(cx, &view);
     click(cx, &view, "history.row.0");
     let history = view.history.clone();
     cx.update_window(view.handle, move |_, window, cx| {
-        let back = history.read(cx).focus.back.clone();
-        window.focus(&back, cx);
+        let undo = history.read(cx).focus.undo_cleanup.clone();
+        window.focus(&undo, cx);
     })
     .unwrap();
     frame(cx, &view);
 
     let order = [
-        "history.back",
-        "history.copy-original",
-        "history.copy",
-        "history.export",
-        "history.reprocess",
-        "history.delete",
-        "history.play",
-        "history.seek",
         "history.undo-cleanup",
+        "history.copy",
+        "history.play",
+        "history.reprocess",
+        "history.export",
+        "history.delete",
+        "history.report",
     ];
     for (index, id) in order.into_iter().enumerate() {
         let target = gpui_kit::SharedString::from(id.to_owned());
@@ -1350,9 +1181,9 @@ fn the_panel_and_its_controls_fit_the_content_width(cx: &mut TestAppContext) {
 
     assert!(
         f32::from(list.size.width)
-            <= (space::WINDOW_WIDTH - space::SIDEBAR_WIDTH - 2.0 * space::XXL)
+            <= (space::WINDOW_WIDTH - space::SIDEBAR_WIDTH - 2.0 * space::PAGE_MARGIN)
     );
-    assert!(clear.right() <= list.right());
+    assert!(f32::from(clear.right()) <= space::WINDOW_WIDTH - space::PAGE_MARGIN);
     assert!(row.right() <= list.right());
     assert!(
         f32::from(row.size.height) < 80.0,
@@ -1395,17 +1226,20 @@ fn playback(cx: &mut TestAppContext, view: &Fixture) -> Value {
 }
 
 #[gpui_kit::test]
-fn the_detail_view_has_play_and_a_seek_bar_when_the_audio_is_there(cx: &mut TestAppContext) {
+fn the_reader_has_play_and_after_it_a_seek_bar_when_the_audio_is_there(cx: &mut TestAppContext) {
     let view = open(cx);
     seed_with_wav(&view, "A", 1_000, 4);
     reload(cx, &view);
     click(cx, &view, "history.row.0");
 
     assert!(present(cx, &view, "history.play"));
-    assert!(present(cx, &view, "history.seek"));
-    assert!(present(cx, &view, "history.time"));
+    assert!(!present(cx, &view, "history.seek"));
     assert!(!present(cx, &view, "history.audio-missing"));
     assert_eq!(playback(cx, &view), Value::Null);
+
+    click(cx, &view, "history.play");
+    assert!(present(cx, &view, "history.seek"));
+    assert!(present(cx, &view, "history.time"));
 }
 
 #[gpui_kit::test]
@@ -1431,7 +1265,8 @@ fn a_click_in_the_middle_of_the_seek_bar_moves_to_half_the_duration(cx: &mut Tes
     let view = open(cx);
     seed_with_wav(&view, "A", 1_000, 4);
     reload(cx, &view);
-    click(cx, &view, "history.row.0");
+    click(cx, &view, "history.play");
+    click(cx, &view, "history.play");
     let bounds = cx
         .update_window(view.handle, |_, window, _| {
             window.find("history.seek").bounds()
@@ -1456,8 +1291,9 @@ fn a_click_in_the_middle_of_the_seek_bar_moves_to_half_the_duration(cx: &mut Tes
 }
 
 #[gpui_kit::test]
-fn the_arrow_keys_move_the_position_and_leaving_the_detail_ends_playback(cx: &mut TestAppContext) {
+fn the_arrow_keys_move_the_position_and_another_row_ends_playback(cx: &mut TestAppContext) {
     let view = open(cx);
+    seed(&view, "B", 500, "older words");
     seed_with_wav(&view, "A", 1_000, 20);
     reload(cx, &view);
     click(cx, &view, "history.row.0");
@@ -1471,7 +1307,7 @@ fn the_arrow_keys_move_the_position_and_leaving_the_detail_ends_playback(cx: &mu
     });
     assert_eq!(playback(cx, &view)["position_ms"], 0);
 
-    click(cx, &view, "history.back");
+    click(cx, &view, "history.row.1");
 
     assert_eq!(playback(cx, &view), Value::Null);
 }

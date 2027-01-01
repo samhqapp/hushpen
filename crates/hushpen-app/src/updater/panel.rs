@@ -88,7 +88,11 @@ pub fn rows(
 
 /// The banner of an offered version: shown on every view until the person sends it away or
 /// turns on automatic installs.
-pub fn banner(updater: &Entity<Updater>, cx: &mut App) -> Option<AnyElement> {
+pub fn banner(
+    updater: &Entity<Updater>,
+    margin: gpui_kit::Pixels,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let palette = theme::palette(cx);
     let (kind, version, current, focus) = {
         let me = updater.read(cx);
@@ -180,7 +184,7 @@ pub fn banner(updater: &Entity<Updater>, cx: &mut App) -> Option<AnyElement> {
         div()
             .w_full()
             .flex_none()
-            .px(px(space::XXL))
+            .px(margin)
             .pt(px(space::XS))
             .pb(px(space::SM))
             .child(ui::group(hook::id("update", "banner"), palette, vec![row]))

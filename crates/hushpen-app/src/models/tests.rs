@@ -852,7 +852,7 @@ mod search_tests {
             shown(cx, &rig, "kokoro zebra").is_empty(),
             "every word must match"
         );
-        assert_eq!(shown(cx, &rig, "Speech to Text"), ["base", "large"]);
+        assert_eq!(shown(cx, &rig, "Speech to text"), ["base", "large"]);
         assert_eq!(
             shown(cx, &rig, "speech recognition"),
             ["base", "large"],
@@ -948,30 +948,91 @@ mod search_tests {
     }
 
     #[gpui_kit::test]
-    fn more_languages_expands_in_place_and_search_still_finds_hidden_packs(
-        cx: &mut TestAppContext,
-    ) {
+    fn the_language_packs_share_one_row_and_a_sheet_finds_each_of_them(cx: &mut TestAppContext) {
         let rig = testkit::rig(cx, hushpen_core::catalog::embedded(), instant(), |_| {});
         let handle = window(cx, &rig);
-        let (index, name) = rig.models.read_with(cx, |data, _| {
-            let (index, row) = data
-                .all_rows()
+        let packs: Vec<(usize, String)> = rig.models.read_with(cx, |data, _| {
+            data.all_rows()
                 .iter()
                 .enumerate()
-                .find(|(_, row)| !data.listed(row))
-                .unwrap();
-            (index, row.entry.name.clone())
+                .filter(|(_, row)| row.entry.is_tinyasr())
+                .map(|(index, row)| (index, row.entry.id.clone()))
+                .collect()
         });
-        let id = format!("models.row.{index}");
-        assert!(!present(cx, handle, &id));
+        let shown = |cx: &mut TestAppContext, part: &str| -> Vec<usize> {
+            packs
+                .iter()
+                .map(|pack| pack.0)
+                .filter(|index| present(cx, handle, &format!("models.{part}.{index}")))
+                .collect()
+        };
+        let english = packs.iter().find(|pack| pack.1 == "tinyasr-en").unwrap().0;
+        let hindi = packs.iter().find(|pack| pack.1 == "tinyasr-hi").unwrap().0;
+        assert_eq!(shown(cx, "row"), [english], "one row for all of them");
+
         click(cx, handle, "models.packs");
-        assert!(present(cx, handle, &id));
-        click(cx, handle, "models.packs");
-        assert!(!present(cx, handle, &id));
-        rig.models.update(cx, |data, cx| data.set_query(name, cx));
+        assert!(focused(cx, handle, "models.packs.search"));
+        assert_eq!(shown(cx, "pack.row").len(), packs.len());
+        type_text(cx, handle, "hindi");
+        assert_eq!(shown(cx, "pack.row"), [hindi], "by language");
+        press(cx, handle, "escape");
+        assert_eq!(shown(cx, "pack.row").len(), packs.len(), "Esc clears first");
+        type_text(cx, handle, "klingon");
+        assert!(present(cx, handle, "models.packs.empty"));
+        press(cx, handle, "escape");
+        press(cx, handle, "escape");
+        assert!(!present(cx, handle, "models.packs.sheet"));
+        assert!(focused(cx, handle, "models.packs"), "back on its button");
+
+        // A search of the page that names a language goes on in the sheet.
+        rig.models
+            .update(cx, |data, cx| data.set_query("hindi".into(), cx));
         render(cx, handle);
-        assert!(present(cx, handle, &id));
-        assert!(!present(cx, handle, "models.packs"));
+        assert_eq!(shown(cx, "row").len(), 1);
+        click(cx, handle, "models.packs");
+        assert_eq!(shown(cx, "pack.row"), [hindi]);
+    }
+
+    /// The dictation language picks the pack, so Use on a pack for another language changes it.
+    #[gpui_kit::test]
+    fn using_a_pack_moves_the_dictation_language_to_it(cx: &mut TestAppContext) {
+        // A pack of one language takes that language, and one of several finds out itself.
+        use_pack(cx, "tinyasr-bn", "bn", "Bengali");
+        use_pack(cx, "tinyasr-hi", "auto", "Auto");
+    }
+
+    fn use_pack(cx: &mut TestAppContext, pack: &str, code: &str, name: &str) {
+        let rig = testkit::rig(
+            cx,
+            hushpen_core::catalog::embedded(),
+            instant(),
+            |storage| {
+                let language = serde_json::json!("en");
+                storage
+                    .settings
+                    .set("dictation.language", language)
+                    .unwrap();
+            },
+        );
+        let handle = window(cx, &rig);
+        let index = rig.models.update(cx, |data, _| {
+            let index = data.index_of(pack).unwrap();
+            data.rows[index].state = ModelState::Ready;
+            index
+        });
+        click(cx, handle, "models.packs");
+        click(cx, handle, &format!("models.pack.button.{index}"));
+        let (used, language, note) = rig.models.read_with(cx, |data, _| {
+            let note = data.state_json()["packs"]["note"].clone();
+            (data.effective(), data.language(), note)
+        });
+        assert_eq!(used, pack);
+        assert_eq!(language, code);
+        assert_eq!(note, format!("Dictation language is now {name}."));
+        assert!(
+            present(cx, handle, "models.packs.sheet"),
+            "the sheet stays open"
+        );
     }
 
     #[gpui_kit::test]
@@ -992,8 +1053,8 @@ mod search_tests {
         assert_eq!(field.size.height, px(crate::theme::size::BUTTON_HEIGHT));
         assert_eq!(
             benchmarks.right(),
-            px(space::WINDOW_WIDTH - space::XXL),
-            "Benchmarks ends 24px from the edge"
+            px(space::WINDOW_WIDTH - space::PAGE_MARGIN),
+            "Benchmarks ends at the page margin"
         );
         assert_eq!(benchmarks.left() - field.right(), px(space::SM));
         assert_eq!(field.center().y, title.center().y, "on the chrome line");
@@ -1011,7 +1072,6 @@ mod search_tests {
         assert_eq!(query(cx, &rig), "kokoro");
         assert_eq!(rows_shown(cx, handle), [3]);
         assert!(present(cx, handle, "models.heading.voice"));
-        assert!(present(cx, handle, "models.help.voice"));
         assert!(
             !present(cx, handle, "models.heading.speech"),
             "empty sections hide"
@@ -1109,67 +1169,105 @@ mod button_tests {
         (f32::from(a) - f32::from(b)).abs() < 0.01
     }
 
-    /// Checks each row of `rows`, given as the part name of its last button: every row has the
-    /// same three slots, so Details, the middle slot, and the last button sit in one column in
-    /// every row, the last button ends at the row padding, and the size ends right before Details.
-    fn assert_fixed_slots(cx: &mut TestAppContext, handle: AnyWindowHandle, rows: &[&str]) {
-        let gap = px(crate::theme::size::MODEL_ICON_GAP);
-        let side = px(crate::theme::size::BUTTON_HEIGHT);
-        for (index, last) in rows.iter().enumerate() {
-            let row = bounds(cx, handle, &format!("models.row.{index}"));
-            let last = bounds(cx, handle, &format!("models.{last}.{index}"));
-            let info = bounds(cx, handle, &format!("models.info.{index}"));
-            assert!(
-                [info, last]
-                    .iter()
-                    .all(|b| b.size.width == side && b.size.height == side),
-                "row {index}: a 22px target"
-            );
-            assert!(
-                near(
-                    last.right(),
-                    row.right() - px(crate::theme::size::ROW_PADDING)
-                ),
-                "row {index}: the last button ends at the row padding"
-            );
-            assert!(
-                near(info.left(), last.right() - side * 3.0 - gap * 2.0),
-                "row {index}: Details starts the three slots"
-            );
-            let size = bounds(cx, handle, &format!("models.size.{index}"));
-            assert!(
-                near(size.right() + px(crate::theme::space::SM), info.left()),
-                "row {index}: the size sits right before Details"
-            );
+    /// The button of row `index` is `models.<part>.<index>`, ends at the row padding, and is as
+    /// wide and as high as every other one.
+    fn assert_slot(cx: &mut TestAppContext, handle: AnyWindowHandle, index: usize, part: &str) {
+        let row = bounds(cx, handle, &format!("models.row.{index}"));
+        let slot = bounds(cx, handle, &format!("models.{part}.{index}"));
+        assert!(
+            near(slot.size.width, px(super::super::table::SLOT_WIDTH))
+                && near(slot.size.height, px(crate::theme::size::BUTTON_HEIGHT)),
+            "{part}: {:?}",
+            slot.size
+        );
+        assert!(
+            near(
+                slot.right(),
+                row.right() - px(crate::theme::size::ROW_PADDING)
+            ),
+            "{part} ends at the row padding"
+        );
+    }
+
+    /// Every state a row can be in, set by hand, keeps the button and the row where they are.
+    #[gpui_kit::test]
+    fn the_button_has_one_width_in_every_state(cx: &mut TestAppContext) {
+        let rig = super::rig(cx, &[("alpha", ALPHA)], Some("alpha"), instant());
+        settle(cx, &rig);
+        let handle = window(cx, &rig);
+        assert_slot(cx, handle, 0, "current");
+        let row = bounds(cx, handle, "models.row.1");
+        for (state, updating, part) in [
+            (ModelState::NotDownloaded, false, "download"),
+            (
+                ModelState::Downloading { done: 0, total: 0 },
+                false,
+                "cancel",
+            ),
+            (
+                ModelState::Downloading { done: 1, total: 1 },
+                true,
+                "cancel",
+            ),
+            (ModelState::Verifying, false, "busy"),
+            (ModelState::Failed, false, "download"),
+            (ModelState::Ready, false, "select"),
+        ] {
+            rig.models.update(cx, |models, cx| {
+                models.rows[1].state = state;
+                models.rows[1].updating = updating;
+                cx.notify();
+            });
+            super::search_tests::render(cx, handle);
+            assert_slot(cx, handle, 1, part);
+            assert_eq!(bounds(cx, handle, "models.row.1"), row, "{part}");
         }
     }
 
+    /// A click on a column name sorts, a second one turns the order around, and the choice is
+    /// there after a restart.
     #[gpui_kit::test]
-    fn every_row_has_the_same_three_slots(cx: &mut TestAppContext) {
-        // alpha is the default, beta is downloaded, gamma is not.
-        let rig = super::rig(
-            cx,
-            &[("alpha", ALPHA), ("beta", BETA)],
-            Some("alpha"),
-            instant(),
-        );
+    fn the_column_names_sort_and_the_choice_stays(cx: &mut TestAppContext) {
+        let rig = super::rig(cx, &[("alpha", ALPHA)], Some("alpha"), instant());
         settle(cx, &rig);
         let handle = window(cx, &rig);
-        let gap = px(crate::theme::size::MODEL_ICON_GAP);
-
-        assert_fixed_slots(cx, handle, &["delete", "delete", "download"]);
-        let info = bounds(cx, handle, "models.info.1");
-        let select = bounds(cx, handle, "models.select.1");
-        assert!(near(select.left(), info.right() + gap));
-        assert!(near(
-            bounds(cx, handle, "models.delete.1").left(),
-            select.right() + gap
-        ));
+        let shown = |cx: &mut TestAppContext| {
+            let mut rows: Vec<(f32, usize)> = (0..3)
+                .map(|index| {
+                    let row = bounds(cx, handle, &format!("models.row.{index}"));
+                    (f32::from(row.top()), index)
+                })
+                .collect();
+            rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+            rows.into_iter().map(|row| row.1).collect::<Vec<_>>()
+        };
+        let sort = |cx: &mut TestAppContext, column: &str| {
+            let id = SharedString::from(format!("models.sort.speech.{column}"));
+            cx.update_window(handle, |_, window, cx| window.click(id, cx))
+                .unwrap();
+            super::search_tests::render(cx, handle);
+        };
+        sort(cx, "model");
+        assert_eq!(shown(cx), [0, 1, 2], "alpha, beta, gamma");
+        sort(cx, "model");
+        assert_eq!(shown(cx), [2, 1, 0], "turned around");
+        let key = rig
+            .models
+            .read_with(cx, |models, _| models.state_json()["sort"].clone());
+        assert_eq!(rig.storage.settings.get("ui.modelsSort"), Some(key));
+        // As at quit.
+        rig.storage.settings.flush().unwrap();
+        let reopened =
+            hushpen_store::settings::SettingsStore::open(&rig.storage.data.config_dir()).unwrap();
+        assert_eq!(
+            reopened.get("ui.modelsSort"),
+            rig.storage.settings.get("ui.modelsSort")
+        );
     }
 
-    /// Where the parts of each row sit: its top, and the left edges of the name, the size, and
-    /// Details, plus the right edge of the last slot.
-    fn columns(cx: &mut TestAppContext, handle: AnyWindowHandle, rows: usize) -> Vec<[f32; 5]> {
+    /// Where the parts of each row sit: its top, and the left edges of the name and the size,
+    /// plus the right edge of the row.
+    fn columns(cx: &mut TestAppContext, handle: AnyWindowHandle, rows: usize) -> Vec<[f32; 4]> {
         (0..rows)
             .map(|index| {
                 let at = |cx: &mut TestAppContext, part: &str| {
@@ -1180,7 +1278,6 @@ mod button_tests {
                     f32::from(row.top()),
                     f32::from(at(cx, "name").left()),
                     f32::from(at(cx, "size").left()),
-                    f32::from(at(cx, "info").left()),
                     f32::from(row.right()),
                 ]
             })
@@ -1188,10 +1285,7 @@ mod button_tests {
     }
 
     #[gpui_kit::test]
-    fn installed_rows_lead_and_columns_stay_through_delete_download_and_default(
-        cx: &mut TestAppContext,
-    ) {
-        // beta is the only row with three buttons; deleting it once shrank every row's buttons.
+    fn no_row_moves_through_delete_download_and_use(cx: &mut TestAppContext) {
         let rig = super::rig(
             cx,
             &[("alpha", ALPHA), ("beta", BETA)],
@@ -1216,16 +1310,11 @@ mod button_tests {
         act(cx, &rig, |models, cx| models.delete("beta", cx)).unwrap();
         super::search_tests::render(cx, handle);
         assert_eq!(columns(cx, handle, 3), before, "after delete");
-        assert_fixed_slots(cx, handle, &["delete", "download", "download"]);
+        assert_slot(cx, handle, 1, "download");
 
         act(cx, &rig, |models, cx| models.download("gamma", cx)).unwrap();
         settle(cx, &rig);
         super::search_tests::render(cx, handle);
-        // gamma is on the device now and beta is not, so the two trade places, and only that.
-        let mut before = before;
-        let beta_top = before[1][0];
-        before[1][0] = before[2][0];
-        before[2][0] = beta_top;
         assert_eq!(columns(cx, handle, 3), before, "after download");
 
         act(cx, &rig, |models, cx| models.select("gamma", cx)).unwrap();

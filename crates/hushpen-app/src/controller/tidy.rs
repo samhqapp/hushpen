@@ -33,6 +33,8 @@ pub(super) struct Tidying {
     target: Target,
     /// The selection, once read.
     original: Option<String>,
+    /// Ends the AI step early.
+    token: Arc<CancelToken>,
 }
 
 const UNCHANGED: &str = "CLEAN_UNCHANGED";
@@ -44,6 +46,17 @@ impl Controller {
         self.tidying
             .as_ref()
             .is_some_and(|tidying| tidying.original.is_some())
+    }
+
+    /// The cross of the flow bar while the AI model gets ready: the selection stays as it is, and
+    /// an answer that still comes has no run to go to.
+    pub fn stop_tidying(&mut self, cx: &mut Context<Self>) {
+        if let Some(tidying) = self.tidying.take() {
+            tidying.token.cancel();
+            hook::record_event("clean", "stopped");
+            self.tidy_cue(Cue::Cancel);
+            cx.notify();
+        }
     }
 
     /// Reads the selection on a worker thread; [`Self::tidy_answer`] takes it from there.
@@ -87,6 +100,7 @@ impl Controller {
             seq,
             target,
             original: None,
+            token: Arc::default(),
         });
     }
 
@@ -100,8 +114,9 @@ impl Controller {
             TidyStep::Selected(text) => match text.filter(|text| !text.trim().is_empty()) {
                 Some(text) => {
                     tidying.original = Some(text.clone());
+                    let token = Arc::clone(&tidying.token);
                     self.tidy_cue(Cue::Start);
-                    self.tidy(seq, text);
+                    self.tidy(seq, text, token);
                 }
                 None => {
                     self.tidying = None;
@@ -129,7 +144,7 @@ impl Controller {
 
     /// The rules run here; the AI step, when it is on, runs on a worker thread with the same
     /// limits as a dictation's.
-    fn tidy(&mut self, seq: u64, text: String) {
+    fn tidy(&mut self, seq: u64, text: String, token: Arc<CancelToken>) {
         let rule = self.rule_cleanup(&text);
         if !self.ai_wanted() || rule.trim().is_empty() {
             let _ = self
@@ -154,7 +169,6 @@ impl Controller {
         let progress = Arc::clone(&self.ai_progress);
         let answers = self.tidied.clone();
         let spawned = (self.spawn)(Box::new(move || {
-            let token = CancelToken::default();
             let record =
                 ai_cleanup::run(cleaner.as_deref(), &rule, &keep, timeout, &token, &progress);
             let result = match record {

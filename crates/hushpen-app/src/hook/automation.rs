@@ -791,8 +791,8 @@ mod tests {
         let fixture = open(cx);
         let state = state(cx, &fixture);
         assert_eq!(state["settings"]["dictation.maxMinutes"], 6);
-        assert_eq!(state["window"]["width"], 940.0);
-        assert_eq!(state["window"]["height"], 600.0);
+        assert_eq!(state["window"]["width"], 1175.0);
+        assert_eq!(state["window"]["height"], 750.0);
         let translucent = hushpen_core::os::Os::current()
             .capabilities(false, false)
             .translucent;
@@ -804,7 +804,7 @@ mod tests {
         assert_eq!(state["window"]["sidebar_material"], "none");
         assert_eq!(
             state["window"]["sidebar_fill"],
-            if translucent { "none" } else { "#2B2B2D" }
+            if translucent { "none" } else { "#242426" }
         );
         if translucent {
             assert_eq!(state["window"]["root_fill"], "none");
@@ -844,16 +844,16 @@ mod tests {
             light,
         ) {
             (true, _) => "none",
-            (false, true) => "#E8E8EA",
-            (false, false) => "#2B2B2D",
+            (false, true) => "#EDEDEF",
+            (false, false) => "#242426",
         };
         let root_fill = |light: bool| match (
             hushpen_core::os::Os::current() == hushpen_core::os::Os::Mac,
             light,
         ) {
             (true, _) => "none",
-            (false, true) => "#F5F5F5",
-            (false, false) => "#1E1E1E",
+            (false, true) => "#F4F4F5",
+            (false, false) => "#1C1C1E",
         };
 
         let before = state(cx, &fixture);

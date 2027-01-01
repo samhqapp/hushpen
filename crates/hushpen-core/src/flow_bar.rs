@@ -65,13 +65,15 @@ pub enum Ask {
 }
 
 impl Ask {
+    pub const RECORDING_KEY: &str = "meeting-recording";
+
     pub fn key(self) -> &'static str {
         match self {
             Ask::NoteSaved => "note-saved",
             Ask::KeepNote => "note-keep",
             Ask::NoteKept => "note-kept",
             Ask::Record(_) => "meeting-offer",
-            Ask::Recording { .. } => "meeting-recording",
+            Ask::Recording { .. } => Self::RECORDING_KEY,
             Ask::StillRecording => "meeting-stop",
         }
     }

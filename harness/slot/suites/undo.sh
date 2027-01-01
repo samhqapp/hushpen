@@ -184,7 +184,6 @@ open_history_detail() { # opens the detail of the newest row
   focus "$(app_window)"
   $HC action open-view '{"view":"history"}' >/dev/null
   wait_until 10 view_is history || return 1
-  $HC click history.back >/dev/null 2>&1
   wait_until 10 tree_has history.row.0 || return 1
   $HC click history.row.0 >/dev/null
   wait_until 10 tree_has history.detail
@@ -330,7 +329,6 @@ keys_before=$(undo_keys)
 wait_expired
 open_history_detail || failures+="the detail of the newest row did not open; "
 tree_has history.undo-cleanup || failures+="no Undo cleanup button in the detail; "
-$HC click history.back >/dev/null 2>&1
 wait_until 10 tree_has history.row.0
 history_search stub
 before_hits=$(history_count)
@@ -345,7 +343,6 @@ detail_final=$($HC state | jq -r .history.detail.final_text)
 [ "$detail_final" = "$RULE_TEXT" ] || failures+="the detail shows final '$detail_final', not the rule text '$RULE_TEXT'; "
 [ "$(last_row final_text)" = "$RULE_TEXT" ] || failures+="final_text is '$(last_row final_text)'; "
 tree_has history.undo-cleanup && failures+="the button is still there after the undo; "
-$HC click history.back >/dev/null 2>&1
 wait_until 10 tree_has history.row.0
 word=$(awk '{print $1}' <<<"$RULE_TEXT" | tr -dc 'A-Za-z')
 history_search stub
@@ -401,11 +398,13 @@ case "$cat_state" in "" ) failures+="the cat process is gone; " ;; *T*) failures
 open_history_detail || failures+="the detail of the terminal row did not open; "
 sleep 0.4
 shot undo-007-history
-tree_has history.copy-original || failures+="the History detail has no Copy original; "
+tree_has history.version.rule || failures+="the reader has no Original text; "
 set_clip OLD
-$HC click history.copy-original >/dev/null 2>&1
-wait_until 5 clip_is "$ROW_RULE" || failures+="Copy original put '$(clip)' on the clipboard, not the rule text '$ROW_RULE'; "
-check_failures "VAL-UNDO-007 terminal" "no undo on the bar for 6 s, hook undo rejected ('$rejected'), events '$events', xterm.txt has no 0x1a, cat state '$cat_state', History offers Copy original" "$failures"
+$HC click history.version.rule >/dev/null 2>&1
+wait_until 5 tree_has history.detail.rule
+$HC click history.copy >/dev/null 2>&1
+wait_until 5 clip_is "$ROW_RULE" || failures+="Copy put '$(clip)' on the clipboard, not the rule text '$ROW_RULE'; "
+check_failures "VAL-UNDO-007 terminal" "no undo on the bar for 6 s, hook undo rejected ('$rejected'), events '$events', xterm.txt has no 0x1a, cat state '$cat_state', History copies the original text" "$failures"
 
 echo "== VAL-CROSS-002 dictionary, rule cleanup, AI cleanup, and undo leave every version in History"
 failures=""
@@ -450,8 +449,9 @@ open_history_detail || failures+="the detail did not open; "
 sleep 0.5
 shot cross-002-detail
 detail() { $HC state | jq -r ".history.detail.$1"; }
-for field in history.detail.raw history.detail.rule history.detail.llm history.detail.final; do
-  tree_has "$field" || failures+="no $field in the detail; "
+# After the undo the final text is the rule text, so three texts can be chosen.
+for field in history.version.final history.version.llm history.version.raw; do
+  tree_has "$field" || failures+="no $field in the reader; "
 done
 [ "$(detail raw_text)" = "$ROW_RAW" ] || failures+="the detail shows raw '$(detail raw_text)'; "
 [ "$(detail rule_text)" = "$RULE_TEXT" ] || failures+="the detail shows rule '$(detail rule_text)'; "

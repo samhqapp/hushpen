@@ -169,7 +169,7 @@ pub fn render(dictionary: &Entity<Dictionary>, cx: &mut App) -> impl IntoElement
     div()
         .flex()
         .flex_col()
-        .gap(px(space::XXL))
+        .gap(px(space::XXXL))
         .w_full()
         .child(ui::group(
             hook::id("dictionary", "list"),

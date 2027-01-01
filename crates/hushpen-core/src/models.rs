@@ -171,6 +171,11 @@ impl Downloads {
         std::mem::take(&mut self.stopped_updates)
     }
 
+    /// Whether an update of `id` stopped on the network and waits for its next try.
+    pub fn update_stopped(&self, id: &str) -> bool {
+        self.stopped_updates.contains(id)
+    }
+
     pub fn can_retry(&self, id: &str, state: ModelState, old_files: bool) -> bool {
         !self.has_job(id) && state == ModelState::NotDownloaded && old_files
     }
@@ -365,6 +370,7 @@ mod tests {
             .unwrap();
         assert_eq!(done.state, Some(ModelState::NotDownloaded));
         assert_eq!(done.notice, None);
+        assert!(downloads.update_stopped("voice"), "the row offers Update");
         assert!(downloads.retry_updates().contains("voice"));
         assert!(downloads.can_retry("voice", ModelState::NotDownloaded, true));
         downloads.started("voice", 2, 100);

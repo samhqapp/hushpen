@@ -7,9 +7,11 @@ mod announced;
 mod controls;
 mod fade;
 mod group;
+mod hover;
 mod menu;
 #[cfg(test)]
 mod menu_tests;
+mod pinned;
 mod rows;
 mod sheet;
 mod tooltip;
@@ -20,18 +22,22 @@ pub(crate) use announced::announced;
 pub(crate) use controls::switch_frame;
 pub use controls::{
     Kind, Slider, back_button, button, faint_button, field, icon_button, icon_button_enabled,
-    quiet_icon_button, search_field, segmented, swap_icon_button, switch, track,
+    quiet_icon_button, search_field, segmented, swap_icon, swap_icon_button, switch, track,
+    wide_button,
 };
-pub use fade::{FADE_DEPTH, edge_fade, scroll_handle};
-pub use group::{advanced, group, group_frame, heading, line, section, titled_section};
+pub use fade::{FADE_DEPTH, card_fade, edge_fade, scroll_handle};
+pub use group::{
+    CARD_END, advanced, card_head, group, group_frame, heading, line, section, titled_section,
+};
+pub use hover::{hover_fill, row_fill};
 pub use menu::{Menu, PopUp, pop_up};
+pub use pinned::pinned;
 pub use rows::{
-    Notice, fact_row, field_row, icon_row, labeled_row, menu_row, meter_row, named_lines,
+    Notice, card_row, fact_row, field_row, icon_row, labeled_row, menu_row, meter_row, named_lines,
     notice_row, one_choice_row, press_row, row, slider_row, toggle_row,
 };
-pub use sheet::{Sheet, sheet};
-pub(crate) use tooltip::is_covered;
-pub use tooltip::{covered, tooltip, tooltip_card, tooltip_if_cut};
+pub use sheet::{Sheet, sheet, sheet_leaving};
+pub use tooltip::{covered, tooltip, tooltip_if_cut};
 pub use waiting::waiting;
 
 use crate::theme::{BODY, Palette, SECONDARY, StyledType, size, space};

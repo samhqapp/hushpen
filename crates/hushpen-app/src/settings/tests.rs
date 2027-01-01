@@ -565,6 +565,20 @@ fn the_retention_and_position_controls_write_their_keys(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn a_window_size_is_saved_and_the_app_runs_with_it(cx: &mut TestAppContext) {
+    use crate::window_size::{SETTING, WindowSize};
+    let rig = rig(cx);
+    assert_eq!(value(&rig, SETTING), json!("auto"));
+    for (choice, key, _) in WindowSize::ALL {
+        rig.settings
+            .update(cx, |me, cx| me.set_window_size(choice, cx));
+        assert_eq!(value(&rig, SETTING), json!(key));
+        assert_eq!(WindowSize::stored(Some(&value(&rig, SETTING))), choice);
+        assert_eq!(cx.update(|cx| WindowSize::now(cx)), choice);
+    }
+}
+
+#[gpui_kit::test]
 fn a_new_query_closes_the_open_picker_and_is_never_saved(cx: &mut TestAppContext) {
     let rig = rig(cx);
     rig.settings

@@ -29,6 +29,7 @@ fn home(cx: &mut TestAppContext) -> Home {
             id: format!("mic{n}"),
             name: format!("Microphone {n}"),
             is_default: n == 1,
+            ..InputDevice::default()
         })
         .collect();
     rig.mic
@@ -130,7 +131,7 @@ fn the_menu_drops_into_place_each_time_it_opens(cx: &mut TestAppContext) {
         window.simulate_next_frame(cx);
     });
     let settled = bounds(cx, &home, "home.mic.list").top();
-    assert_eq!(settled - opening, px(motion::TRAVEL), "it starts higher");
+    assert_eq!(settled - opening, px(motion::NUDGE), "it starts higher");
     press(cx, &home, "escape");
     assert!(find(cx, &home, "home.mic.list").is_none());
     open_mics(cx, &home);
@@ -348,6 +349,7 @@ fn a_short_menu_has_no_search_field(cx: &mut TestAppContext) {
             id: format!("mic{n}"),
             name: format!("Microphone {n}"),
             is_default: n == 1,
+            ..InputDevice::default()
         })
         .collect();
     home.rig
@@ -384,6 +386,7 @@ fn the_menu_keeps_its_width_while_a_query_leaves_shorter_options(cx: &mut TestAp
             id: format!("mic{n}"),
             name: format!("Studio condenser microphone number {n}"),
             is_default: n == 1,
+            ..InputDevice::default()
         })
         .collect();
     home.rig

@@ -28,7 +28,7 @@ use gpui_kit::{
     SharedString, Styled, div, px,
 };
 use gpui_kit::{StatefulInteractiveElement as _, TestSupportExt as _};
-pub(crate) use quick::quick;
+pub(crate) use quick::{attention, quick};
 use std::rc::Rc;
 
 /// What a row builder reads: the colors, the view, and the focus handles of its controls.
@@ -39,6 +39,9 @@ pub(super) struct Page {
     dictation: Option<Entity<Dictation>>,
     focus: Vec<FocusHandle>,
     options: Vec<FocusHandle>,
+    /// Set for the Quick settings card, whose rows have no help line: how wide a pop-up button
+    /// may be there.
+    card: Option<f32>,
 }
 
 /// A change a control makes to the view.
@@ -62,7 +65,22 @@ impl Page {
             dictation: dictation.cloned(),
             focus: me.control_focus.clone(),
             options: me.option_focus.clone(),
+            card: None,
         }
+    }
+
+    /// The row `id`: a title with one line of help, or the short row of a card.
+    fn labeled(
+        &self,
+        id: SharedString,
+        title: &'static str,
+        detail: &str,
+        trailing: impl IntoElement,
+    ) -> AnyElement {
+        if self.card.is_some() {
+            return ui::card_row(self.palette, id, title, trailing);
+        }
+        ui::labeled_row(self.palette, id, title, Some(detail.to_owned()), trailing)
     }
 
     /// Runs `act` on the view.
@@ -81,14 +99,15 @@ impl Page {
         slot: usize,
         act: Act,
     ) -> AnyElement {
-        ui::toggle_row(
-            self.palette,
-            settings_id(name),
+        let (id, act) = (settings_id(name), self.act(act));
+        let focus = &self.focus[slot];
+        self.labeled(
+            format!("{id}.row").into(),
             title,
             detail,
-            on,
-            &self.focus[slot],
-            self.act(act),
+            ui::switch(self.palette, id, title, on, true, focus, move |_, cx| {
+                act(cx)
+            }),
         )
     }
 
@@ -103,18 +122,22 @@ impl Page {
         menu: Option<ui::Menu>,
     ) -> AnyElement {
         let settings = self.settings.clone();
-        ui::menu_row(
-            self.palette,
+        let id = settings_id(name);
+        let button = ui::PopUp {
+            id: id.clone(),
+            label: title,
+            current,
+            enabled: true,
+            focus: &self.focus[slot],
+            menu,
+        };
+        self.labeled(
+            format!("{id}.row").into(),
+            title,
             detail,
-            ui::PopUp {
-                id: settings_id(name),
-                label: title,
-                current,
-                enabled: true,
-                focus: &self.focus[slot],
-                menu,
-            },
-            move |cx| settings.update(cx, |me, cx| me.toggle_picker(name, cx)),
+            ui::pop_up(self.palette, button.at_most(self.card), move |_, cx| {
+                settings.update(cx, |me, cx| me.toggle_picker(name, cx))
+            }),
         )
     }
 
@@ -247,6 +270,7 @@ fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
     match row {
         RowId::LaunchAtLogin => vec![general::launch_at_login(page, cx)],
         RowId::StartHidden => vec![general::start_hidden(page, cx)],
+        RowId::WindowSize => vec![general::window_size(page, cx)],
         RowId::HoldKey => shortcuts::slot(page, hushpen_core::shortcut::Slot::Hold, cx),
         RowId::HandsFree => shortcuts::slot(page, hushpen_core::shortcut::Slot::HandsFree, cx),
         RowId::PasteLast => shortcuts::slot(page, hushpen_core::shortcut::Slot::PasteLast, cx),
@@ -260,6 +284,7 @@ fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
             let settings = page.settings.clone();
             crate::dictation::panel::language_setting(
                 dictation,
+                page.card,
                 move |cx| settings.update(cx, |_, cx| cx.emit(crate::views::View::Models)),
                 cx,
             )
@@ -526,7 +551,7 @@ pub fn render(
         .id(settings_id("list"))
         .flex()
         .flex_col()
-        .gap(px(space::XXL))
+        .gap(px(space::XXXL))
         .w_full();
     if let Some(message) = notice {
         list = list.child(ui::group(

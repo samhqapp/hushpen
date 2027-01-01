@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+### Improved
+
+- **A larger main window, and you pick its size.** It opens at 1175 x 750 instead
+  of 940 x 600. Settings, General, Window size has Auto, 110%, 125% and 150%.
+  Auto is 125%, or what fits on a smaller screen. Text and buttons keep their
+  size.
+- **A new look for the main window.** White cards with round corners on a light
+  gray page, dark cards in Dark, more room in each row, and one color behind the
+  title with no line under it. The app icon and the version are at the top of the
+  sidebar.
+- **The pill answers in the wave.** Working, done, undo and errors now show in the
+  same place as your voice, and one state fades into the next. When the text is
+  only copied, the pill says "Copied" beside the green tick.
+- **Home starts with your numbers and the full year.** Below them are the quick
+  settings and your last dictations.
+- **History shows the list and the text side by side**, with every stage we
+  measured under the text: how long you waited, speech to text, cleanup, the
+  network, the models, the kind of microphone and what ran them.
+- **The microphone of your computer is called "Built-in"** in every list, in place
+  of its long name.
+- **Save a timing report from History.** It has numbers and model names only, no
+  text, sound, app names or dates. You read it first, then save it as a file or
+  open a GitHub issue with it filled in. Hushpen never sends it by itself.
+- **Models shows the two models in use on top.** Every row has one button of the
+  same width, a click on Model, Accuracy, Speed or Size sorts the list, and the
+  choice stays after a restart. A click on a row opens its details.
+- **The TinyASR language packs have their own sheet with a search.** Use on a
+  pack for another language also changes the dictation language, and says so.
+- **Calmer motion.** The Settings sidebar, page changes, sheets and setup steps
+  take about a third of a second and settle softly. Hover fills, icons and
+  notices fade instead of jumping, and a closed sheet fades out. Buttons still
+  answer at once, and Reduce Motion still turns all of it off.
+
 ### Faster
 
 - **Cohere Transcribe 2 Nano is faster on Macs with an M3, M4 or M5 chip**

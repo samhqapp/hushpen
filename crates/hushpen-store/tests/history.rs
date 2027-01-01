@@ -1,5 +1,5 @@
 use hushpen_store::db::Database;
-use hushpen_store::history::{self, Reprocessed, Row, Segment};
+use hushpen_store::history::{self, Facts, MicKind, Place, Reprocessed, Row, Segment};
 use std::path::Path;
 use std::time::Instant;
 
@@ -61,6 +61,16 @@ fn a_saved_row_comes_back_with_every_field_and_its_segments() {
     row.cleanup_ms = Some(82);
     row.network_ms = Some(13);
     row.process_ms = Some(461);
+    row.facts = Some(Facts {
+        app_version: Some("2.8.0".to_owned()),
+        speech_on: Some(Place::Here),
+        cleanup_on: Some(Place::Server),
+        cleanup_model: Some("kirinki-edit".to_owned()),
+        gpu: Some(true),
+        in_memory: Some(false),
+        load_ms: Some(1_240),
+        microphone: Some(MicKind::BuiltIn),
+    });
     row.language_requested = Some("auto".to_owned());
     row.language_detected = Some("en".to_owned());
     let segments = [
@@ -225,6 +235,7 @@ fn a_reprocessed_row_keeps_its_id_and_search_follows_the_new_text() {
     failed.rule_text = None;
     failed.final_text = None;
     failed.model_id = Some("tiny.en".to_owned());
+    failed.stages = Some("speech=900".to_owned());
     history::save(&db, &failed, &[]).unwrap();
     history::save(
         &db,
@@ -282,6 +293,10 @@ fn a_reprocessed_row_keeps_its_id_and_search_follows_the_new_text() {
             recovered.network_ms
         ),
         (Some(270), Some(180), Some(65), Some(25))
+    );
+    assert_eq!(
+        recovered.stages, None,
+        "the steps of the first run are gone"
     );
     let totals = history::daily_totals(&db).unwrap();
     assert_eq!(
