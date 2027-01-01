@@ -409,7 +409,6 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             }
             let files = cx.new(|cx| {
                 Files::new(
-                    Rc::clone(&dictation_storage),
                     import.clone(),
                     read_aloud.clone(),
                     cx,

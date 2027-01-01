@@ -919,8 +919,14 @@ impl Controller {
         }
         let command = run.command;
         if self.gate == KeyGate::Practice || self.agent_session == Some(session) {
-            // A practice run is not the user's dictation: no row, and no audio kept.
-            if let Some(wav) = self.run_of(session).wav.take() {
+            // What an agent asked for is not the user's dictation: no row, and no audio kept.
+            let agent = self.agent_session == Some(session);
+            let words = text.as_deref().is_some_and(|text| !text.trim().is_empty());
+            if !agent && status == RowStatus::Done && words {
+                // The words went to the setup window, so there is no paste to undo or learn from.
+                self.record_history(session, status, &text, code, cx);
+            } else if let Some(wav) = self.run_of(session).wav.take() {
+                // A try with no words is not worth a row, nor its audio.
                 let _ = std::fs::remove_file(wav);
             }
         } else {

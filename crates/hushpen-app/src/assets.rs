@@ -4,10 +4,41 @@ use gpui_kit::assets::{Assets as KitAssets, icon_assets};
 use gpui_kit::{App, AssetSource, SharedString};
 use std::borrow::Cow;
 
-/// The asset path of the app icon About shows, for `img()`.
-pub const APP_ICON: &str = "images/hushpen-app-icon.png";
+macro_rules! app_icon {
+    ($pixels:literal) => {
+        (
+            $pixels,
+            concat!("images/app-icon-", $pixels, ".png"),
+            include_bytes!(concat!("../../../assets/app-icons/", $pixels, ".png")),
+        )
+    };
+}
+
+/// The app icon as its pixels wide, its asset path, and its PNG: one picture for each size and
+/// display scale the window draws, made by `harness/icons.sh`. The window does not smooth a picture
+/// it shrinks a lot, so one large picture drawn small would break its thin lines up.
+const APP_ICONS: [(u32, &str, &[u8]); 7] = [
+    app_icon!(32),
+    app_icon!(48),
+    app_icon!(64),
+    app_icon!(84),
+    app_icon!(104),
+    app_icon!(168),
+    app_icon!(208),
+];
+
+/// The asset path, for `img()`, of the app icon drawn `points` wide on a display of `scale`: the
+/// picture with exactly those pixels, else the next larger one.
+pub fn app_icon(points: f32, scale: f32) -> &'static str {
+    let pixels = (points * scale).round() as u32;
+    APP_ICONS
+        .iter()
+        .find(|(width, _, _)| *width >= pixels)
+        .unwrap_or(&APP_ICONS[APP_ICONS.len() - 1])
+        .1
+}
 /// Two pixels for each point of the 96 px icon, so a Retina screen draws it without scaling.
-pub(crate) const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/hushpen-app-icon-192.png");
+pub(crate) const APP_ICON_PNG: &[u8] = APP_ICONS[APP_ICONS.len() - 1].2;
 
 pub const INTER_MEDIUM: &[u8] = include_bytes!("../../../assets/fonts/Inter-Medium.ttf");
 pub const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf");
@@ -35,6 +66,9 @@ icon_assets!(
         NotebookPen,
         Users,
         Files,
+        Speech,
+        FolderOpen,
+        RotateCw,
         Cpu,
         Smartphone,
         Settings,
@@ -173,7 +207,7 @@ const PROVIDERS: &[ProviderIcon] = &[
 
 macro_rules! pill {
     ($($name:ident = $file:literal),+) => {
-        /// The marks of the flow bar: the icons of the app, with a heavier line and their weight
+        /// The filled marks of the player on Talk back, and the marks of the flow bar: the icons of the app, with a heavier line and their weight
         /// in the middle of the box, because they are 11.5 px small in a circle.
         pub(crate) mod pill {
             $(pub const $name: &str = concat!("icons/pill/", $file, ".svg");)+
@@ -190,7 +224,9 @@ pill!(
     UNDO = "undo",
     CLOCK = "clock",
     STOP = "stop",
-    DOT = "dot"
+    DOT = "dot",
+    PLAY = "play",
+    PAUSE = "pause"
 );
 
 pub(crate) fn model_icon(name: &str) -> &'static str {
@@ -206,8 +242,8 @@ pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
-        if path == APP_ICON {
-            return Ok(Some(Cow::Borrowed(APP_ICON_PNG)));
+        if let Some((_, _, data)) = APP_ICONS.iter().find(|(_, icon, _)| *icon == path) {
+            return Ok(Some(Cow::Borrowed(*data)));
         }
         if let Some((_, _, data)) = PROVIDERS.iter().find(|(_, icon, _)| *icon == path) {
             return Ok(Some(Cow::Borrowed(*data)));
@@ -284,11 +320,32 @@ mod tests {
     }
 
     #[test]
-    fn the_app_icon_is_a_192_px_png() {
-        let bytes = AppAssets.load(APP_ICON).unwrap().unwrap();
-        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "PNG signature");
-        // IHDR: the width and the height, big-endian, after the 8-byte signature and the
-        // 8-byte chunk header.
-        assert_eq!(&bytes[16..24], &[0, 0, 0, 192, 0, 0, 0, 192]);
+    fn every_place_draws_the_app_icon_at_its_own_pixels() {
+        use crate::theme::{about, size};
+        for points in [size::SIDEBAR_BADGE, about::HERO_ICON, about::WINDOW_ICON] {
+            for scale in [1.0, 2.0] {
+                let bytes = AppAssets.load(app_icon(points, scale)).unwrap().unwrap();
+                let picture = image::load_from_memory(&bytes).unwrap().to_rgba8();
+                let pixels = (points * scale) as u32;
+                assert_eq!(
+                    picture.dimensions(),
+                    (pixels, pixels),
+                    "{points} at {scale}x"
+                );
+                assert_eq!(picture.get_pixel(0, 0)[3], 0, "the corner is round");
+            }
+            // Between two whole scales the next larger picture shrinks by less than half, which
+            // the window still smooths.
+            for scale in [1.25, 1.5, 1.75] {
+                let bytes = AppAssets.load(app_icon(points, scale)).unwrap().unwrap();
+                let width = image::load_from_memory(&bytes).unwrap().width() as f32;
+                let shrinks = width / (points * scale);
+                assert!(
+                    (1.0..2.0).contains(&shrinks),
+                    "{points} at {scale}x: {shrinks}"
+                );
+            }
+        }
+        assert_eq!(app_icon(104.0, 3.0), "images/app-icon-208.png");
     }
 }

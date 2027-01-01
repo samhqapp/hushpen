@@ -302,7 +302,13 @@ pub fn swap_icon_button<F: Fn(&mut Window, &mut App) + 'static>(
     press: F,
 ) -> impl IntoElement + use<F> {
     let tones = [palette.label_secondary; 2];
-    let swap = swap_icon(&id, icons, tones, size::NAV_ICON, on);
+    let swap = swap_icon(
+        &id,
+        icons.map(|icon| icon.path()),
+        tones,
+        size::NAV_ICON,
+        on,
+    );
     icon_frame(palette, id, label.to_owned(), tooltip, focus, true, press).child(swap)
 }
 
@@ -310,7 +316,7 @@ pub fn swap_icon_button<F: Fn(&mut Window, &mut App) + 'static>(
 /// new one growing into place. `id` is the control the icon is in.
 pub fn swap_icon(
     id: &SharedString,
-    icons: [IconName; 2],
+    icons: [SharedString; 2],
     tones: [Rgba; 2],
     side: f32,
     on: bool,
@@ -321,14 +327,15 @@ pub fn swap_icon(
         if on { 1.0 } else { 0.0 },
         motion::FAST,
         move |at| {
+            let icons = &icons;
             // A settled frame draws only the icon of the state, as `icon_button` draws it.
-            let layer = move |index: usize, shown: f32| {
+            let layer = |index: usize, shown: f32| {
                 (shown > 0.0).then(|| {
                     let scale = SWAP_ICON_FROM + (1.0 - SWAP_ICON_FROM) * shown;
                     // A five-tap blur during the crossfade. Settled buttons draw a single glyph.
                     let glyph = move || {
                         svg()
-                            .path(icons[index].path())
+                            .path(icons[index].clone())
                             .size_full()
                             .text_color(tones[index])
                     };
@@ -551,6 +558,25 @@ pub(super) fn slider<F: Fn(f32, &mut App) + 'static>(
     slider: Slider,
     set: F,
 ) -> impl IntoElement + use<F> {
+    slider_frame(palette, slider, set)
+        .flex_none()
+        .w(px(super::scope::slider_width() + 2.0 * FOCUS_OUTSET))
+}
+
+/// A [`Slider`] as wide as the room beside it, such as the time line of a read.
+pub fn wide_slider<F: Fn(f32, &mut App) + 'static>(
+    palette: Palette,
+    slider: Slider,
+    set: F,
+) -> impl IntoElement + use<F> {
+    slider_frame(palette, slider, set).flex_1().min_w_0()
+}
+
+fn slider_frame<F: Fn(f32, &mut App) + 'static>(
+    palette: Palette,
+    slider: Slider,
+    set: F,
+) -> impl IntoElement + Styled + use<F> {
     let Slider {
         id,
         label,
@@ -559,13 +585,11 @@ pub(super) fn slider<F: Fn(f32, &mut App) + 'static>(
         focus,
     } = slider;
     let value = position.clamp(0.0, 1.0);
-    let travel = size::SLIDER_WIDTH - size::SWITCH_KNOB;
     let rail = div()
         .relative()
-        .flex_none()
         .flex()
         .items_center()
-        .w(px(size::SLIDER_WIDTH))
+        .w_full()
         .h(px(size::SWITCH_KNOB))
         .child(
             div()
@@ -582,15 +606,23 @@ pub(super) fn slider<F: Fn(f32, &mut App) + 'static>(
                 ),
         )
         .child(
+            // The way of the knob: the rail without the width of the knob.
             div()
                 .absolute()
                 .top_0()
-                .left(px(value * travel))
-                .size(px(size::SWITCH_KNOB))
-                .rounded(px(radius::FULL))
-                .border_1()
-                .border_color(palette.separator)
-                .bg(palette.on_accent),
+                .left_0()
+                .right(px(size::SWITCH_KNOB))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(relative(value))
+                        .size(px(size::SWITCH_KNOB))
+                        .rounded(px(radius::FULL))
+                        .border_1()
+                        .border_color(palette.separator)
+                        .bg(palette.on_accent),
+                ),
         );
     // The rail's place on screen, from the frame that drew it, maps a pointer to a value.
     let rail_bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
@@ -598,6 +630,7 @@ pub(super) fn slider<F: Fn(f32, &mut App) + 'static>(
         let rail_bounds = Rc::clone(&rail_bounds);
         Rc::new(move |x: Pixels| {
             let rail = rail_bounds.get();
+            let travel = (f32::from(rail.size.width) - size::SWITCH_KNOB).max(1.0);
             ((f32::from(x - rail.origin.x) - size::SWITCH_KNOB / 2.0) / travel).clamp(0.0, 1.0)
         })
     };
@@ -617,7 +650,6 @@ pub(super) fn slider<F: Fn(f32, &mut App) + 'static>(
         .aria_min_numeric_value(0.0)
         .aria_max_numeric_value(1.0)
         .track_focus(focus)
-        .flex_none()
         .p(px(FOCUS_OUTSET))
         .relative()
         .left(px(FOCUS_OUTSET))

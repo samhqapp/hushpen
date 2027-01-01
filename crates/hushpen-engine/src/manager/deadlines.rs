@@ -104,9 +104,7 @@ impl Manager {
             self.down("GPU model stopped making progress", Restart::Backoff);
             return;
         }
-        let idle =
-            self.sent_loads.is_empty() && self.inflight.is_empty() && self.pending.is_empty();
-        if running.start == Start::Early && idle && crate::gpu_pick::can_move() {
+        if self.should_move_to_gpu(None) && crate::gpu_pick::can_move() {
             // The new child loads the same model, now on the GPU.
             self.down("the GPU is measured", Restart::Now);
             return;

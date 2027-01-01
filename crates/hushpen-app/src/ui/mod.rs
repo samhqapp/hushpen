@@ -25,7 +25,7 @@ pub(crate) use controls::switch_frame;
 pub use controls::{
     Kind, Slider, back_button, back_to, button, faint_button, field, icon_button,
     icon_button_enabled, quiet_icon_button, search_field, segmented, swap_icon, swap_icon_button,
-    switch, track, wide_button, wide_segmented,
+    switch, track, wide_button, wide_segmented, wide_slider,
 };
 pub use fade::{FADE_DEPTH, card_fade, edge_fade, scroll_handle};
 pub use group::{
@@ -41,7 +41,7 @@ pub use rows::{
     named_lines, notice_row, one_choice_row, press_row, row, short_row, slider_row,
     slider_with_reading, stacked_row, toggle_row,
 };
-pub use scope::{own_width, roomy, same_width};
+pub use scope::{own_width, roomy, same_width, short_sliders};
 pub use sheet::{Sheet, sheet, sheet_leaving};
 pub use tooltip::{covered, tooltip, tooltip_if_cut};
 pub use waiting::waiting;

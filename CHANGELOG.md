@@ -9,6 +9,17 @@
   languages and its size, and there you download, use, or delete one.
 - **Models shows what your phone is too small for.** Those models are gray, at the
   end of the list, and say how much memory they need.
+- **Talk back, a page that reads to you.** It is in the sidebar, under History. Write
+  or paste a text, or open a file, and press Play. The sentence you hear is marked,
+  a click on another one reads from there, and a pause keeps the place. Skip 10
+  seconds, move the time line, or save the sound as a file. The voices are beside the
+  text, and each one has a button to hear it first.
+- **Drop a file anywhere in the window.** A line says what will happen: audio and
+  video become text, and text and Markdown files open in Talk back. Several files go
+  one after the other.
+- **Videos become text too.** Hushpen reads the sound of MP4, MOV, MKV and WebM files
+  and never changes the video. Opus sound, which many WebM files have, does not work
+  yet.
 - **Choose what moves while you speak to the phone keyboard.** Voice Picture in
   the keyboard settings has Liquid, From the Top, Through the Middle, Thick Pulse
   and Running Bars, each with a small moving preview.
@@ -47,6 +58,10 @@
   gray page, dark cards in Dark, more room in each row, and one color behind the
   title with no line under it. The app icon and the version are at the top of the
   sidebar.
+- **A calmer sidebar.** Settings is at the bottom, and the line that said "Ready to
+  dictate" is gone.
+- **Home no longer repeats your newest dictation on top.** It is the first row of
+  your last dictations.
 - **The pill answers in the wave.** Working, done, undo and errors now show in the
   same place as your voice, and one state fades into the next. When the text is
   only copied, the pill says "Copied" beside the green tick.
@@ -113,6 +128,12 @@
 
 ### Fixed
 
+- **What you say in the practice step of the first steps is kept.** It is in your
+  last dictations and in History, as your history setting says. Before, Home
+  showed it once and it was in neither list.
+- **The app icon is sharp in the sidebar and in About.** Its thin lines were broken
+  and its corners looked square, because one large picture was shrunk for every
+  size. Each size now has its own picture.
 - **Cleanup on your phone still works after an update when you only have
   S1-mini.** The app could keep a model as its choice that was never downloaded.
 - **Cleanup keeps a name beside the same word at the start of a sentence,** as in

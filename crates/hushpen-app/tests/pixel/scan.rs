@@ -87,8 +87,10 @@ fn color_owners(nodes: &[Node]) -> Vec<(String, Rect)> {
             // A picked radio fills its dot in the accent, like a switch that is on.
             || (node.is("RadioButton") && node.checked == Some(true))
             || node.focused
-            // A drop zone lights up in the accent while files are dragged over the window.
-            || node.id.ends_with(".drop")
+            // The drop area is in the accent while files are dragged over the window.
+            || node.id.starts_with("drop.")
+            // The sentence that is read aloud has a soft accent behind it.
+            || node.id.starts_with("read.paragraph.")
             // The Home words-per-day map shades each day in the accent.
             || node.id == "home.map"
             // A running Transcribe file draws its progress ring in the accent.

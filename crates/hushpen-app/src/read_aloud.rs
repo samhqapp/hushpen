@@ -1,10 +1,13 @@
 //! Read aloud: typed text, a `.txt` or `.md` file, or the selection the read-aloud shortcut
 //! takes, spoken by Kokoro, Phonon or NeuTTS. The audio plays while the rest is still being
 //! spoken, and it exports as a WAV. The voice, the voices blended into it with their weights, the speed, and the format
-//! the user picks are kept in settings. Each text of the Manual view that is spoken to the end
-//! goes in History as a row of kind `read`, with its audio while the audio retention keeps it.
+//! the user picks are kept in settings. Each text of Talk back that is spoken to the end goes in
+//! History as a row of kind `read`, with its audio while the audio retention keeps it.
 
+mod deck;
+pub mod page;
 pub mod panel;
+mod reader;
 
 use crate::history::export::{default_directory, shown_path};
 use crate::history::save_dialog;
@@ -12,6 +15,7 @@ use crate::hook;
 use crate::models::{Models, Spawner};
 use crate::storage::Storage;
 use crate::tts_host::VoiceModel;
+use deck::{Audio, Deck, Job, Pieces, Timeline};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::component::input::TextareaState;
@@ -87,6 +91,12 @@ const STOP_POLL: Duration = Duration::from_millis(100);
 /// How often the view repaints while audio plays, so Stop turns back into Play at the end.
 const PLAYING_TICK: Duration = Duration::from_millis(250);
 
+/// How long a changed voice or speed rests before a running read takes it, so a drag along the
+/// speed slider starts one voice and not twenty.
+const SETTLE: Duration = Duration::from_millis(350);
+/// How far the two skip buttons go.
+pub const SKIP_MS: i64 = 10_000;
+
 /// What Read aloud asks of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadRequest {
@@ -153,28 +163,25 @@ struct Request {
     speed: f32,
 }
 
-/// The speech made for one request so far. The player holds the samples.
-struct Audio {
-    request: Request,
-    player: Player,
-    complete: bool,
-    /// The name of the voice and the language it speaks, such as `en`, for the History row.
-    voice_name: String,
-    language: Option<String>,
-    /// A Preview is not kept in History.
-    keep: bool,
+/// What a new synthesis starts with.
+struct Begin {
+    play: bool,
+    export_to: Option<PathBuf>,
+    /// The sound of the words before the first new one, with what it says about the text.
+    kept: Option<(Vec<f32>, Pieces, usize)>,
+    /// The word to go to once it is spoken.
+    jump: Option<usize>,
 }
 
-/// A synthesis on its way.
-struct Job {
-    id: u64,
-    stop: Arc<AtomicBool>,
-    done: usize,
-    total: usize,
-    /// Play the audio as it arrives.
-    play: bool,
-    /// Write the audio here once it is complete.
-    export_to: Option<PathBuf>,
+impl Begin {
+    fn playing() -> Self {
+        Self {
+            play: true,
+            export_to: None,
+            kept: None,
+            jump: None,
+        }
+    }
 }
 
 enum ReadEvent {
@@ -224,9 +231,19 @@ pub struct ReadAloud {
     /// downloaded, or `None` while it is asked.
     voices: Option<Result<Vec<Voice>, SpeechError>>,
     menu: Option<Menu>,
-    job: Option<Job>,
+    /// The text of the page.
+    read: Deck,
+    /// The sample of a voice. It is not kept in History.
+    sample: Deck,
     next_job: u64,
-    audio: Option<Audio>,
+    /// The page shows the text to change it, and not the read.
+    editing: bool,
+    /// Counts the changes of the voice and the speed, so only the last one starts a new voice.
+    settle: u64,
+    reader: reader::Reader,
+    /// Every voice of the model shows, and not the first few.
+    all_voices: bool,
+    models: Option<Entity<Models>>,
     /// Why the last action failed, in words.
     error: Option<String>,
     /// What the last export or file open did.
@@ -257,6 +274,18 @@ pub(crate) struct Focus {
     pub export: FocusHandle,
     /// The rows of the open menu.
     pub options: Vec<FocusHandle>,
+    pub paste: FocusHandle,
+    pub edit: FocusHandle,
+    pub back: FocusHandle,
+    pub forward: FocusHandle,
+    /// The line of the time.
+    pub time: FocusHandle,
+    pub hint: FocusHandle,
+    pub more: FocusHandle,
+    /// The download button of each voice model.
+    pub downloads: Vec<FocusHandle>,
+    /// The listen button and the row of each voice.
+    pub voices: Vec<[FocusHandle; 2]>,
 }
 
 impl EventEmitter<ReadRequest> for ReadAloud {}
@@ -274,9 +303,7 @@ impl ReadAloud {
             }
         })
         .detach();
-        let text = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder("Type or paste the text to read aloud")
-        });
+        let text = cx.new(|cx| TextareaState::new(window, cx));
         let tab = |cx: &mut Context<Self>| cx.focus_handle().tab_stop(true);
         let focus = Focus {
             open: tab(cx),
@@ -295,6 +322,15 @@ impl ReadAloud {
             play: tab(cx),
             export: tab(cx),
             options: Vec::new(),
+            paste: tab(cx),
+            edit: tab(cx),
+            back: tab(cx),
+            forward: tab(cx),
+            time: tab(cx),
+            hint: tab(cx),
+            more: tab(cx),
+            downloads: VoiceModel::ALL.iter().map(|_| tab(cx)).collect(),
+            voices: Vec::new(),
         };
         let own = Library::new(parts.storage.data.voices_dir()).list();
         let mut me = Self {
@@ -311,9 +347,14 @@ impl ReadAloud {
             text_format: TextFormat::Plain,
             voices: None,
             menu: None,
-            job: None,
+            read: Deck::default(),
+            sample: Deck::default(),
             next_job: 1,
-            audio: None,
+            editing: true,
+            settle: 0,
+            reader: reader::Reader::default(),
+            all_voices: false,
+            models: None,
             error: None,
             info: None,
             choosing: false,
@@ -530,6 +571,7 @@ impl ReadAloud {
     /// Asks again as soon as one more voice model is ready, so the read-aloud shortcut works
     /// before anyone opens Read aloud, and when an add-on comes or goes, which changes the voices.
     pub fn follow_models(&mut self, models: &Entity<Models>, cx: &mut Context<Self>) {
+        self.models = Some(models.clone());
         let mut ready = (0, 0);
         let mut updating = self.storage.voice_models.updating(self.model());
         cx.observe(models, move |me, models, cx| {
@@ -573,34 +615,63 @@ impl ReadAloud {
 
     /// The parts spoken and the parts in all, while a synthesis runs.
     pub fn progress(&self) -> Option<(usize, usize)> {
-        self.job.as_ref().map(|job| (job.done, job.total))
+        let job = self.read.job.as_ref().or(self.sample.job.as_ref());
+        job.map(|job| (job.done, job.total))
     }
 
     pub fn exporting(&self) -> bool {
-        self.job.as_ref().is_some_and(|job| job.export_to.is_some())
+        let job = self.read.job.as_ref();
+        job.is_some_and(|job| job.export_to.is_some())
     }
 
     /// True while speech plays or is being made for Play.
     pub fn playing(&self) -> bool {
-        self.job.as_ref().is_some_and(|job| job.play)
-            || self
-                .audio
-                .as_ref()
-                .is_some_and(|audio| audio.player.is_playing())
+        self.read.playing() || self.sample.playing()
     }
 
     /// True from Play until the voice has made the first sound.
     pub fn starting(&self) -> bool {
-        self.job.as_ref().is_some_and(|job| job.play)
-            && self
-                .audio
-                .as_ref()
-                .is_some_and(|audio| audio.player.duration_ms() == 0)
+        self.read.starting() || self.sample.starting()
     }
 
     /// True while a Preview plays or is being made.
     pub fn previewing(&self) -> bool {
-        self.playing() && self.audio.as_ref().is_some_and(|audio| !audio.keep)
+        self.sample.playing()
+    }
+
+    /// True while the text itself plays, and not a sample of a voice.
+    pub fn reading(&self) -> bool {
+        self.read.playing()
+    }
+
+    /// True while the user waits for the voice to reach the text.
+    pub fn reading_soon(&self) -> bool {
+        self.read.starting()
+    }
+
+    /// How far the text is read.
+    pub fn timeline(&self) -> Timeline {
+        self.read.timeline()
+    }
+
+    /// The page shows the read and not the field of the text.
+    pub fn shows_read(&self) -> bool {
+        !self.editing && self.read.audio.is_some()
+    }
+
+    /// The sentence the page marks: the one that sounds, or none once the read is over.
+    fn marked(&self) -> Option<usize> {
+        let time = self.read.timeline();
+        let over = self.read.job.is_none() && !self.reading() && time.position >= time.made;
+        self.read.sentence().filter(|_| !over)
+    }
+
+    /// Tab stops for `count` voices, which the page shows as rows.
+    fn voice_stops(&mut self, count: usize, cx: &mut Context<Self>) {
+        while self.focus.voices.len() < count {
+            let stops = [(); 2].map(|()| cx.focus_handle().tab_stop(true));
+            self.focus.voices.push(stops);
+        }
     }
 
     pub fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
@@ -623,7 +694,7 @@ impl ReadAloud {
         cx.notify();
     }
 
-    /// Whether the Advanced rows of the Manual view are open.
+    /// Whether the Advanced rows of Talk back are open.
     pub fn advanced_open(&self) -> bool {
         self.storage.advanced_open("manualRead")
     }
@@ -638,6 +709,7 @@ impl ReadAloud {
         self.set(MODEL_SETTING, json!(key))?;
         self.menu = None;
         self.error = None;
+        self.all_voices = false;
         self.load_voices(cx);
         Ok(())
     }
@@ -650,7 +722,7 @@ impl ReadAloud {
                 phonon::find_voice(id).ok_or_else(|| format!("Phonon has no voice `{id}`."))?;
             self.set(PHONON_VOICE_SETTING, json!(voice.id))?;
             self.menu = None;
-            cx.notify();
+            self.voice_changed(cx);
             return Ok(());
         }
         if self.model() == VoiceModel::NeuTts {
@@ -659,7 +731,7 @@ impl ReadAloud {
                 .ok_or_else(|| format!("NeuTTS has no voice `{id}`."))?;
             self.set(NEUTTS_VOICE_SETTING, json!(voice.id))?;
             self.menu = None;
-            cx.notify();
+            self.voice_changed(cx);
             return Ok(());
         }
         let voice = find_voice(id).ok_or_else(|| format!("Kokoro has no voice `{id}`."))?;
@@ -671,7 +743,7 @@ impl ReadAloud {
         self.set(VOICE_SETTING, json!(voice.id))?;
         self.save_blend(&blend)?;
         self.menu = None;
-        cx.notify();
+        self.voice_changed(cx);
         Ok(())
     }
 
@@ -690,7 +762,7 @@ impl ReadAloud {
         };
         blend.push((next, DEFAULT_MIX_WEIGHT));
         self.save_blend(&blend)?;
-        cx.notify();
+        self.voice_changed(cx);
         Ok(())
     }
 
@@ -706,7 +778,7 @@ impl ReadAloud {
         blend.remove(index);
         self.save_blend(&blend)?;
         self.menu = None;
-        cx.notify();
+        self.voice_changed(cx);
         Ok(())
     }
 
@@ -733,7 +805,7 @@ impl ReadAloud {
         blend[index].0 = voice;
         self.save_blend(&blend)?;
         self.menu = None;
-        cx.notify();
+        self.voice_changed(cx);
         Ok(())
     }
 
@@ -760,7 +832,7 @@ impl ReadAloud {
                 self.save_blend(&blend)?;
             }
         }
-        cx.notify();
+        self.voice_changed(cx);
         Ok(())
     }
 
@@ -794,8 +866,69 @@ impl ReadAloud {
         }
         let twentieths = (f64::from(speed.clamp(MIN_SPEED, MAX_SPEED)) * 20.0).round();
         self.set(SPEED_SETTING, json!(twentieths / 20.0))?;
-        cx.notify();
+        self.voice_changed(cx);
         Ok(())
+    }
+
+    /// A read that plays goes on with the voice and the speed that are set now, once they rest.
+    fn voice_changed(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        self.settle += 1;
+        if !self.read.playing() {
+            return;
+        }
+        let change = self.settle;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SETTLE).await;
+            let _ = this.update(cx, |me, cx| {
+                if me.settle == change && me.read.playing() {
+                    me.go_on(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Plays on from the sentence that was read, in the voice and the speed that are set now.
+    fn go_on(&mut self, cx: &mut Context<Self>) {
+        // The voice that reads stays while the new model is asked or has no voice.
+        if !matches!(self.voices, Some(Ok(_))) {
+            return;
+        }
+        let sentence = self.read.sentence();
+        let Some(audio) = &self.read.audio else {
+            return;
+        };
+        let request = Request {
+            model: self.model(),
+            text: audio.request.text.clone(),
+            voice: Some(self.spoken_voice()),
+            speed: self.speed(),
+        };
+        if audio.request == request {
+            return;
+        }
+        let pieces = &audio.pieces;
+        let byte = sentence.map_or(0, |at| pieces.sentences[at].start);
+        let mut begin = Begin::playing();
+        match pieces.time_of(byte) {
+            Some(ms) if ms > 0 => {
+                let (rate, mut samples) = audio.player.samples();
+                samples.truncate((ms * u64::from(rate) / 1000) as usize);
+                let kept = pieces.cut(&request.text, byte, ms);
+                begin.kept = Some((samples, kept, byte));
+            }
+            Some(_) => {}
+            None => begin.jump = Some(byte),
+        }
+        // An export that waits for the old voice gets the whole text in the new one.
+        if let Some(path) = self.read.job.as_mut().and_then(|job| job.export_to.take()) {
+            begin.kept = None;
+            begin.jump = Some(byte);
+            begin.export_to = Some(path);
+        }
+        // A failure to start shows in the error line.
+        let _ = self.start(request, true, begin, cx);
     }
 
     fn set(&self, key: &str, value: Value) -> Result<(), String> {
@@ -808,6 +941,8 @@ impl ReadAloud {
     /// Replaces the text, as typing or a file would.
     pub fn set_text(&mut self, text: &str, format: TextFormat, cx: &mut Context<Self>) {
         self.text_format = format;
+        self.editing = true;
+        self.read.pause();
         let state = self.text.clone();
         let text = text.to_owned();
         // A Wayland reopen replaces the window this view was made in.
@@ -821,6 +956,24 @@ impl ReadAloud {
     /// Asks the window to open Models, where the voice model downloads.
     pub fn open_models(&mut self, cx: &mut Context<Self>) {
         cx.emit(ReadRequest::OpenModels);
+    }
+
+    /// Makes `model` the voice model, and downloads it unless it is on this computer.
+    pub fn get(&mut self, model: VoiceModel, cx: &mut Context<Self>) -> Result<(), String> {
+        self.set_model(model.key(), cx)?;
+        let Some(models) = self.models.clone() else {
+            return Ok(());
+        };
+        let ready = models
+            .read(cx)
+            .row(model.id())
+            .is_some_and(|row| row.state == ModelState::Ready);
+        if ready {
+            return Ok(());
+        }
+        models
+            .update(cx, |models, cx| models.download(model.id(), cx))
+            .or_else(|message| self.refuse(message, cx))
     }
 
     /// Opens a `.txt` or `.md` file with the picker and puts its text in the text area.
@@ -846,22 +999,37 @@ impl ReadAloud {
 
     /// Reads a text file into the text area: Markdown for `.md`, plain text for the rest.
     pub fn open_text_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        match read_text_file(&path) {
-            Ok(text) => {
-                self.error = None;
-                self.info = None;
-                self.set_text(&text, TextFormat::of_path(&path), cx);
-                hook::record_event("read", "opened");
+        self.open_text_files(&[path], cx);
+    }
+
+    /// Reads text files into the text area, one after the other. One that cannot be read says so,
+    /// and the others still open.
+    pub fn open_text_files(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        (self.error, self.info) = (None, None);
+        let mut texts = Vec::new();
+        let mut format = TextFormat::Plain;
+        for path in paths {
+            match read_text_file(path) {
+                Ok(text) => {
+                    texts.push(text);
+                    if TextFormat::of_path(path) == TextFormat::Markdown {
+                        format = TextFormat::Markdown;
+                    }
+                }
+                Err(error) => {
+                    log::warn!("{error}");
+                    self.error = Some(message_of(&error));
+                }
             }
-            Err(error) => {
-                log::warn!("{error}");
-                self.error = Some(message_of(&error));
-            }
+        }
+        if !texts.is_empty() {
+            self.set_text(&texts.join("\n\n"), format, cx);
+            hook::record_event("read", "opened");
         }
         cx.notify();
     }
 
-    /// Plays the text: the audio made for it already, or new speech as it is made.
+    /// Plays the text from its start: the audio made for it already, or new speech as it is made.
     pub fn play(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         let request = match self.request(cx) {
             Ok(request) => request,
@@ -869,52 +1037,167 @@ impl ReadAloud {
         };
         self.error = None;
         if !self.audio_fits(&request) {
-            return self.start(request, true, None, true, cx);
+            return self.start(request, true, Begin::playing(), cx);
         }
-        if let Some(job) = &mut self.job {
-            job.play = true;
-        }
-        if let Some(audio) = &mut self.audio
-            && audio.player.duration_ms() > 0
-        {
-            audio.player.seek_ms(0);
-            audio.player.play();
-        }
+        self.sample.clear();
+        self.editing = false;
+        self.reader.follow = true;
+        self.read.seek(0);
+        self.read.resume();
         hook::record_event("read", "play");
         self.tick(cx);
         cx.notify();
         Ok(())
     }
 
+    /// The round button of Talk back: stops where it is, or goes on from there.
+    pub fn toggle(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        if self.read.playing() {
+            self.read.pause();
+            hook::record_event("read", "pause");
+            cx.notify();
+            return Ok(());
+        }
+        let request = match self.request(cx) {
+            Ok(request) => request,
+            Err(message) => return self.refuse(message, cx),
+        };
+        let same_text = |audio: &Audio| audio.request.text == request.text;
+        if !self.read.audio.as_ref().is_some_and(same_text) {
+            return self.play(cx);
+        }
+        let time = self.read.timeline();
+        let ended = self.read.job.is_none() && time.position >= time.made;
+        if ended && !self.audio_fits(&request) {
+            return self.play(cx);
+        }
+        self.error = None;
+        self.sample.clear();
+        self.editing = false;
+        self.reader.follow = true;
+        self.read.resume();
+        // Starts the voice anew when it changed in between.
+        self.go_on(cx);
+        hook::record_event("read", "go on");
+        self.tick(cx);
+        cx.notify();
+        Ok(())
+    }
+
+    /// Goes `by` milliseconds on, or back.
+    pub fn skip(&mut self, by: i64, cx: &mut Context<Self>) {
+        let position = self.read.timeline().position;
+        self.seek(position.saturating_add_signed(by), cx);
+    }
+
+    /// Goes to `ms`, as far as the speech is made.
+    pub fn seek(&mut self, ms: u64, cx: &mut Context<Self>) {
+        self.read.seek(ms);
+        self.reader.follow = true;
+        self.tick(cx);
+        cx.notify();
+    }
+
+    /// Reads from sentence `at` of the text on.
+    pub fn read_from(&mut self, at: usize, cx: &mut Context<Self>) {
+        let Some(audio) = &self.read.audio else {
+            return;
+        };
+        let Some(byte) = audio.pieces.sentences.get(at).map(|each| each.start) else {
+            return;
+        };
+        self.sample.clear();
+        self.read.play_from(byte);
+        self.go_on(cx);
+        self.tick(cx);
+        cx.notify();
+    }
+
+    /// Goes back from the read to the field of the text. The sound waits where it is.
+    pub fn edit(&mut self, cx: &mut Context<Self>) {
+        self.read.pause();
+        self.editing = true;
+        cx.notify();
+    }
+
+    /// Takes the text of the clipboard and plays it.
+    pub fn paste_and_play(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+            return self.refuse("There is no text to paste. Copy some first.".into(), cx);
+        };
+        self.set_text(&text, TextFormat::Plain, cx);
+        self.play(cx)
+    }
+
+    /// Whether every voice of the model shows.
+    pub fn all_voices(&self) -> bool {
+        self.all_voices
+    }
+
+    pub fn toggle_all_voices(&mut self, cx: &mut Context<Self>) {
+        self.all_voices = !self.all_voices;
+        cx.notify();
+    }
+
     /// Reads [`PREVIEW_TEXT`] with the voice and speed as they are set, or stops the Preview
     /// that plays. A Preview stays out of History.
     pub fn preview(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         if self.previewing() {
-            self.stop(cx);
+            self.stop_sample(cx);
             return Ok(());
         }
-        if let Some(why) = self.unavailable() {
+        self.play_sample(self.model(), self.spoken_voice(), cx)
+    }
+
+    /// Reads a sample with voice `id` of the chosen model, whatever voice is chosen, or stops the
+    /// sample that plays.
+    pub fn preview_voice(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        if self.previewed_voice() == Some(id) {
+            self.stop_sample(cx);
+            return Ok(());
+        }
+        self.play_sample(self.model(), id.to_owned(), cx)
+    }
+
+    fn play_sample(
+        &mut self,
+        model: VoiceModel,
+        voice: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if model == self.model()
+            && let Some(why) = self.unavailable()
+        {
             return self.refuse(why, cx);
         }
         self.error = None;
         // A NeuTTS voice reads every text as its own language.
-        let text = match self.model() {
-            VoiceModel::NeuTts => neutts::sample(&self.neutts_voice().language),
+        let text = match model {
+            VoiceModel::NeuTts => self
+                .known_neutts_voice(&voice)
+                .map_or(PREVIEW_TEXT, |voice| neutts::sample(&voice.language)),
             _ => PREVIEW_TEXT,
         };
         let request = Request {
-            model: self.model(),
+            model,
             text: text.to_owned(),
-            voice: Some(self.spoken_voice()),
+            voice: Some(voice),
             speed: self.speed(),
         };
         hook::record_event("read", "preview");
-        self.start(request, true, None, false, cx)
+        self.start(request, false, Begin::playing(), cx)
+    }
+
+    fn stop_sample(&mut self, cx: &mut Context<Self>) {
+        self.sample.clear();
+        hook::record_event("read", "stop");
+        cx.notify();
     }
 
     /// The voice a Preview reads with while it plays or is being made.
     pub fn previewed_voice(&self) -> Option<&str> {
-        let audio = self.audio.as_ref().filter(|_| self.previewing())?;
+        let audio = self.sample.audio.as_ref().filter(|_| self.previewing())?;
         audio.request.voice.as_deref()
     }
 
@@ -922,21 +1205,13 @@ impl ReadAloud {
     /// sample that plays.
     pub fn preview_own(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         if self.previewed_voice() == Some(id) {
-            self.stop(cx);
+            self.stop_sample(cx);
             return Ok(());
         }
-        let Some(voice) = self.own.iter().find(|voice| voice.id == id) else {
+        if !self.own.iter().any(|voice| voice.id == id) {
             return self.refuse("This voice is gone.".into(), cx);
-        };
-        let request = Request {
-            model: VoiceModel::NeuTts,
-            text: neutts::sample(&voice.reference.language).to_owned(),
-            voice: Some(id.to_owned()),
-            speed: self.speed(),
-        };
-        self.error = None;
-        hook::record_event("read", "preview");
-        self.start(request, true, None, false, cx)
+        }
+        self.play_sample(VoiceModel::NeuTts, id.to_owned(), cx)
     }
 
     /// Reads with voice `id` that the user made from now on.
@@ -959,18 +1234,12 @@ impl ReadAloud {
     /// Stops the sound and any speech still being made. Audio that is complete stays for the
     /// next Play or an export.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        match self.job.take() {
-            // The export goes on; only the sound stops.
-            Some(job) if job.export_to.is_some() => self.job = Some(Job { play: false, ..job }),
-            Some(job) => {
-                job.stop.store(true, Ordering::Relaxed);
-                self.audio = None;
-            }
-            None => {}
+        self.sample.clear();
+        // An export goes on; only the sound stops.
+        if self.read.job.is_some() && !self.exporting() {
+            self.read.clear();
         }
-        if let Some(audio) = &mut self.audio {
-            audio.player.pause();
-        }
+        self.read.pause();
         hook::record_event("read", "stop");
         cx.notify();
     }
@@ -1012,24 +1281,36 @@ impl ReadAloud {
     }
 
     fn export_to(&mut self, request: Request, path: PathBuf, cx: &mut Context<Self>) {
-        if self.audio_fits(&request) && self.audio.as_ref().is_some_and(|audio| audio.complete) {
-            self.write(path);
-            return;
-        }
-        match &mut self.job {
-            Some(job)
-                if self
-                    .audio
-                    .as_ref()
-                    .is_some_and(|audio| audio.request == request) =>
-            {
-                job.export_to = Some(path);
-            }
+        let whole = |audio: &Audio| audio.request == request && !audio.mixed;
+        if !self.read.audio.as_ref().is_some_and(whole) {
+            // The whole text in one voice. A read of the same text goes on where it is.
+            let begin = Begin {
+                play: self.read.playing(),
+                export_to: Some(path),
+                kept: None,
+                jump: self.place_in(&request),
+            };
+            // That read went in History when it ended.
+            let known = begin.jump.is_some()
+                && self.read.audio.as_ref().is_some_and(|audio| audio.complete);
             // A failure to start shows in the error line.
-            _ => {
-                let _ = self.start(request, false, Some(path), true, cx);
+            if self.start(request, true, begin, cx).is_ok()
+                && let Some(audio) = &mut self.read.audio
+            {
+                audio.in_history = known;
             }
+        } else if let Some(job) = &mut self.read.job {
+            job.export_to = Some(path);
+        } else {
+            self.write(path);
         }
+    }
+
+    /// The word the read of the same text is at.
+    fn place_in(&self, request: &Request) -> Option<usize> {
+        let audio = self.read.audio.as_ref()?;
+        let sentence = self.read.sentence()?;
+        (audio.request.text == request.text).then(|| audio.pieces.sentences[sentence].start)
     }
 
     fn refuse(&mut self, message: String, cx: &mut Context<Self>) -> Result<(), String> {
@@ -1041,9 +1322,8 @@ impl ReadAloud {
 
     /// The audio of `request` exists, complete or on its way.
     fn audio_fits(&self, request: &Request) -> bool {
-        self.audio
-            .as_ref()
-            .is_some_and(|audio| audio.keep && &audio.request == request)
+        let audio = self.read.audio.as_ref();
+        audio.is_some_and(|audio| &audio.request == request)
     }
 
     /// What Play or Export would speak now.
@@ -1061,20 +1341,27 @@ impl ReadAloud {
         })
     }
 
-    /// Starts a new synthesis; the old one stops. `keep` puts the read in History once it is
-    /// spoken to the end.
+    /// Starts a new synthesis; the old one stops. `keep` is for the text, which goes in History once
+    /// it is spoken to the end. Anything else is a sample of a voice.
     fn start(
         &mut self,
         request: Request,
-        play: bool,
-        export_to: Option<PathBuf>,
         keep: bool,
+        begin: Begin,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if let Some(old) = self.job.take() {
-            old.stop.store(true, Ordering::Relaxed);
+        self.sample.clear();
+        if keep {
+            self.read.halt();
+        } else {
+            self.read.pause();
         }
-        let player = match Player::from_samples(SAMPLE_RATE, Vec::new()) {
+        let mixed = begin.kept.is_some();
+        let (kept, pieces, from) = match begin.kept {
+            Some(kept) => kept,
+            None => (Vec::new(), Pieces::of(&request.text), 0),
+        };
+        let player = match Player::from_samples(SAMPLE_RATE, kept) {
             Ok(player) if self.silent => player.silenced(),
             Ok(player) => player,
             Err(error) => return self.refuse(format!("The sound could not start: {error}"), cx),
@@ -1083,7 +1370,8 @@ impl ReadAloud {
         self.next_job += 1;
         let stop = Arc::new(AtomicBool::new(false));
         let engine = Arc::clone(self.engine(request.model));
-        let (text, voice, speed) = (request.text.clone(), request.voice.clone(), request.speed);
+        let text = request.text[from..].to_owned();
+        let (voice, speed) = (request.voice.clone(), request.speed);
         let (flag, events) = (Arc::clone(&stop), self.events.clone());
         let spawned = (self.spawn)(Box::new(move || {
             let synthesis = synthesize(engine, text, voice, speed);
@@ -1110,7 +1398,14 @@ impl ReadAloud {
         if let Err(error) = spawned {
             return self.refuse(format!("Read aloud could not start: {error}"), cx);
         }
-        hook::record_event("read", if play { "speak play" } else { "speak export" });
+        hook::record_event(
+            "read",
+            if begin.play {
+                "speak play"
+            } else {
+                "speak export"
+            },
+        );
         let (voice_name, language) = match request.voice.as_deref() {
             Some(id) if request.model == VoiceModel::NeuTts => {
                 let voice = self.known_neutts_voice(id);
@@ -1118,22 +1413,39 @@ impl ReadAloud {
             }
             voice => voice_facts(voice),
         };
-        self.audio = Some(Audio {
-            request,
-            player,
-            complete: false,
-            voice_name,
-            language,
-            keep,
-        });
-        self.job = Some(Job {
-            id,
-            stop,
-            done: 0,
-            total: 0,
-            play,
-            export_to,
-        });
+        let kept = pieces.spoken();
+        let deck = Deck {
+            audio: Some(Audio {
+                request,
+                player,
+                pieces,
+                complete: false,
+                voice_name,
+                language,
+                mixed,
+                in_history: false,
+            }),
+            job: Some(Job {
+                id,
+                stop,
+                done: kept,
+                total: 0,
+                kept,
+                play: begin.play,
+                jump: begin.jump,
+                export_to: begin.export_to,
+            }),
+        };
+        if keep {
+            self.editing = !begin.play && self.editing;
+            self.reader.follow |= !mixed;
+            self.read = deck;
+            // The sound goes on behind the part that is kept.
+            let end = self.read.timeline().made;
+            self.read.seek(end);
+        } else {
+            self.sample = deck;
+        }
         self.tick(cx);
         cx.notify();
         Ok(())
@@ -1150,7 +1462,7 @@ impl ReadAloud {
                 cx.background_executor().timer(PLAYING_TICK).await;
                 let going = this.update(cx, |me, cx| {
                     cx.notify();
-                    me.ticking = me.playing() || me.job.is_some();
+                    me.ticking = me.playing() || me.read.job.is_some();
                     me.ticking
                 });
                 if !matches!(going, Ok(true)) {
@@ -1185,11 +1497,15 @@ impl ReadAloud {
                 // The answer of a model that is no longer the chosen one says nothing.
                 if model == self.model() {
                     self.voices = Some(voices);
+                    self.voice_changed(cx);
                 }
             }
             ReadEvent::Speech { job, event } => {
-                if self.job.as_ref().is_some_and(|running| running.id == job) {
-                    self.speech(event, cx);
+                let runs = |deck: &Deck| deck.job.as_ref().is_some_and(|running| running.id == job);
+                if runs(&self.read) {
+                    self.speech(event, true, cx);
+                } else if runs(&self.sample) {
+                    self.speech(event, false, cx);
                 }
             }
             ReadEvent::Exported { path, result } => self.exported(&path, result),
@@ -1198,45 +1514,39 @@ impl ReadAloud {
         cx.notify();
     }
 
-    fn speech(&mut self, event: SpeechEvent, cx: &mut Context<Self>) {
-        let (Some(job), Some(audio)) = (&mut self.job, &mut self.audio) else {
-            return;
+    /// Takes what a synthesis says: of the text of the page with `keep`, else of a sample.
+    fn speech(&mut self, event: SpeechEvent, keep: bool, cx: &mut Context<Self>) {
+        let deck = if keep {
+            &mut self.read
+        } else {
+            &mut self.sample
         };
         match event {
             SpeechEvent::Audio {
                 samples,
                 done,
                 total,
-            } => {
-                audio.player.append(&samples);
-                (job.done, job.total) = (done, total);
-                if job.play && !audio.player.is_playing() {
-                    audio.player.play();
-                }
-            }
+            } => deck.append(&samples, done, total),
             SpeechEvent::Done => {
-                audio.complete = true;
                 hook::record_event("read", "spoken");
-                let export = job.export_to.take();
-                let keep = audio.keep;
-                self.job = None;
-                if let Some(path) = export {
+                let job = deck.job.take();
+                if let Some(audio) = &mut deck.audio {
+                    audio.complete = true;
+                }
+                if !keep {
+                    return;
+                }
+                if let Some(path) = job.and_then(|job| job.export_to) {
                     self.write(path);
                 }
-                if keep {
-                    self.keep_in_history(cx);
-                }
+                self.keep_in_history(cx);
             }
-            SpeechEvent::Cancelled => {
-                self.job = None;
-                self.audio = None;
-            }
+            SpeechEvent::Cancelled => deck.clear(),
             SpeechEvent::Failed(error) => {
                 log::warn!("{error}");
                 let message = message_of(&error);
+                deck.clear();
                 self.error = Some(message.clone());
-                self.job = None;
-                self.audio = None;
                 hook::record_event("read", &format!("failed {}", error.code));
                 cx.emit(ReadFailed(message));
             }
@@ -1246,10 +1556,10 @@ impl ReadAloud {
     /// Puts the read in History: the text, the engine, the voice, and the audio while the
     /// retention setting keeps the audio of a finished dictation.
     fn keep_in_history(&mut self, cx: &mut Context<Self>) {
-        let Some(audio) = &self.audio else {
+        let Some(audio) = &self.read.audio else {
             return;
         };
-        if audio.player.duration_ms() == 0 {
+        if audio.player.duration_ms() == 0 || audio.in_history {
             return;
         }
         let storage = &self.storage;
@@ -1315,7 +1625,7 @@ impl ReadAloud {
     /// Writes the audio to `path` on a thread of its own. The status row says what happened
     /// once the file is done.
     fn write(&mut self, path: PathBuf) {
-        let Some(audio) = &self.audio else {
+        let Some(audio) = &self.read.audio else {
             return;
         };
         let (rate, samples) = audio.player.samples();
@@ -1351,6 +1661,7 @@ impl ReadAloud {
     }
 
     pub fn state_json(&self, cx: &App) -> Value {
+        let audio = self.sample.audio.as_ref().or(self.read.audio.as_ref());
         let (voice, voice_name, voices): (String, String, Vec<Value>) = match self.model() {
             VoiceModel::Phonon => (
                 self.phonon_voice().id.to_owned(),
@@ -1408,8 +1719,13 @@ impl ReadAloud {
             "exporting": self.exporting(),
             "choosing": self.choosing,
             "progress": self.progress().map(|(done, total)| json!({"done": done, "total": total})),
-            "audio_ms": self.audio.as_ref().map(|audio| audio.player.duration_ms()),
-            "complete": self.audio.as_ref().is_some_and(|audio| audio.complete),
+            "audio_ms": audio.map(|audio| audio.player.duration_ms()),
+            "complete": audio.is_some_and(|audio| audio.complete),
+            "reading": self.reading(),
+            "editing": !self.shows_read(),
+            "position_ms": self.timeline().position,
+            "total_ms": self.timeline().total,
+            "sentence": self.read.sentence(),
             "error": self.error,
             "info": self.info,
         })
