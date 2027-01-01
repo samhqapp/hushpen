@@ -5,7 +5,7 @@ import UIKit
 struct HushpenKeyboardTestHostApp: App {
     var body: some Scene {
         WindowGroup {
-            if let look = ProcessInfo.processInfo.environment["PASTE_PAGE"] { PastePage(look: look).ignoresSafeArea() }
+            if ProcessInfo.processInfo.arguments.contains("paste") { PastePage().ignoresSafeArea() }
             else if let text = ProcessInfo.processInfo.environment["EDITOR_TEXT"] { SelectedTextPage(text: text) }
             else if ProcessInfo.processInfo.arguments.contains("selection") { SelectionPage() } else { PlaceholderEditor() }
         }
