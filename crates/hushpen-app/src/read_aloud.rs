@@ -1472,8 +1472,10 @@ impl ReadAloud {
             self.reader.follow |= !mixed;
             self.read = deck;
             // The sound goes on behind the part that is kept.
-            let end = self.read.timeline().made;
-            self.read.seek(end);
+            // Only the player moves: `Deck::seek` forgets the word the job goes to.
+            if let Some(audio) = &mut self.read.audio {
+                audio.player.seek_ms(audio.player.duration_ms());
+            }
         } else {
             self.sample = deck;
         }

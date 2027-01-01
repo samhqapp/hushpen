@@ -948,12 +948,12 @@ fn tick(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// Reads [`TWO_PARTS`], stops in its second sentence, and puts other text on the page. Returns the place.
+/// Reads [`TWO_PARTS`], stops where its second sentence starts, and puts other text on the page. Returns the place.
 fn stop_on_the_way(cx: &mut VisualTestContext, fixture: &Fixture) -> u64 {
     type_text(cx, fixture, TWO_PARTS);
     fixture.read.update(cx, |read, cx| read.play(cx)).unwrap();
     run_all(cx, fixture);
-    let at = state(cx, fixture)["audio_ms"].as_u64().unwrap() * 3 / 4;
+    let at = state(cx, fixture)["audio_ms"].as_u64().unwrap() / 2;
     fixture.read.update(cx, |read, cx| {
         read.seek(at, cx);
         read.edit(cx);
@@ -977,7 +977,7 @@ fn an_earlier_text_goes_on_where_it_stopped_with_the_sound_it_has(cx: &mut TestA
     assert_eq!(listed.len(), 1);
     assert!(listed[0].title.starts_with("One short line"));
     assert!(listed[0].detail.ends_with(" left, Heart"), "{listed:?}");
-    assert!((0.7..0.8).contains(&listed[0].heard), "{listed:?}");
+    assert!((0.4..0.6).contains(&listed[0].heard), "{listed:?}");
     assert!(listed[0].has_audio);
 
     let spoken = fixture.kokoro.spoken_voices().len();
@@ -997,7 +997,7 @@ fn an_earlier_text_goes_on_where_it_stopped_with_the_sound_it_has(cx: &mut TestA
 #[gpui_kit::test]
 fn an_earlier_text_without_its_sound_is_spoken_anew_to_its_place(cx: &mut TestAppContext) {
     let (fixture, cx) = open(cx);
-    stop_on_the_way(cx, &fixture);
+    let at = stop_on_the_way(cx, &fixture);
     let row = rows(&fixture).remove(0);
     let root = fixture.storage.data.root();
     std::fs::remove_file(root.join(row.audio_path.unwrap())).unwrap();
@@ -1008,7 +1008,8 @@ fn an_earlier_text_without_its_sound_is_spoken_anew_to_its_place(cx: &mut TestAp
     run_all(cx, &fixture);
     let now = state(cx, &fixture);
     assert_eq!(now["playing"], true, "{now}");
-    assert!(now["position_ms"].as_u64().unwrap() > 0, "{now}");
+    let position = now["position_ms"].as_u64().unwrap();
+    assert!(position.abs_diff(at) <= 2, "{position} for {at}");
     assert_eq!(rows(&fixture).len(), 1, "History keeps one row of it");
 }
 
