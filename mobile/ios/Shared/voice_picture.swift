@@ -142,10 +142,10 @@ struct VoiceMotion {
     /// Three filled waves around the middle line that swell with the voice.
     private func liquid(_ context: CGContext, _ size: CGSize) {
         let loud = 0.1 + 0.9 * level, points = Self.points(size.width), middle = size.height / 2
-        // The faint ones stay tall, so the picture fills its room, and the strong one has deep valleys.
+        // All three reach as high as the running bars do, and the strong one has deep valleys.
         wave(0, ink: 0.28, waves: 1.5, speed: 1, tall: 1, calm: 0.7)
-        wave(1, ink: 0.34, waves: 2.1, speed: -1.4, tall: 0.78, calm: 0.7)
-        wave(2, ink: 0.95, waves: 2.6, speed: 1.9, tall: 0.5, calm: 0.55)
+        wave(1, ink: 0.34, waves: 2.1, speed: -1.4, tall: 0.94, calm: 0.7)
+        wave(2, ink: 0.95, waves: 2.6, speed: 1.9, tall: 1, calm: 0.55)
 
         func wave(_ layer: CGFloat, ink: CGFloat, waves: CGFloat, speed: CGFloat, tall: CGFloat, calm: CGFloat) {
             context.beginPath()
@@ -153,7 +153,7 @@ struct VoiceMotion {
                 let above = index <= points
                 let u = CGFloat(above ? index : points * 2 + 1 - index) / CGFloat(points)
                 let swing = calm + (1 - calm) * sin(u * 2 * .pi * waves - time * speed * 3 + layer)
-                let reach = 1 + (middle - 1) * tall * loud * pow(max(sin(.pi * u), 0), 1.6) * swing
+                let reach = 1 + (middle - 1) * tall * loud * pow(max(sin(.pi * u), 0), 0.6) * swing
                 let point = CGPoint(x: u * size.width, y: above ? middle - reach : middle + reach)
                 if index == 0 { context.move(to: point) } else { context.addLine(to: point) }
             }

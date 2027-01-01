@@ -149,7 +149,7 @@ internal class VoiceMotion {
                 val above = index <= points
                 val u = (if (above) index else points * 2 + 1 - index) / points.toFloat()
                 val swing = LiquidCalm[layer] + (1 - LiquidCalm[layer]) * sin(u * TURN * LiquidWaves[layer] - time * LiquidSpeeds[layer] * 3 + layer)
-                val reach = line + (middle - line) * Sizes[1][layer] * loud * sin(HALF * u).coerceAtLeast(0f).pow(1.6f) * swing
+                val reach = line + (middle - line) * Sizes[1][layer] * loud * sin(HALF * u).coerceAtLeast(0f).pow(.6f) * swing
                 val y = if (above) middle - reach else middle + reach
                 if (index == 0) path.moveTo(u * size.width, y) else path.lineTo(u * size.width, y)
             }
@@ -203,7 +203,7 @@ internal class VoiceMotion {
         const val RUNNING = 30
         const val TURN = (2 * PI).toFloat()
         const val HALF = PI.toFloat()
-        val Sizes = arrayOf(floatArrayOf(1f, .74f, .46f), floatArrayOf(1f, .78f, .5f))
+        val Sizes = arrayOf(floatArrayOf(1f, .74f, .46f), floatArrayOf(1f, .94f, 1f))
         val WaveInks = floatArrayOf(.1f, .13f, .2f)
         val Waves = floatArrayOf(1.1f, 1.7f, 2.3f)
         val WaveSpeeds = floatArrayOf(1f, -1.3f, 1.8f)
@@ -211,7 +211,7 @@ internal class VoiceMotion {
         val LiquidWaves = floatArrayOf(1.5f, 2.1f, 2.6f)
         val LiquidSpeeds = floatArrayOf(1f, -1.4f, 1.9f)
 
-        /** The faint ones stay tall, so the picture fills its room, and the strong one has deep valleys. */
+        /** All three reach as high as the running bars do, and the strong one has deep valleys. */
         val LiquidCalm = floatArrayOf(.7f, .7f, .55f)
     }
 }
