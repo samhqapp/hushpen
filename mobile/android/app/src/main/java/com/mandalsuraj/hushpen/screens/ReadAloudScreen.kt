@@ -62,7 +62,7 @@ fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, bef
     LaunchedEffect(Unit) { work.run { repository.loadVoices() } }
     // An extra can bring voices too, and a voice of the person can go.
     LaunchedEffect(prefs.model, parts) { work.run { voices = repository.voiceChoices(prefs.model) } }
-    DisposableEffect(Unit) { onDispose { repository.stopSpeaking() } }
+    DisposableEffect(Unit) { onDispose { reading.end(repository::stopSpeaking) } }
     fun save(next: ReadAloudPrefs) = work.run { repository.setReadAloud(next) }
     // After a download or a delete, a voice model that is on the phone is in use without another tap.
     LaunchedEffect(models) {
@@ -135,14 +135,17 @@ internal class ReadingAloud {
 
     /** Starts to read, or stops. A stop cancels the job too: it may not have reached the voice yet, where [stop] cannot end it. */
     fun toggle(stop: () -> Unit, start: () -> Job) {
-        job?.let {
-            it.cancel()
-            return stop()
-        }
+        if (speaking) return end(stop)
         val started = start()
         job = started
         // Runs also for a job that is cancelled before its first line.
         started.invokeOnCompletion { job = null }
+    }
+
+    /** Ends what reads or is about to, also when the page closes. */
+    fun end(stop: () -> Unit) {
+        job?.cancel()
+        stop()
     }
 }
 

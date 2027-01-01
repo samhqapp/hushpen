@@ -30,4 +30,16 @@ class ReadingAloudTest {
         assertEquals(1, played)
         assertFalse(reading.speaking)
     }
+
+    @Test fun leavingThePageBeforeTheVoiceStartsEndsIt() = runTest {
+        val reading = ReadingAloud()
+        var played = 0
+        var stops = 0
+        reading.toggle(stop = { stops++ }) { launch { played++ } }
+        reading.end { stops++ }
+        runCurrent()
+        assertEquals(0, played)
+        assertEquals(1, stops)
+        assertFalse(reading.speaking)
+    }
 }
