@@ -2247,6 +2247,7 @@ bool place_boundaries(const std::vector<double>& start_s, const std::vector<doub
 struct word_time {
     std::string word;
     double t0, t1;
+    bool whole_chunk = false;
 };
 
 // Word times (seconds, relative to the chunk) for one chunk's transcript.
@@ -2647,6 +2648,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
             if (!t.empty())
                 texts.push_back(t);
             if (want_words && !t.empty()) {
+                const auto before = words.size();
                 std::vector<word_time> cw;
                 std::string err;
                 if (align_words(c, t, lang, st.mel.data(), st.T, st.h_ctc, st.h_wb, st.T_enc,
@@ -2656,6 +2658,9 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
                 } else {
                     align_error += (align_error.empty() ? "" : " ") + err;
                 }
+                // Empty labels can also produce a successful alignment without words.
+                if (words.size() == before)
+                    words.push_back({t, offset_s, offset_s + st.T * (double)hp.hop / hp.sample_rate, true});
             }
             if (bench) {
                 fprintf(stderr,
@@ -2691,6 +2696,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
         text += (i ? sep : "") + texts[i];
     auto* r = (cohere_v2_result*)calloc(1, sizeof(cohere_v2_result));
     r->text = strdup(text.c_str());
+    r->compact = sep.empty();
     snprintf(r->language, sizeof(r->language), "%s", (language && *language) ? language : "auto");
     r->n_tokens = (int)all_ids.size();
     r->tokens = dup_vec(all_ids);
@@ -2700,6 +2706,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
         r->words = (cohere_v2_word*)calloc(std::max<size_t>(1, words.size()), sizeof(cohere_v2_word));
         for (size_t i = 0; i < words.size(); i++) {
             r->words[i].text = strdup(words[i].word.c_str());
+            r->words[i].whole_chunk = words[i].whole_chunk;
             // whole 10 ms frames: rounding only removes float noise
             r->words[i].t0 = (float)(std::round(words[i].t0 * 100.0) / 100.0);
             r->words[i].t1 = (float)(std::round(words[i].t1 * 100.0) / 100.0);

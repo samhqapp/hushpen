@@ -47,7 +47,11 @@ impl Session for FakeSession {
         self.jobs_run += 1;
         let prefix = job.system.len() as u32;
         Ok(JobOutput {
-            text: job.user.to_uppercase(),
+            text: if job.user == "limit?" {
+                format!("{:?}", job.longest_reply)
+            } else {
+                job.user.to_uppercase()
+            },
             stats: JobStats {
                 prompt_tokens: prefix + job.user.len() as u32,
                 reused_tokens: if self.jobs_run > 1 { prefix } else { 0 },
@@ -167,6 +171,7 @@ impl Worker {
             system: "System.".into(),
             user: user.into(),
             max_tokens: 64,
+            limit_reply: true,
         });
     }
 
@@ -259,6 +264,29 @@ fn load_then_cleanup_gives_a_result_with_counts_and_times() {
             assert_eq!(stats.load_ms, 0, "the model was warm");
         }
         other => panic!("expected a result, got {other:?}"),
+    }
+    assert_eq!(worker.finish(), 0);
+}
+
+#[test]
+fn only_a_cleanup_that_asks_for_it_gets_a_reply_limit() {
+    let mut worker = Worker::start(0);
+    worker.load("Qwen3.5-2B-Q4_K_M.gguf");
+    for (job, limit_reply) in [(1, true), (2, false)] {
+        worker.send(&LlmRequest::Cleanup {
+            job,
+            system: String::new(),
+            user: "limit?".into(),
+            max_tokens: 8,
+            limit_reply,
+        });
+    }
+    // One and a half times the six characters, plus forty.
+    for limit in ["Some(49)", "None"] {
+        match worker.next() {
+            LlmEvent::Result { text, .. } => assert_eq!(text, limit),
+            other => panic!("expected a result, got {other:?}"),
+        }
     }
     assert_eq!(worker.finish(), 0);
 }

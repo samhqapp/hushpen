@@ -160,7 +160,8 @@ pub fn render(
         for (index, row) in models.all_rows().iter().enumerate() {
             // A server holds speech and cleanup models, never voices.
             if (remote.is_some() && models.remote_state(row).is_none())
-                || !search::matches(row, &query)
+                || (!query.trim().is_empty()
+                    && !search::matches(row, &query, models.display_bytes(row)))
             {
                 continue;
             }
@@ -516,7 +517,7 @@ pub fn speech_rows(palette: Palette, models: &Entity<Models>, cx: &App) -> Vec<A
         rows.iter()
             .enumerate()
             .filter(|(_, row)| models.listed(row))
-            .map(|(offset, row)| local_view(start + offset, row, &default))
+            .map(|(offset, row)| local_view(start + offset, row, &default, models.local_bytes(row)))
             .collect()
     };
     views
@@ -606,7 +607,7 @@ pub fn search_field(models: &Entity<Models>, cx: &App) -> Option<impl IntoElemen
 
 /// The row as `models` shows it: on this computer, or on the picked server.
 fn row_view(index: usize, row: &Row, default: &str, models: &Models) -> RowView {
-    let mut view = local_view(index, row, default);
+    let mut view = local_view(index, row, default, models.display_bytes(row));
     if let Some((state, busy)) = models.remote_state(row) {
         view.state = state;
         view.busy = busy;
@@ -627,7 +628,7 @@ fn row_view(index: usize, row: &Row, default: &str, models: &Models) -> RowView 
     view
 }
 
-fn local_view(index: usize, row: &Row, default: &str) -> RowView {
+fn local_view(index: usize, row: &Row, default: &str, bytes: u64) -> RowView {
     let detail = match (&row.entry.info, row.state) {
         (_, ModelState::Failed) => super::failure_text(&row.entry),
         (Some(info), _) => info.description.clone(),
@@ -640,7 +641,7 @@ fn local_view(index: usize, row: &Row, default: &str) -> RowView {
         kind: row.entry.kind,
         name: row.entry.name.clone(),
         detail,
-        bytes: row.entry.bytes(),
+        bytes,
         new: row.entry.new,
         state: row.state,
         updating: row.updating,

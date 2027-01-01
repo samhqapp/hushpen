@@ -715,6 +715,7 @@ impl Worker {
                 eprintln!("engine: no file watch, live audio is read every 10 ms: {error}")
             });
             let mut source = Recording {
+                microphone_tick: engine.microphone_tick(),
                 reader,
                 capture: closed,
                 watched: watcher.is_ok(),
@@ -795,6 +796,7 @@ impl Worker {
 
 /// Reaching the current end of a recording means wait until the writer closes it.
 struct Recording<'a> {
+    microphone_tick: Option<Box<dyn FnMut()>>,
     reader: hushpen_audio::session::SessionReader,
     capture: &'a Capture,
     watched: bool,
@@ -823,6 +825,9 @@ impl crate::asr::PcmSource for Recording<'_> {
                         text: e.to_string(),
                     })?;
             if count != 0 {
+                if !closed && let Some(tick) = &mut self.microphone_tick {
+                    tick();
+                }
                 self.samples += count as u64;
                 out.extend_from_slice(&self.chunk);
                 return Ok(true);
@@ -898,6 +903,7 @@ mod tests {
     /// models were alive at once.
     #[derive(Default)]
     struct Counts {
+        ticks: AtomicUsize,
         loads: AtomicUsize,
         page_ins: AtomicUsize,
         page_outs: AtomicUsize,
@@ -918,6 +924,13 @@ mod tests {
     }
 
     impl AsrEngine for Fake {
+        fn microphone_tick(&self) -> Option<Box<dyn FnMut()>> {
+            let counts = Arc::clone(&self.counts);
+            Some(Box::new(move || {
+                counts.ticks.fetch_add(1, Ordering::SeqCst);
+            }))
+        }
+
         fn gpu_in_use(&self) -> bool {
             false
         }
@@ -1189,6 +1202,7 @@ mod tests {
         writer.write(&[0.25; 16000]).unwrap();
         let first = session.next();
         assert!(matches!(first, Event::Partial { job: 1, .. }), "{first:?}");
+        assert!(session.counts.ticks.load(Ordering::SeqCst) > 0);
         writer.write(&[0.25; 160]).unwrap();
         writer.finalize().unwrap();
         session.send(&Request::FinishLive { job: 1 });
@@ -1259,6 +1273,7 @@ mod tests {
                     (1, "1600 samples", "en")
                 );
                 assert_eq!(audio_ms, 100);
+                assert_eq!(session.counts.ticks.load(Ordering::SeqCst), 0);
             }
             other => panic!("expected a result, got {other:?}"),
         }

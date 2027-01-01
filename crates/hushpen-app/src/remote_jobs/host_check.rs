@@ -121,6 +121,7 @@ fn paired_live_and_shared_inference() {
             system: prompt.clone(),
             user: done.text.clone(),
             max_tokens: 128,
+            limit_reply: false,
         })
         .wait_timeout(JOB_TIMEOUT)
         .unwrap();
