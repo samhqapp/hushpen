@@ -328,7 +328,9 @@ impl Worker {
                     continue;
                 }
             };
-            match self.session(&spec, first_job, work, &mut remembered) {
+            let result = self.session(&spec, first_job, work, &mut remembered);
+            hushpen_core::memory::release_unused();
+            match result {
                 Ok(SessionEnd::Quit) => return,
                 Ok(SessionEnd::Reload(spec)) => next = Some(Work::Load(spec)),
                 Ok(SessionEnd::Unload(reason)) => {
@@ -425,6 +427,8 @@ impl Worker {
                             let again = remembered.clone().unwrap_or_else(|| spec.clone());
                             return SessionEnd::Reload(again);
                         }
+                        drop(job_spec);
+                        hushpen_core::memory::release_unused();
                         load_ms = 0;
                     }
                     Work::Load(new) if new.same_model(spec) => {
