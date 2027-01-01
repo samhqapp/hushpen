@@ -123,7 +123,8 @@ pub fn sounds(page: &Page, cx: &mut App) -> AnyElement {
 }
 
 pub fn mute_output(page: &Page, cx: &mut App) -> AnyElement {
-    let available = hushpen_audio::output_mute::available();
+    // A picture test shows one text, so the saved pictures do not depend on the machine's tools.
+    let available = cfg!(feature = "pixel-tests") || hushpen_audio::output_mute::available();
     let detail = if available {
         "Comes back when you finish"
     } else {
