@@ -457,7 +457,7 @@ pub fn sheet(history: &Entity<History>, window: &mut Window, cx: &mut App) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hushpen_store::history::{Facts, MicKind, Place};
+    use hushpen_store::history::{Facts, MicKind, Place, ReadPlace};
 
     const MARK: &str = "ZORVANTA";
 
@@ -512,6 +512,11 @@ mod tests {
                 in_memory: Some(false),
                 load_ms: Some(840),
                 microphone: Some(MicKind::Usb),
+                read: Some(ReadPlace {
+                    name: mark(),
+                    voice: mark(),
+                    ..ReadPlace::default()
+                }),
             }),
         }
     }

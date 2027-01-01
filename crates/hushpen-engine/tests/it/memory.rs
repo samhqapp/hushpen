@@ -52,6 +52,49 @@ fn mb(bytes: u64) -> u64 {
     bytes.div_ceil(1 << 20)
 }
 
+/// HUSHPEN_MEM_MODEL=/path/to/en-ru-uk.tzf.gz cargo test --release -p hushpen-engine
+/// --features heavy --test it memory::tinyasr_peak -- --ignored --exact --nocapture
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "needs the TinyASR English pack and macOS footprint"]
+fn tinyasr_peak() {
+    // M4 Pro, release worker, cold load plus the bundled five-second clip.
+    const BASELINE: u64 = 100_000_000;
+    let model =
+        PathBuf::from(std::env::var_os("HUSHPEN_MEM_MODEL").expect("set HUSHPEN_MEM_MODEL"));
+    let started = start_client(Timing::default());
+    let client = started.client;
+    let pid = client.status().pid.expect("engine pid");
+    let loaded = client
+        .load_model(LoadSpec {
+            path: model,
+            gpu: true,
+            threads: 4,
+            idle: Idle::KEEP,
+            keep: false,
+        })
+        .wait()
+        .expect("load en-ru-uk.tzf.gz");
+    assert_eq!(loaded.model, "tinyasr-en");
+    assert!(!loaded.gpu);
+    let outcome = client
+        .transcribe(TranscribeSpec {
+            wav_path: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/speech-short.wav"),
+            language: None,
+            prompt: None,
+        })
+        .wait();
+    assert!(matches!(outcome, JobOutcome::Done(done) if !done.text.is_empty()));
+    assert_eq!(client.status().pid, Some(pid), "the engine restarted");
+    let (_, peak) = footprint(pid);
+    client.shutdown();
+    println!("TinyASR peak {peak} bytes");
+    assert!(
+        peak > 0 && peak <= BASELINE * 115 / 100,
+        "TinyASR peak {peak} bytes exceeds the 15% allowance or is missing. Check the worker with vmmap and heap."
+    );
+}
+
 fn transcribe(client: &EngineClient, wav: &Path) -> f64 {
     let spec = TranscribeSpec {
         wav_path: wav.to_path_buf(),

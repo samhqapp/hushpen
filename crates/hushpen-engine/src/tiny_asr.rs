@@ -11,6 +11,7 @@ use crate::asr::{
 use crate::windows::{self, Windows};
 use flate2::read::GzDecoder;
 use hushpen_core::language;
+use std::cell::OnceCell;
 use std::io::Read;
 use std::path::Path;
 use tinyasr::{DEFAULT_BEAM, Files, Models, Transcription, lid};
@@ -44,8 +45,8 @@ pub(crate) struct TinyAsr {
     models: Models,
     /// Hushpen's code of each language of the pack, with the code the pack gives it.
     languages: Vec<(String, String)>,
-    /// `None` for a pack of one language.
-    detector: Option<lid::Model>,
+    /// Fixed-language requests and single-language packs never need this.
+    detector: OnceCell<Result<lid::Model, EngineError>>,
 }
 
 impl TinyAsr {
@@ -53,34 +54,29 @@ impl TinyAsr {
         if let Some(feature) = crate::cpu::missing_cpu_feature() {
             return Err(EngineError::UnsupportedCpu(feature));
         }
-        let failed = |error: &str| EngineError::LoadFailed(error.to_owned());
         let file = std::fs::File::open(path)
             .map_err(|error| EngineError::LoadFailed(error.to_string()))?;
-        let asr = unpack(file)?;
-        let vad = unpack(DETECTOR)?;
-        let mut models = Models::load(Files {
-            asr: &asr,
-            vad: &vad,
-        })
-        .map_err(failed)?;
-        drop(asr);
+        let mut models = load_models(file)?;
         let threads = options.threads.clamp(1, MAX_THREADS);
         models.set_threads(threads);
         let languages = languages(&models.langs());
-        let detector = if languages.len() > 1 {
-            let mut detector =
-                lid::Model::from_bytes(&unpack(LANGUAGE_DETECTOR)?).map_err(failed)?;
-            detector.set_vad(&vad).map_err(failed)?;
-            detector.set_threads(threads);
-            Some(detector)
-        } else {
-            None
-        };
         Ok(Self {
             models,
             languages,
-            detector,
+            detector: OnceCell::new(),
         })
+    }
+
+    fn detector(&self) -> Result<&lid::Model, EngineError> {
+        self.detector
+            .get_or_init(|| {
+                let mut detector = lid::Model::from_bytes(&unpack(LANGUAGE_DETECTOR)?)
+                    .map_err(|error| EngineError::LoadFailed(error.to_owned()))?;
+                detector.share_resources(&self.models);
+                Ok(detector)
+            })
+            .as_ref()
+            .map_err(Clone::clone)
     }
 
     /// The language to recognize `pcm` in, as Hushpen's code and the pack's. `None`: no speech.
@@ -97,9 +93,10 @@ impl TinyAsr {
                     .ok_or_else(|| EngineError::BadLanguage(setting.to_owned()));
             }
         };
-        let Some(detector) = &self.detector else {
+        if self.languages.len() == 1 {
             return Ok(self.languages.first());
-        };
+        }
+        let detector = self.detector()?;
         let among = |candidates: &[&str]| {
             let (heard, sure) = detector.detect(pcm, candidates)?;
             let entry = self.languages.iter().find(|(_, own)| *own == heard)?;
@@ -130,6 +127,8 @@ impl TinyAsr {
         let mut job = Transcription::new(&self.models, language, DEFAULT_BEAM)
             .map_err(EngineError::Failed)?;
         job.push(&[0.0; (LEAD_SECONDS * 16_000.0) as usize]);
+        // A complete 120 s window preserves the leading silence and the
+        // end-of-turn context across sentence boundaries.
         job.push(pcm);
         job.finish();
         let mut words = Vec::new();
@@ -174,11 +173,12 @@ impl AsrEngine for TinyAsr {
         let mut input = Windows::new(source);
         let mut segments = windows::Join::default();
         let mut spoken: Option<&str> = None;
+        let mut leveler = crate::vad::Leveler::default();
         while let Some((window, pcm)) = input.next(cancel)? {
-            let pcm = crate::vad::even_level(pcm);
-            if let Some((code, own)) = self.choose(&pcm, setting)? {
+            let pcm = leveler.apply(pcm);
+            if let Some((code, own)) = self.choose(pcm, setting)? {
                 spoken.get_or_insert(code);
-                segments.add(&window, self.recognize(&pcm, own, cancel)?);
+                segments.add(&window, self.recognize(pcm, own, cancel)?);
             }
             let last = window.keep_to == usize::MAX;
             progress(if last { 1.0 } else { input.fraction_read() });
@@ -202,18 +202,41 @@ fn milliseconds(seconds: f32) -> u64 {
     (seconds.max(0.0) * 1000.0).round() as u64
 }
 
+fn load_models(file: std::fs::File) -> Result<Models, EngineError> {
+    // The pack is gzip. Inflate directly into a demand-paged mapping on
+    // macOS so dropping it releases the unpacked bytes after packing.
+    #[cfg(target_os = "macos")]
+    let mut mapping = memmap2::MmapMut::map_anon(MAX_UNPACKED as usize + 1)
+        .map_err(|e| EngineError::LoadFailed(e.to_string()))?;
+    #[cfg(target_os = "macos")]
+    let asr = {
+        let n = inflate(file, &mut &mut mapping[..])?;
+        &mapping[..n]
+    };
+    #[cfg(not(target_os = "macos"))]
+    let asr = &unpack(file)?;
+    Models::load(Files {
+        asr,
+        vad: &unpack(DETECTOR)?,
+    })
+    .map_err(|error| EngineError::LoadFailed(error.to_owned()))
+}
+
 fn unpack(input: impl Read) -> Result<Vec<u8>, EngineError> {
     let mut bytes = Vec::new();
-    GzDecoder::new(input)
-        .take(MAX_UNPACKED + 1)
-        .read_to_end(&mut bytes)
+    inflate(input, &mut bytes)?;
+    Ok(bytes)
+}
+
+fn inflate(input: impl Read, output: &mut impl std::io::Write) -> Result<usize, EngineError> {
+    let n = std::io::copy(&mut GzDecoder::new(input).take(MAX_UNPACKED + 1), output)
         .map_err(|error| EngineError::LoadFailed(error.to_string()))?;
-    if bytes.len() as u64 > MAX_UNPACKED {
+    if n > MAX_UNPACKED {
         return Err(EngineError::LoadFailed(
             "the model file is too large".into(),
         ));
     }
-    Ok(bytes)
+    Ok(n as usize)
 }
 
 /// Pairs each language of a pack with Hushpen's code. A language with several spellings, such as
@@ -294,10 +317,11 @@ mod tests {
                     continue;
                 };
                 let base = |tag: &str| tag.split(['-', '_']).next().unwrap().to_lowercase();
-                if engine.detector.as_ref().is_some_and(|detector| {
+                if engine.languages.len() > 1 && {
+                    let detector = engine.detector().unwrap();
                     let heard = detector.languages();
                     !heard.iter().any(|heard| base(heard) == base(tag))
-                }) {
+                } {
                     problems.push(format!("{}: the detector does not know {tag}", entry.id));
                 }
             }

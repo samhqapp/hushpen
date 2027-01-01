@@ -39,7 +39,7 @@ use hushpen_core::meeting;
 use hushpen_core::onboarding::Step;
 use hushpen_core::permission::{Access, Preflight};
 use image::RgbaImage;
-use scenes::{FilesShot, Scene, SettingsShot, Shot};
+use scenes::{FilesShot, Scene, SettingsShot, Shot, TalkShot};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -321,7 +321,9 @@ fn selected_view(scene: Scene) -> Option<View> {
             Some(View::History)
         }
         Scene::CleanupProfile => Some(View::Settings),
+        Scene::Files(FilesShot::DragOver) | Scene::Talk(TalkShot::Drop) => None,
         Scene::Files(_) => Some(View::Manual),
+        Scene::Talk(_) => Some(View::TalkBack),
         Scene::Models
         | Scene::ModelsBottom
         | Scene::ModelsHead
@@ -429,6 +431,10 @@ fn least_scenes() -> Vec<Scene> {
         Scene::Settings(SettingsShot::Page(SettingsPage::General)),
         Scene::Models,
         Scene::History,
+        Scene::Talk(TalkShot::Empty),
+        Scene::Talk(TalkShot::Recent),
+        Scene::Talk(TalkShot::Reading),
+        Scene::Talk(TalkShot::NoModel),
     ]
 }
 
@@ -504,6 +510,38 @@ fn every_view_and_dialog_matches_its_approved_dark_baseline() {
 #[test]
 fn every_view_and_dialog_matches_its_approved_light_baseline() {
     check_scenes(&Scene::views(), Appearance::Light);
+}
+
+/// Talk back and Transcribe, in the normal and in the least window. Each appearance and each page is
+/// a test of its own, so they run side by side.
+fn check_talk_back(appearance: Appearance) {
+    check_scenes(&Scene::talk(), appearance);
+    check_least(
+        appearance,
+        vec![
+            Scene::Talk(TalkShot::Empty),
+            Scene::Talk(TalkShot::Recent),
+            Scene::Talk(TalkShot::Reading),
+            Scene::Talk(TalkShot::NoModel),
+        ],
+    );
+}
+
+#[test]
+fn talk_back_matches_its_approved_baselines_in_light() {
+    check_talk_back(Appearance::Light);
+}
+
+#[test]
+fn talk_back_matches_its_approved_baselines_in_dark() {
+    check_talk_back(Appearance::Dark);
+}
+
+#[test]
+fn transcribe_matches_its_approved_baselines() {
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        check_scenes(&FilesShot::ALL.map(Scene::Files), appearance);
+    }
 }
 
 #[test]

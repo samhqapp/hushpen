@@ -78,6 +78,7 @@ impl Controller {
             in_memory: ran.in_memory.filter(|_| !ran.remote_speech),
             load_ms,
             microphone: self.mic.read(cx).connection().map(kind_of),
+            read: None,
         }
     }
 }

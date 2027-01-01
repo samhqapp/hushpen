@@ -35,6 +35,10 @@ tinyasr.workspace = true
 whisper-rs.workspace = true
 whisper-rs-sys.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
+memmap2 = "=0.9.11"
+
 [target.'cfg(any(target_os = "macos", all(target_os = "ios", not(target_abi = "sim"))))'.dependencies]
 whisper-rs = { workspace = true, features = ["metal"] }
 
