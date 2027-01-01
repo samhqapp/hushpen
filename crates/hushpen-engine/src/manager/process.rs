@@ -61,7 +61,6 @@ impl Manager {
             stdin,
             spawned: now,
             start,
-            worked: false,
             ready: false,
             last_pong: now,
             next_ping: now,
@@ -107,8 +106,8 @@ impl Manager {
         self.publish();
         self.generation += 1;
         // A driver that passed the probe but fails a real model costs speed, not dictation.
-        self.cpu_only |=
-            restart == Restart::Backoff && running.start == Start::Picked && !running.worked;
+        let fallback = restart == Restart::Backoff && running.start == Start::Picked;
+        self.cpu_only |= fallback;
         let pid = running.child.as_ref().map_or(0, std::process::Child::id);
         let uptime = running.spawned.elapsed();
         if let Some(child) = running.child.as_mut() {
@@ -122,6 +121,21 @@ impl Manager {
                 .inflight
                 .get(&job)
                 .is_some_and(|inflight| inflight.cancel_deadline.is_some());
+            // The CPU child starts as Fixed, so even a second crash cannot loop.
+            if fallback
+                && self.gpu
+                && !cancelled
+                && let Some(active) = self.inflight.remove(&job)
+            {
+                self.pending.push_back(super::Pending {
+                    job,
+                    work: active.work,
+                    progress: active.progress,
+                    reply: active.reply,
+                    deadline: Instant::now() + self.timing.submit_wait,
+                });
+                continue;
+            }
             let outcome = if cancelled {
                 JobOutcome::Cancelled
             } else {
@@ -145,6 +159,7 @@ impl Manager {
             },
         );
         let delay = match restart {
+            Restart::Backoff if fallback => Duration::ZERO,
             Restart::Backoff => self.backoff.next_delay(uptime),
             Restart::Now => Duration::ZERO,
         };

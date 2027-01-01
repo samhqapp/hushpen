@@ -7,6 +7,9 @@ mod deadlines;
 mod events;
 mod process;
 
+#[cfg(test)]
+mod tests;
+
 use crate::backoff::Backoff;
 use crate::client::{
     Cmd, EngineState, Failure, JobOutcome, LoadSpec, Loaded, ProgressSink, Shared, Timing, Work,
@@ -64,8 +67,6 @@ struct Running {
     stdin: Box<dyn Write + Send>,
     spawned: Instant,
     start: crate::gpu_pick::Start,
-    /// It finished a job, so its device works.
-    worked: bool,
     ready: bool,
     last_pong: Instant,
     next_ping: Instant,
@@ -87,7 +88,8 @@ struct Pending {
 }
 
 struct Inflight {
-    partial: Option<crate::client::PartialSink>,
+    /// Keep the path and options so a failed GPU job can restart from the beginning.
+    work: Work,
     reply: Sender<JobOutcome>,
     progress: Option<ProgressSink>,
     sent: Instant,
@@ -122,7 +124,7 @@ struct Manager {
     model: Option<String>,
     gpu: bool,
     restarts: u32,
-    /// The GPU worker crashed before its first job: later ones run on the CPU.
+    /// A picked GPU failed. Stay on the CPU until the device changes.
     cpu_only: bool,
     /// Why the restart reload of `current` waits, until a load or an unload.
     held_back: Option<String>,

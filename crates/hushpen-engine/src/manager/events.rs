@@ -34,7 +34,7 @@ impl Manager {
             Event::Partial { job, text } => {
                 if let Some(inflight) = self.inflight.get(&job)
                     && inflight.cancel_deadline.is_none()
-                    && let Some(partial) = &inflight.partial
+                    && let super::Work::Live { partial, .. } = &inflight.work
                 {
                     partial(text);
                 }
@@ -108,6 +108,17 @@ impl Manager {
                 code,
                 params,
             } => {
+                if code == error::ENGINE_CRASHED
+                    && self.gpu
+                    && self.inflight.contains_key(&job)
+                    && self
+                        .running
+                        .as_ref()
+                        .is_some_and(|r| r.start == crate::gpu_pick::Start::Picked)
+                {
+                    self.down("GPU transcription failed", Restart::Backoff);
+                    return;
+                }
                 let failure = failure_from(code, &params);
                 self.finish(job, JobOutcome::Failed(failure), None);
             }
@@ -185,7 +196,7 @@ impl Manager {
             self.send_load(entry);
         }
         while let Some(pending) = self.pending.pop_front() {
-            self.send_job(pending.job, &pending.work, pending.progress, pending.reply);
+            self.send_job(pending.job, pending.work, pending.progress, pending.reply);
         }
         self.publish();
     }
@@ -214,9 +225,6 @@ impl Manager {
         let Some(inflight) = self.inflight.remove(&job) else {
             return;
         };
-        if let (Some(running), JobOutcome::Done(_)) = (self.running.as_mut(), &outcome) {
-            running.worked = true;
-        }
         // The user asked to stop this job, so a result that raced the cancel is dropped.
         let outcome =
             if inflight.cancel_deadline.is_some() && matches!(outcome, JobOutcome::Done(_)) {

@@ -59,7 +59,7 @@ impl Manager {
                 reply,
             } => {
                 if self.is_ready() {
-                    self.send_job(job, &work, progress, reply);
+                    self.send_job(job, work, progress, reply);
                 } else {
                     self.pending.push_back(Pending {
                         job,
@@ -83,11 +83,10 @@ impl Manager {
                     if let Work::Live { finished, .. } = &mut pending.work {
                         *finished = true;
                     }
-                } else if self
-                    .inflight
-                    .get(&job)
-                    .is_some_and(|job| job.partial.is_some())
+                } else if let Some(inflight) = self.inflight.get_mut(&job)
+                    && let Work::Live { finished, .. } = &mut inflight.work
                 {
+                    *finished = true;
                     self.write(&Request::FinishLive { job });
                 }
             }
@@ -183,12 +182,12 @@ impl Manager {
     pub(super) fn send_job(
         &mut self,
         job: u64,
-        work: &Work,
+        work: Work,
         progress: Option<ProgressSink>,
         reply: Sender<JobOutcome>,
     ) {
         if self.spec.is_remote()
-            && let Work::Live { spec, finished, .. } = work
+            && let Work::Live { spec, finished, .. } = &work
         {
             let upload = if self.remote_upload.is_some() || !self.shared.lock().remote_live {
                 Err(std::io::Error::other(
@@ -230,22 +229,7 @@ impl Manager {
                 || ("-".to_owned(), 0),
                 |load| (model_name(&load.path), load.threads),
             );
-        self.inflight.insert(
-            job,
-            Inflight {
-                reply,
-                partial: match work {
-                    Work::Live { partial, .. } => Some(partial.clone()),
-                    _ => None,
-                },
-                progress,
-                sent: Instant::now(),
-                cancel_deadline: None,
-                model,
-                threads,
-            },
-        );
-        let request = match work {
+        let request = match &work {
             Work::Wav(spec) => Request::Transcribe {
                 job,
                 wav_path: spec.wav_path.to_string_lossy().into_owned(),
@@ -270,5 +254,17 @@ impl Manager {
         if !self.spec.is_remote() && matches!(work, Work::Live { finished: true, .. }) {
             self.write(&Request::FinishLive { job });
         }
+        self.inflight.insert(
+            job,
+            Inflight {
+                reply,
+                work,
+                progress,
+                sent: Instant::now(),
+                cancel_deadline: None,
+                model,
+                threads,
+            },
+        );
     }
 }
