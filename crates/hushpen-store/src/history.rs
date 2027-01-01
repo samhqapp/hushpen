@@ -753,6 +753,13 @@ pub fn restore(db: &Database, stored: &Stored) -> Result<()> {
 pub fn clear(db: &Database) -> Result<Vec<String>> {
     ensure_writable(db)?;
     let paths = audio_paths(db)?;
+    if let Some(dir) = db
+        .connection()
+        .path()
+        .and_then(|path| std::path::Path::new(path).parent())
+    {
+        crate::agent_log::clear(dir)?;
+    }
     in_savepoint(db, |conn| conn.execute("DELETE FROM transcript", []))?;
     Ok(paths)
 }

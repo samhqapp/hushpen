@@ -119,6 +119,7 @@ fn agents_inputs_are_bounded_and_never_paths() {
 #[test]
 fn agents_listener_permissions_rotation_and_shutdown() {
     let temp = tempfile::tempdir().unwrap();
+    *lock(&LOG_DIR) = Some(temp.path().into());
     let store = hushpen_store::settings::SettingsStore::open(temp.path()).unwrap();
     let file = temp.path().join("agents.access");
     let (tx, _rx) = futures::channel::mpsc::unbounded();
@@ -164,6 +165,10 @@ fn agents_listener_permissions_rotation_and_shutdown() {
     let rows = recent();
     assert_eq!(rows.len(), 50);
     assert!(rows.iter().all(|r| r.part == "history" && !r.done));
+    assert!(rows.iter().all(|r| r.code == 403));
+    assert!(!recent_page(50, 1).is_empty());
+    clear_recent().unwrap();
+    assert!(recent().is_empty());
     set("enabled", false);
     assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, old.port)).is_err());
     set("enabled", true);

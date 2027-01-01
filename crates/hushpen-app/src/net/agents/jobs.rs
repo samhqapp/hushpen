@@ -31,6 +31,17 @@ impl Desktop {
     pub(crate) fn attach(self, cx: &mut App) {
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
         let file = self.storage.data.config_dir().join("agents.access");
+        let dir = self.storage.data.history_dir();
+        *lock(&LOG_DIR) = Some(dir.clone());
+        let timer = cx.background_executor().clone();
+        cx.background_executor()
+            .spawn(async move {
+                loop {
+                    let _ = agent_log::expire(&dir, now());
+                    timer.timer(Duration::from_secs(3600)).await;
+                }
+            })
+            .detach();
         self.storage
             .settings
             .watch_agents(move |values| configure(values, &file, &tx));

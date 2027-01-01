@@ -1,5 +1,6 @@
 //! Data folder, settings, SQLite history, and logs.
 
+pub mod agent_log;
 pub mod atomic;
 pub mod data_dir;
 pub mod data_move;

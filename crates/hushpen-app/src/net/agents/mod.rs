@@ -16,7 +16,6 @@ use futures::channel::mpsc::UnboundedSender;
 use hushpen_core::audio_http::{Head, multipart, read_head};
 use serde_json::{Map, Value, json};
 use std::{
-    collections::VecDeque,
     fs,
     io::{self, BufReader, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
@@ -26,7 +25,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 const OFF: &str = "Open Hushpen and turn on Agents in Settings.";
@@ -43,15 +42,10 @@ const TOO_BIG: Error = (413, "The request is too large.");
 const WAIT: Error = (429, BUSY);
 type Sender = UnboundedSender<Work>;
 
-#[derive(Clone)]
-pub struct Recent {
-    pub agent: String,
-    pub part: &'static str,
-    pub unix_ms: u64,
-    pub ms: u64,
-    pub done: bool,
-}
-static RECENT: Mutex<VecDeque<Recent>> = Mutex::new(VecDeque::new());
+use hushpen_store::agent_log;
+pub use hushpen_store::agent_log::Recent;
+static LOG_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+use hushpen_store::time::now_unix_ms as now;
 #[derive(Clone)]
 struct Access {
     port: u16,
@@ -83,7 +77,19 @@ pub fn key() -> Result<String, String> {
     current(|s| s.access.key.clone())
 }
 pub fn recent() -> Vec<Recent> {
-    lock(&RECENT).iter().cloned().collect()
+    recent_page(0, 50)
+}
+pub fn recent_page(offset: usize, limit: usize) -> Vec<Recent> {
+    let Some(dir) = lock(&LOG_DIR).clone() else {
+        return vec![];
+    };
+    agent_log::page(&dir, now(), offset, limit).unwrap_or_default()
+}
+pub fn clear_recent() -> Result<(), String> {
+    let Some(dir) = lock(&LOG_DIR).clone() else {
+        return Ok(());
+    };
+    agent_log::clear(&dir).map_err(|_| "Could not clear request history.".into())
 }
 pub fn rotate_key() -> Result<(), String> {
     let mut guard = lock(&SERVER);
@@ -260,6 +266,9 @@ fn authorize(h: &Head, access: &Access) -> Result<&'static str, Error> {
     if h.header("transfer-encoding").is_some() {
         return Err(BAD);
     }
+    route(h)
+}
+fn route(h: &Head) -> Result<&'static str, Error> {
     match (h.method.as_str(), h.path.as_str()) {
         ("GET", "/health") => Ok("health"),
         ("GET", "/v1/models") => Ok("models"),
@@ -273,30 +282,40 @@ fn authorize(h: &Head, access: &Access) -> Result<&'static str, Error> {
 }
 fn serve(socket: &mut TcpStream, tx: &Sender, closed: &AtomicBool) -> Answer {
     let mut input = BufReader::new(socket);
-    let (head, _) = read_head(&mut input).map_err(|_| BAD)?;
     let start = Instant::now();
     let access = current(|s| s.access.clone()).map_err(|_| CANCEL)?;
-    let part = authorize(&head, &access)?;
-    let result = process(&head, part, &mut input, tx, closed, &access);
-    let mut list = lock(&RECENT);
-    list.push_front(Recent {
-        agent: head
-            .header("user-agent")
-            .filter(|name| !name.contains(&access.key))
-            .unwrap_or("Unknown")
-            .chars()
-            .filter(|c| c.is_ascii_graphic() || *c == ' ')
-            .take(64)
-            .collect(),
+    let head = read_head(&mut input).ok().map(|(h, _)| h);
+    let part = head
+        .as_ref()
+        .and_then(|h| route(h).ok())
+        .unwrap_or("unknown");
+    let result = head.as_ref().ok_or(BAD).and_then(|h| {
+        authorize(h, &access)?;
+        process(h, part, &mut input, tx, closed, &access)
+    });
+    let agent = head
+        .as_ref()
+        .and_then(|h| h.header("user-agent"))
+        .and_then(|s| s.split('/').next())
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 40
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b" _-".contains(&b))
+        })
+        .unwrap_or("Unknown")
+        .to_owned();
+    let row = Recent {
+        agent,
         part,
-        unix_ms: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64,
+        unix_ms: now(),
         ms: start.elapsed().as_millis() as u64,
         done: result.is_ok(),
-    });
-    list.truncate(50);
+        code: result.as_ref().err().map_or(200, |e| e.0),
+    };
+    if let Some(dir) = lock(&LOG_DIR).clone() {
+        let _ = agent_log::record(&dir, &row);
+    }
     result
 }
 fn process(
