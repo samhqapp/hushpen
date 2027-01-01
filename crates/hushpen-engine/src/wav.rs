@@ -55,6 +55,10 @@ impl Source {
 }
 
 impl PcmSource for Source {
+    fn duration_ms(&self) -> Option<u64> {
+        Some(self.samples() * 1000 / u64::from(SAMPLE_RATE))
+    }
+
     fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, EngineError> {
         let spec = self.reader.spec();
         match spec.sample_format {

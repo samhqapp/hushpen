@@ -1,9 +1,8 @@
 //! Downloads one model file: host policy on every hop, resume or clean restart, a streamed
 //! sha256, and the final rename with the `.verified` stamp.
 //!
-//! The partial file lives in `cache/downloads/`. It is removed on cancel, on a
-//! blocked host, and on a hash or size mismatch. A network failure keeps it so the next try can
-//! resume.
+//! Partial files in `cache/downloads/` survive network failures. Cancellation
+//! normally removes them. A blocked host or a hash or size mismatch always does.
 
 use super::Purpose;
 use super::fetch::{FetchError, Fetcher, Response};
@@ -152,13 +151,24 @@ impl Downloader {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(Progress),
     ) -> Result<Outcome, Failure> {
+        let result = self.run_retaining_partial_on_cancel(spec, cancel, progress);
+        if matches!(result, Ok(Outcome::Cancelled)) {
+            let _ = fs::remove_file(&spec.partial);
+        }
+        result
+    }
+
+    /// For a staged bundle whose owner removes unfinished files on delete.
+    pub(crate) fn run_retaining_partial_on_cancel(
+        &self,
+        spec: &Spec,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<Outcome, Failure> {
         let result = self.attempt(spec, cancel, progress);
-        let discard = match &result {
-            Ok(Outcome::Cancelled) => true,
-            Err(failure) => matches!(failure.code, MODEL_HOST_BLOCKED | MODEL_HASH_MISMATCH),
-            Ok(Outcome::Done) => false,
-        };
-        if discard {
+        if let Err(failure) = &result
+            && matches!(failure.code, MODEL_HOST_BLOCKED | MODEL_HASH_MISMATCH)
+        {
             let _ = fs::remove_file(&spec.partial);
         }
         let result = result.map_err(|failure| self.own_code(failure));

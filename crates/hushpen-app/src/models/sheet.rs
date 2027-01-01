@@ -105,7 +105,12 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
             info.as_ref().map(|i| quantization_text(&i.quantization)),
         ),
         fact(palette, "memory", "Memory", info.as_ref().map(memory_text)),
-        fact(palette, "size", "Size on disk", size_text(row)),
+        fact(
+            palette,
+            "size",
+            "Size on disk",
+            size_text(row, me.display_bytes(row)),
+        ),
         fact(palette, "license", "License", row.entry.license.clone()),
         fact(palette, "status", "Status", status),
     ]);
@@ -290,8 +295,8 @@ fn memory_text(info: &ModelInfo) -> String {
     }
 }
 
-fn size_text(row: &Row) -> String {
-    let size = format_size(row.entry.bytes());
+fn size_text(row: &Row, bytes: u64) -> String {
+    let size = format_size(bytes);
     match row.entry.files.len() {
         1 => size,
         count => format!("{size} in {count} files"),

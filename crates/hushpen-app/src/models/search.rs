@@ -23,7 +23,7 @@ pub(super) struct Search {
 /// the word New of its badge, or the whole query is part of the name of its section. The section
 /// takes the whole query, so "text to speech" keeps the voices and not the speech to text rows.
 /// Case does not matter; an empty query matches every row.
-pub fn matches(row: &Row, query: &str) -> bool {
+pub fn matches(row: &Row, query: &str, bytes: u64) -> bool {
     let phrase = query.split_whitespace().collect::<Vec<_>>().join(" ");
     let phrase = phrase.to_lowercase();
     if !phrase.is_empty()
@@ -38,7 +38,7 @@ pub fn matches(row: &Row, query: &str) -> bool {
         row.entry.name,
         row.entry.id,
         languages_text(row.entry.languages),
-        format_size(row.entry.bytes()),
+        format_size(bytes),
     );
     if let Some(info) = &row.entry.info {
         haystack.push(' ');

@@ -51,6 +51,8 @@ pub enum LlmWork {
         system: String,
         user: String,
         max_tokens: u32,
+        /// See [`LlmRequest::Cleanup`].
+        limit_reply: bool,
     },
     Command {
         instruction: String,
@@ -133,11 +135,13 @@ impl Protocol for LlmWorker {
                 system,
                 user,
                 max_tokens,
+                limit_reply,
             } => LlmRequest::Cleanup {
                 job,
                 system: system.clone(),
                 user: user.clone(),
                 max_tokens: *max_tokens,
+                limit_reply: *limit_reply,
             },
             LlmWork::Command {
                 instruction,

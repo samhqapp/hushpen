@@ -1,7 +1,7 @@
 //! The rule pass: spoken punctuation, fillers, "no wait" corrections, "scratch that", repeated
 //! words, then capitals and spacing. Each stage takes tokens and returns tokens.
 
-use super::token::{Tok, normalize, render, tokenize};
+use super::token::{SPOKEN_INSIDE, Tok, normalize, render, tokenize};
 
 /// Which rules run. `cleanup.rules` off skips the whole pass, so it is not an option here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,11 +72,21 @@ pub fn clean(raw: &str, options: &Options) -> String {
     if options.spoken_punctuation {
         tokens = spoken_punctuation(tokens);
     }
-    let tokens = remove_fillers(normalize(tokens));
+    let mut tokens = normalize(tokens);
+    // Marked before the fillers go: the "uh" shows that the word after it did not open the sentence.
+    mark_capitals_inside_a_sentence(&mut tokens);
+    let tokens = remove_fillers(tokens);
     let tokens = apply_corrections(normalize(tokens));
     let tokens = scratch_that(tokens);
     let tokens = super::mic_test::restore_mic(normalize(tokens));
-    render(collapse_repeats(tokens))
+    let mut tokens = collapse_repeats(tokens);
+    // The mark goes before `render`, which would not end a marked last word with a period.
+    for token in &mut tokens {
+        if let Tok::Word(word) = token {
+            word.retain(|c| c != SPOKEN_INSIDE);
+        }
+    }
+    render(tokens)
 }
 
 enum Spoken {
@@ -141,17 +151,43 @@ fn is_capital(token: &Tok) -> bool {
         .is_some_and(|word| word.starts_with(char::is_uppercase))
 }
 
+/// Marks the "Will" of each "Will will" that had something before it in its sentence, so the speech
+/// model did not owe it the capital.
+// shortcut: a sentence that opens with "Will will" still loses a word; lift when "Will will be
+// there" may keep both.
+fn mark_capitals_inside_a_sentence(tokens: &mut [Tok]) {
+    for at in 2..tokens.len() {
+        let before = &tokens[at - 2];
+        if !before.is_sentence_end()
+            && !matches!(before, Tok::Break(_))
+            && is_capital(&tokens[at - 1])
+            && !is_capital(&tokens[at])
+            && tokens[at - 1].key() == tokens[at].key()
+            && let Tok::Word(name) = &mut tokens[at - 1]
+        {
+            name.push(SPOKEN_INSIDE);
+        }
+    }
+}
+
 /// "will Will" and "did Mark mark": a name beside the same word, not a word said twice. The
-/// capital that opens a sentence says nothing.
-fn is_name_beside_its_word(word: &Tok, before: &[Tok]) -> bool {
+/// capital that opens a sentence says little, so "Will will you stay" is still a word said twice.
+fn is_name_beside_its_word(word: &Tok, before: &[Tok], next: Option<&Tok>) -> bool {
     let [.., last] = before else {
         return false;
     };
-    let inside = matches!(before, [.., Tok::Word(_), _]);
+    let inside = matches!(before, [.., Tok::Word(_), _])
+        || last.word().is_some_and(|w| w.ends_with(SPOKEN_INSIDE));
     word.key()
         .is_some_and(|key| WORDS_AND_NAMES.contains(&key.as_str()))
         && is_capital(word) != is_capital(last)
-        && (is_capital(word) || inside)
+        && (is_capital(word) || inside || !asks(next))
+}
+
+/// Whether `next` is who a question is about: "will you", "may I".
+fn asks(next: Option<&Tok>) -> bool {
+    next.and_then(Tok::key)
+        .is_some_and(|key| ["i", "you", "he", "she", "we", "they"].contains(&key.as_str()))
 }
 
 fn command_applies(command: &Spoken, previous: Option<&Tok>) -> bool {
@@ -350,10 +386,11 @@ fn scratch_applies(previous: Option<&Tok>, next: Option<&Tok>) -> bool {
 
 fn collapse_repeats(tokens: Vec<Tok>) -> Vec<Tok> {
     let mut out: Vec<Tok> = Vec::with_capacity(tokens.len());
-    for token in tokens {
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
         if let (Some(key), Some(last)) = (token.key(), out.last().and_then(Tok::key))
             && key == last
-            && !is_name_beside_its_word(&token, &out)
+            && !is_name_beside_its_word(&token, &out, tokens.peek())
             && key.chars().all(|c| c.is_alphabetic() || c == '\'')
             && !key.is_empty()
             && !ALLOWED_DOUBLES.contains(&key.as_str())

@@ -564,7 +564,7 @@ fn text_rows(
     } else if me.clip().is_none() && me.writes_words(cx) {
         "Hushpen fills them in after the recording. Check every word"
     } else {
-        "Exactly as they are said. They teach the voice how each sound is spoken"
+        "Exactly as they are said. They teach the voice each sound"
     };
     let words = div()
         .id(id("words"))

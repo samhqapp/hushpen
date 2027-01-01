@@ -186,6 +186,13 @@ internal fun ToolbarItem.enabled(state: KeyboardState): Boolean = when (this) {
 /** With text selected, the cleanup tool cleans that text. Otherwise it shows the presets, and closes them again. */
 internal fun cleansSelection(state: KeyboardState, panel: Panel) = state.hasSelection && state.canDictate && panel != Panel.Presets
 
+/** A tap on this tool would be lost while a cancelled cleanup stops, so the tool waits. */
+internal fun ToolbarItem.waits(state: KeyboardState, panel: Panel): Boolean = state.cancelling && when (this) {
+    ToolbarItem.Edit -> enabled(state)
+    ToolbarItem.Presets -> cleansSelection(state, panel)
+    else -> false
+}
+
 internal fun ToolbarItem.active(state: KeyboardState, panel: Panel): Boolean = when (this) {
     ToolbarItem.ReadAloud -> state.speaking
     ToolbarItem.Clipboard -> panel == Panel.Clipboard
@@ -363,7 +370,8 @@ private fun Tool(
     DisposableEffect(drag, item) { onDispose { drag.forget(item, place[0]) } }
     val reads = item == ToolbarItem.ReadAloud && state.speaking
     val heard by model.voiceHeard.collectAsState()
-    val waits = reads && !heard
+    val held = item.waits(state, panel)
+    val waits = held || reads && !heard
     val icon = if (reads) R.drawable.f7_stop_fill else item.icon
     val title = when {
         reads -> "Stop Reading"
@@ -381,8 +389,8 @@ private fun Tool(
             .clearAndSetSemantics {
                 contentDescription = title
                 role = Role.Button
-                stateDescription = if (waits) "Loading the voice" else if (inBar) "In the bar" else "Not in the bar"
-                if (enabled) onClick { run(item); true } else disabled()
+                stateDescription = if (held) WAITS_FOR_CLEANUP else if (waits) "Loading the voice" else if (inBar) "In the bar" else "Not in the bar"
+                if (enabled && !held) onClick { run(item); true } else disabled()
                 customActions = barActions(model, item, inBar)
             }
             .graphicsLayer { alpha = if (drag.item == item) 0f else 1f }

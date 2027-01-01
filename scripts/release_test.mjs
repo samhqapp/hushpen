@@ -1,4 +1,4 @@
-// Run with node --test scripts/release_test.mjs. Requires bash, zsh, jq and shasum.
+// Run with node --test scripts/release_test.mjs. Requires bash, zsh and jq.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -13,6 +13,24 @@ function fixture(t) {
   mkdirSync(join(cwd, 'hushpen/scripts'), { recursive: true })
   mkdirSync(join(cwd, 'samhq_backend/scripts'), { recursive: true })
   copyFileSync(new URL('after-release.zsh', import.meta.url), join(cwd, 'hushpen/scripts/after-release.zsh'))
+  copyFileSync(new URL('verify_mac_release.mjs', import.meta.url), join(cwd, 'hushpen/scripts/verify_mac_release.mjs'))
+  writeFileSync(join(cwd, 'ditto'), `#!/bin/bash
+set -eu
+bin="$4/Hushpen.app/Contents/MacOS"
+mkdir -p "$bin"
+touch "$bin"/{hushpen,hushpen-asr,hushpen-llm,hushpen-tts}
+if [[ $BAD != missing ]]; then touch "$bin/hushpen_nano"; fi
+`, { mode: 0o755 })
+  writeFileSync(join(cwd, 'codesign'), `#!/bin/bash
+[[ $1 == -dvvv ]] || exit 0
+[[ $2 == */hushpen_nano ]] || BAD=
+{
+  if [[ $BAD == team ]]; then echo "TeamIdentifier=OTHER"; else echo "TeamIdentifier=TESTTEAM"; fi
+  if [[ $BAD != adhoc ]]; then echo "Authority=Developer ID Application: Test"; fi
+  if [[ $BAD != runtime ]]; then echo "CodeDirectory v=20500 flags=0x10000(runtime)"; fi
+  if [[ $BAD != timestamp ]]; then echo "Timestamp=Jan 1"; fi
+} >&2
+`, { mode: 0o755 })
   copyFileSync(new URL('../packaging/release/download-draft.sh', import.meta.url), join(cwd, 'download-draft.sh'))
   writeFileSync(join(cwd, 'samhq_backend/scripts/publish-release.zsh'), 'print -rl -- "$@" >published\n')
   writeFileSync(join(cwd, 'sleep'), '#!/bin/sh\nexit 42\n', { mode: 0o755 })
@@ -40,7 +58,8 @@ esac
   }
   return {
     download: assets => run('bash', ['download-draft.sh', 'v1.2.3', 'draft files'], { ASSETS: assets }),
-    publish: (runs, release) => run('zsh', ['-f', 'hushpen/scripts/after-release.zsh', '1.2.3', 'fix an update'], {
+    publish: (runs, release, BAD = '') => run('zsh', ['-f', 'hushpen/scripts/after-release.zsh', '1.2.3', 'fix an update'], {
+      BAD,
       RUNS: JSON.stringify(runs), RELEASE: JSON.stringify(release),
     }),
     cwd,
@@ -65,11 +84,22 @@ const success = { displayTitle: 'Release v1.2.3', status: 'completed', conclusio
 const failed = { ...success, conclusion: 'failure' }
 const stable = { tagName: 'v1.2.3', isDraft: false, isPrerelease: false }
 
+test('the release needs a timestamped, hardened Developer ID signature on Nano', t => {
+  const { cwd, publish } = fixture(t)
+  for (const bad of ['missing', 'adhoc', 'runtime', 'timestamp', 'team']) {
+    const result = publish([success], stable, bad)
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /hushpen_nano/)
+    assert.equal(existsSync(join(cwd, 'published')), false)
+  }
+})
+
 test('only the newest run for this tag decides whether to publish', t => {
   const { cwd, publish } = fixture(t)
   const result = publish([{ ...failed, displayTitle: 'Release v1.2.30' }, success], stable)
   assert.equal(result.status, 0, result.stderr)
   assert.match(readFileSync(join(cwd, 'published'), 'utf8'), /^--hotfix\nfix an update\n--no-upload\n/)
+  assert.match(readFileSync(join(cwd, 'published'), 'utf8'), /ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad/)
 })
 
 test('a failed retry, a different tag, a draft or a prerelease cannot publish', t => {

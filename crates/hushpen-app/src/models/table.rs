@@ -283,7 +283,9 @@ pub(super) fn lines(models: &Models, kind: ModelKind) -> Vec<Line> {
     let mut lines: Vec<Line> = listed
         .iter()
         .enumerate()
-        .filter(|(_, (_, row))| search::matches(row, query))
+        .filter(|(_, (_, row))| {
+            query.trim().is_empty() || search::matches(row, query, models.display_bytes(row))
+        })
         .map(|(place, &(index, row))| Line {
             offer: models.offer(row),
             focus: [row.focus[INFO].clone(), row.focus[PRIMARY].clone()],
@@ -314,7 +316,10 @@ fn family(models: &Models, packs: &[usize], used: &str) -> Option<Line> {
     let found: Vec<usize> = packs
         .iter()
         .copied()
-        .filter(|&index| search::matches(&models.rows[index], query))
+        .filter(|&index| {
+            let row = &models.rows[index];
+            search::matches(row, query, row.entry.bytes())
+        })
         .collect();
     let lead = *found
         .iter()
@@ -1124,13 +1129,13 @@ fn card_of(palette: Palette, card: InUseCard) -> AnyElement {
 }
 
 /// The rating and the size of `row`.
-fn facts(row: &Row) -> Option<(Option<(u8, u8)>, u64)> {
+fn facts(models: &Models, row: &Row) -> Option<(Option<(u8, u8)>, u64)> {
     let meters = row
         .entry
         .info
         .as_ref()
         .map(|info| (info.accuracy, info.speed));
-    Some((meters, row.entry.bytes()))
+    Some((meters, models.display_bytes(row)))
 }
 
 /// Why a model of this computer is not ready, in place of the "In use" line.
@@ -1181,7 +1186,7 @@ fn speech_card(models: &Models) -> InUseCard {
         key,
         name: row.map_or_else(|| id.clone(), |row| row.entry.name.clone()),
         about,
-        facts: row.and_then(facts),
+        facts: row.and_then(|row| facts(models, row)),
     }
 }
 
@@ -1210,7 +1215,7 @@ fn cleanup_card(models: &Models) -> Option<InUseCard> {
         key,
         name: row.entry.name.clone(),
         about,
-        facts: facts(row),
+        facts: facts(models, row),
     })
 }
 

@@ -592,13 +592,8 @@ fn footer(
             }
         }
     }
-    div()
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap(px(space::SM))
-        .children(buttons)
-        .child(ui::button(
+    let done = || {
+        ui::button(
             palette,
             id("done"),
             "Done",
@@ -606,6 +601,19 @@ fn footer(
             Some(&focus.done),
             true,
             close,
-        ))
+        )
+    };
+    div()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(px(space::SM))
+        .children(buttons)
+        .child(if page == Page::Tune {
+            // Three buttons of one width are wider than the sheet.
+            ui::own_width(done)
+        } else {
+            done()
+        })
         .into_any_element()
 }
