@@ -79,9 +79,7 @@ impl SpeakerLabels {
     }
 
     pub fn delete(&self) -> Result<(), MobileError> {
-        if self.downloads.running() {
-            return Err(MobileError::failed("the speaker model is downloading"));
-        }
+        let _busy = self.downloads.claim("speakers")?;
         let _working = self
             .working
             .try_lock()

@@ -159,7 +159,7 @@ impl Downloader {
     }
 
     /// For a staged bundle whose owner removes unfinished files on delete.
-    pub(crate) fn run_retaining_partial_on_cancel(
+    pub fn run_retaining_partial_on_cancel(
         &self,
         spec: &Spec,
         cancel: &AtomicBool,
