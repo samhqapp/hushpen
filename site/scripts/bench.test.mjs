@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { down, render, results } from './bench.mjs';
+import { down, memory, render, results } from './bench.mjs';
 
 const data = JSON.parse(readFileSync(new URL('../bench.json', import.meta.url), 'utf8'));
 const releases = Object.keys(data.hushpen);
@@ -17,6 +17,27 @@ test('a ratio is never rounded up', () => {
   assert.equal(down(1.99), '1.9');
   assert.equal(down(2), '2.0');
   assert.equal(down(0.99), '0.9');
+});
+
+test('the memory word follows the peak, and apps on the Neural Engine are not compared', () => {
+  const word = peak => memory({ peak })[0];
+  for (const [top, here, above] of [[100, 'X Low', 'Low'], [175, 'Low', 'Medium'], [275, 'Medium', 'High'], [500, 'High', 'X High'], [1000, 'X High', 'XX High']]) {
+    assert.equal(word(top), here);
+    assert.equal(word(top + 1), above);
+  }
+  assert.equal(memory({ peak: 96, neural: true })[0], 'Not comparable');
+  assert.equal(memory({})[0], 'Not comparable');
+  const gray = results(data).all.filter(p => memory(p)[1] === 'none').map(p => `${p.app}, ${p.m}`).sort();
+  assert.deepEqual(gray, ['Apple, DictationTranscriber', 'Apple, SpeechTranscriber', 'FluidVoice, Parakeet v3', 'OpenSuperWhisper, Parakeet v3', 'TypeWhisper, Parakeet v3']);
+});
+
+test('every memory word is readable on the white card', () => {
+  const css = readFileSync(new URL('../public/site.css', import.meta.url), 'utf8');
+  for (const name of ['low', 'medium', 'high', 'xhigh', 'xxhigh', 'none']) {
+    const hex = css.match(new RegExp(`\\.vz-tip \\.m-${name} \\{ color: #([0-9a-f]{6})`))[1];
+    const [r, g, b] = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    assert.ok(1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) >= 4.5, `${name}: contrast is under 4.5 to 1`);
+  }
 });
 
 test('every release fills every page, and its charts follow one rule for all apps', () => {

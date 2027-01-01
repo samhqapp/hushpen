@@ -19,13 +19,14 @@
 
   // 1. Accuracy against speed, with the same rule for every app (F). The line joins the Hushpen models.
   D.pareto = (el) => {
-    let dots = [];
+    let dots = [], open = -1;
     el.innerHTML = `<div class="vz-h"><h3>Accuracy and speed compared</h3></div>
       <div class="vz-b"><svg></svg><div class="vz-tip" role="status" hidden></div></div>
       <p class="vz-k"><span>Hushpen</span><span class="k-back">Behind Hushpen</span><span class="k-them">Level with it, or ahead</span></p>`;
     const box = el.querySelector('.vz-b'), svg = el.querySelector('svg'), tip = el.querySelector('.vz-tip');
+    const pen = document.createElement('canvas').getContext('2d'), wide = (d) => { pen.font = `${d.l[0].us ? 600 : 500} 13px ${getComputedStyle(box).fontFamily}`; return Math.ceil(pen.measureText(d.text).width) + 2; };
     const draw = () => {
-      const W = box.clientWidth, slim = W < 620, H = slim ? 430 : 512, L = slim ? 62 : 68, Rr = 12, T = 26, B = 66;
+      const W = box.clientWidth, slim = W < 620, H = slim ? 580 : 512, L = slim ? 62 : 68, Rr = 12, T = 26, B = 66;
       const x0 = .16, x1 = 12, ticks = slim ? [.25, .5, 1, 2, 4, 8] : [.2, .5, 1, 2, 4, 8], y0 = 91.5, y1 = 95.4;
       const X = (v) => L + Math.log(v / x0) / Math.log(x1 / x0) * (W - L - Rr), Y = (v) => H - B - (v - y0) / (y1 - y0) * (H - T - B);
       const front = F.filter((a) => a.us).sort((a, b) => a.s1 - b.s1), P = front.map((a) => [X(a.s1), Y(a.acc)]), end = P.at(-1);
@@ -43,30 +44,36 @@
       };
       // A name goes to the first free side of its dot, Hushpen first, away from the line and never closer to another dot.
       const away = (b, o) => Math.hypot(Math.max(b[0] - o.x, 0, o.x - b[2]), Math.max(b[1] - o.y, 0, o.y - b[3])), onLine = P.slice(1).flatMap(([x, y], i) => Array.from({ length: 24 }, (_, k) => { const t = k / 24, u = P[i][0] + (x - P[i][0]) * t, v = P[i][1] + (y - P[i][1]) * t; return [u - 1, v - 1, u + 1, v + 1]; }));
-      const taken = [...onLine, [bx, T - 6, bx + (bw < 150 ? 66 : 150), T + (bw < 150 ? 26 : 20)], ...dots.map((d) => [d.x - 7, d.y - 7, d.x + 7, d.y + 7])];
+      const busy = [...onLine, [bx, T - 6, bx + (bw < 150 ? 66 : 150), T + (bw < 150 ? 26 : 20)], ...dots.map((d) => [d.x - 7, d.y - 7, d.x + 7, d.y + 7])];
+      const room = ([a, b, c, d]) => [a - 6, b - 2, c + 6, d + 2]; // some room around a name, so two names never touch
       const inside = (b, u, v) => u > b[0] && u < b[2] && v > b[1] && v < b[3];
+      // When a name finds no room, all names are placed again and that one goes first.
+      let taken; for (let round = 0; round < 12 && dots.some((d) => !d.at); round++) {
+      taken = [...busy]; for (const d of dots) { d.first = (d.first ?? 0) + (round && !d.at ? 1 : 0); }
+      for (const d of dots) d.at = d.to = null;
       for (const ours of [true, false]) {
-      const group = dots.filter((d) => !!d.l[0].us === ours).sort((a, b) => a.x - b.x); // the quickest first
+      const group = dots.filter((d) => !!d.l[0].us === ours).sort((a, b) => b.first - a.first || a.x - b.x); // the quickest first
       for (const d of group) {
-        d.text = d.l.map((a) => slim && a.us ? a.id : a.n).join(', '); const w = d.text.length * (d.l[0].us ? 7.4 : 6.8) + 4;
+        d.text = d.l.map((a) => slim && a.us ? a.id : a.n).join(', '); const w = wide(d);
         // When every side of a Hushpen dot is busy, a second round lets its name touch the line.
         for (const tight of d.l[0].us ? [0, onLine.length] : [0]) for (const [x, y] of d.at ? [] : [[d.x + 11, d.y - 8], [d.x - w - 11, d.y - 8], [d.x - w / 2, d.y - 27], [d.x - w / 2, d.y + 10], [d.x + 6, d.y - 25], [d.x + 6, d.y + 8], [d.x - w - 6, d.y - 25], [d.x - w - 6, d.y + 8]]) {
-          const b = [x, y, x + w, y + 16]; if (x < L + 2 || b[2] > W || y < 4 || b[3] > H - B || taken.slice(tight).some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1]) || !tight && dots.some((o) => o !== d && away(b, o) <= away(b, d) * (d.l[0].us ? 1 : 1.4))) continue;
-          taken.push(b); d.at = [x + w / 2, y + 13]; break;
+          const b = [x, y, x + w, y + 16]; if (x < L + 2 || b[2] > W || y < 4 || b[3] > H - B || taken.slice(tight).some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1]) || !tight && dots.some((o) => o !== d && away(b, o) <= away(b, d) * (d.l[0].us || round > 5 ? 1 : 1.4))) continue;
+          taken.push(room(b)); d.at = [x + w / 2, y + 13]; break;
         }
       }
       // A dot with no room beside it gets its name a little further away, with a thin line to it. If that fails too, the box has the name.
       for (const d of group) if (!d.at) {
-        const w = d.text.length * (d.l[0].us ? 7.4 : 6.8) + 4, tries = [];
+        const w = wide(d), tries = [];
         for (let dx = -110; dx <= 110; dx += 5) for (let dy = -100; dy <= 130; dy += 6) tries.push([d.x + dx - w / 2, d.y + dy]);
         const gap = ([x, y]) => away([x, y, x + w, y + 16], d); tries.sort((a, b) => gap(a) - gap(b));
         for (const [x, y] of tries) {
           const b = [x, y, x + w, y + 16], to = [Math.max(x + 4, Math.min(x + w - 4, d.x)), d.y < y ? y + 1 : y + 15], far = Math.hypot(to[0] - d.x, to[1] - d.y);
-          if (far < 12 || far > 70 || x < L + 2 || b[2] > W || y < 4 || b[3] > H - B || taken.some((t) => b[0] - 3 < t[2] && b[2] + 3 > t[0] && b[1] < t[3] && b[3] > t[1])) continue;
+          if (far < 12 || far > (slim ? 130 : 70) || x < L + 2 || b[2] > W || y < 4 || b[3] > H - B || taken.some((t) => b[0] - 3 < t[2] && b[2] + 3 > t[0] && b[1] < t[3] && b[3] > t[1])) continue;
           const way = Array.from({ length: 30 }, (_, k) => [d.x + (to[0] - d.x) * (k + 1) / 31, d.y + (to[1] - d.y) * (k + 1) / 31]);
           if (way.some(([u, v]) => dots.some((o) => o !== d && Math.hypot(o.x - u, o.y - v) < 8) || taken.slice(onLine.length + 1 + dots.length).some((t) => inside(t, u, v)))) continue;
-          taken.push(b, ...way.map(([u, v]) => [u - 1, v - 1, u + 1, v + 1])); d.at = [x + w / 2, y + 13]; d.to = to; break;
+          taken.push(room(b), ...way.map(([u, v]) => [u - 1, v - 1, u + 1, v + 1])); d.at = [x + w / 2, y + 13]; d.to = to; break;
         }
+      }
       }
       }
       const axes = arrow(9, (T + H - B) / 2, -90, 1, 76, 'Words right') + arrow((L + W - Rr) / 2, H - 12, 0, -1, 154, 'Time for 1 minute of talk');
@@ -75,20 +82,32 @@
         <g class="grid">${[92, 93, 94, 95].map((v) => `<line x1="${L}" x2="${W - Rr}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${L - 12}" y="${Y(v) + 5}" text-anchor="end">${v}%</text>`).join('')}${ticks.map((v) => `<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H - B}"/><text x="${X(v)}" y="${H - B + 24}" text-anchor="middle">${v} s</text>`).join('')}</g>${axes}
         <g clip-path="url(#vz-clip)"><path d="${line}L${W - Rr} ${end[1]}L${W - Rr} ${H - B}L${P[0][0]} ${H - B}Z" fill="url(#vz-front)"/></g>${best94}
         <g clip-path="url(#vz-clip)"><path class="front" d="${line}"/><path class="front more" d="M${end.join(' ')}H${W - Rr}"/></g>
-        ${dots.map((d) => d.to ? `<path class="lead" d="M${d.x} ${d.y}L${d.to.join(' ')}"/>` : '').join('')}
-        ${dots.map(({ l, x, y, text, at }, i) => `<g class="pt ${kind(l[0])}" data-i="${i}" style="--d:${(x / W).toFixed(2)}" tabindex="0" role="img" aria-label="${l.map((a) => `${a.n}, ${a.m}: ${a.acc.toFixed(1)}% of words right, ${sec(a.s1)} for 1 minute of talk`).join('. ')}"><circle class="hit" cx="${x}" cy="${y}" r="13"/><circle cx="${x}" cy="${y}" r="${l[0].us ? 6.5 : 6}"/>${at ? `<text x="${at[0]}" y="${at[1]}" text-anchor="middle">${text}</text>` : ''}</g>`).reverse().join('')}`;
+        ${dots.map((d, i) => d.to ? `<path class="lead" data-l="${i}" d="M${d.x} ${d.y}L${d.to.join(' ')}"/>` : '').join('')}
+        ${dots.map(({ l, x, y, text, at }, i) => `<g class="pt ${kind(l[0])}" data-i="${i}" style="--d:${(x / W).toFixed(2)}" tabindex="0" role="img" aria-label="${l.map((a) => `${a.n}, ${a.m}: ${a.acc.toFixed(1)}% of words right, ${sec(a.s1)} for 1 minute of talk, memory ${a.mem[0]}`).join('. ')}"><circle class="hit" cx="${x}" cy="${y}" r="13"/><circle cx="${x}" cy="${y}" r="${l[0].us ? 6.5 : 6}"/>${at ? `<text x="${at[0]}" y="${at[1]}" text-anchor="middle">${text}</text>` : ''}</g>`).reverse().join('')}`;
       hide();
     };
-    const hide = () => { tip.hidden = true; svg.querySelectorAll('.pt.on').forEach((g) => g.classList.remove('on')); };
+    const hide = () => { open = -1; tip.hidden = true; svg.querySelectorAll('.under').forEach((n) => n.classList.remove('under')); svg.querySelectorAll('.pt.on').forEach((g) => g.classList.remove('on')); };
+    // The box opens at the nearest place where it covers no name and no dot. Where there is no such place, a name it would cut fades out.
+    const place = (x, y) => {
+      // getBBox does not see the pop-in motion of the dots. Only the turned words of the axes need the place on screen.
+      const o = svg.getBoundingClientRect(), words = [...svg.querySelectorAll('text')].map((el) => { const r = el.closest('.ax') ? el.getBoundingClientRect() : el.getBBox(), at = el.closest('.ax') ? o : { left: 0, top: 0 }, pt = el.closest('.pt'); return { el, axis: !pt, line: pt && svg.querySelector(`[data-l="${pt.dataset.i}"]`), b: [r.x - at.left, r.y - at.top, r.x - at.left + r.width, r.y - at.top + r.height] }; });
+      const w = tip.offsetWidth, h = tip.offsetHeight, W = box.clientWidth, H = box.clientHeight, [step, side] = W < 620 ? [2, 12] : [4, 0], hit = (b, u, v, g) => b[0] - g < u + w && b[2] + g > u && b[1] - g < v + h && b[3] + g > v; let best = [Infinity];
+      for (let v = -40; v <= H + 18 - h; v += step) for (let u = 0; u <= W - w + side; u += step) {
+        const far = Math.hypot(Math.max(u - x, 0, x - u - w), Math.max(v - y, 0, y - v - h)); if (far < 14 || far >= best[0]) continue;
+        let cost = far; for (const o of words) if (hit(o.b, u, v, 2)) cost += o.axis ? 150 : 400; for (const d of dots) if (hit([d.x - 6, d.y - 6, d.x + 6, d.y + 6], u, v, 2)) cost += 400;
+        if (cost < best[0]) best = [cost, u, v];
+      }
+      const [, u, v] = best; tip.style.left = u + 'px'; tip.style.top = v + 'px'; for (const o of words) if (hit(o.b, u, v, 0)) { o.el.classList.add('under'); o.line?.classList.add('under'); }
+    };
     const point = (i) => {
-      hide(); const { l, x, y } = dots[i]; svg.querySelector(`[data-i="${i}"]`).classList.add('on');
-      tip.innerHTML = l.map((a) => `<b>${a.n}</b><small>${a.m}</small><dl><div><dt>Words right</dt><dd>${a.acc.toFixed(1)}%</dd></div><div><dt>1 minute of talk</dt><dd>${sec(a.s1)}</dd></div></dl>`).join('<br>');
-      tip.hidden = false; placeTip(tip, box, x, y);
+      if (i === open) return; hide(); open = i; const { l, x, y } = dots[i]; svg.querySelector(`[data-i="${i}"]`).classList.add('on');
+      tip.innerHTML = l.map((a) => `<b>${a.n}</b><small>${a.m}</small><dl><div><dt>Words right</dt><dd>${a.acc.toFixed(1)}%</dd></div><div><dt>1 minute of talk</dt><dd>${sec(a.s1)}</dd></div><div><dt>Memory</dt><dd class="m-${a.mem[1]}">${a.mem[0]}</dd></div></dl>`).join('<br>');
+      tip.hidden = false; place(x, y);
     };
     const near = (e) => { const r = svg.getBoundingClientRect(), d = dots.map((p) => Math.hypot(p.x - e.clientX + r.left, p.y - e.clientY + r.top)), i = d.indexOf(Math.min(...d)); if (d[i] < 34) point(i); else hide(); };
     svg.addEventListener('pointermove', near); svg.addEventListener('pointerdown', near); svg.addEventListener('pointerleave', (e) => e.pointerType === 'mouse' && hide());
     svg.addEventListener('focusin', (e) => { const g = e.target.closest('.pt'); if (g?.matches(':focus-visible')) point(+g.dataset.i); }); svg.addEventListener('focusout', hide);
-    fit(box, draw);
+    fit(box, draw); document.fonts.ready.then(() => box.clientWidth && draw()); // names are measured in the real font
   };
 
   // 2. Two areas on top of each other: a Hushpen model and one other app, for every recording length.
