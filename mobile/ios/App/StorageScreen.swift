@@ -48,7 +48,7 @@ struct StorageScreen: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Storage")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarVisibility(.hidden, for: .tabBar)
+        .hidesTabBar()
         .task {
             await models.refresh()
             recordings = await notes.audioBytes()

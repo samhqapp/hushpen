@@ -574,7 +574,7 @@ struct ReadAloudScreen: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Read Aloud")
         .navigationBarTitleDisplayMode(.large)
-        .toolbarVisibility(.hidden, for: .tabBar)
+        .hidesTabBar()
         .asksForToken(model)
         .alert("Rename this voice", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { voice in
             TextField("Name", text: $newName)
