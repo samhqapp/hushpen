@@ -476,15 +476,9 @@ fun sections(build: SectionsScope.() -> Unit): List<Section> = SectionsScope().a
 
 /** A settings page with a search field at the top. [others] are pages below this one: only a search shows their rows. */
 @Composable
-fun SettingsPage(
-    title: String,
-    onBack: (() -> Unit)?,
-    sections: List<Section>,
-    notice: String? = null,
-    searchSections: @Composable () -> List<Section> = { emptyList() },
-) {
+fun SettingsPage(title: String, onBack: (() -> Unit)?, sections: List<Section>, others: List<Section> = emptyList(), notice: String? = null) {
     var query by rememberSaveable { mutableStateOf("") }
-    val shown = if (query.isBlank()) sections else (sections + searchSections()).mapNotNull { it.matching(query) }
+    val shown = if (query.isBlank()) sections else (sections + others).mapNotNull { it.matching(query) }
     ListScreen(title, onBack, search = Search(query) { query = it }, empty = if (shown.isEmpty()) noResults(query) else null) {
         notice?.let { Notices(listOf(it)) }
         shown.forEachIndexed { index, section -> ListGroup(section, lone = index > 0 && (section.header == null || section.collapsed)) }

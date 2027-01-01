@@ -110,9 +110,7 @@ fun SettingsScreen(model: SettingsViewModel, onboarding: OnboardingViewModel, ac
         }
     }
     // The Language row is on this page already.
-    SettingsPage("Settings", onBack = null, page, notice) {
-        keyboardSections(model) + dictationSections(model, onLanguage = null)
-    }
+    SettingsPage("Settings", onBack = null, page, others = keyboardSections(model) + dictationSections(model, onLanguage = null), notice)
 
     // The question Apple's Messages asks before a shorter time deletes what is older.
     val days = remember(shorter != null) { shorter ?: 0 }
