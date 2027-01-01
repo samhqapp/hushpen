@@ -6,6 +6,7 @@ extension Engine {
         public let text: String
         public let start: Double
         public let end: Double
+        var wholeChunk = false
         /// As in `WordConfidence`; nil unless asked for.
         public let confidence: Double?
 
@@ -75,7 +76,7 @@ extension Engine {
                             offset: offset, depth: 0, into: &out)
             offset += chunk.count / model.config.mel.hop
         }
-        return Transcript(text: out.texts.joined(separator: Engine.separator(language)), words: out.words, wordConfidences: out.confidences,
+        return Transcript(text: WordTimes.joinChunks(out.texts, language), words: out.words, wordConfidences: out.confidences,
                           timing: out.timing, alignSeconds: out.alignSeconds,
                           alignmentError: out.errors.isEmpty ? nil : out.errors.joined(separator: " "))
     }
@@ -128,8 +129,9 @@ extension Engine {
             return
         }
         let (T, _, _, T3) = frames(chunk.count)
-        guard !r.text.isEmpty && T >= 2 else { return }
-        if timestamps {
+        guard !r.text.isEmpty else { return }
+        let before = out.words.count
+        if timestamps && T >= 2 {
             try timeWords(r.text, language: language, ids: r.ids, probs: r.probs, T: T, T3: T3, offset: offset, into: &out) { classes in
                 // The boundary head ran with the encoder. Only the CTC rows depend on the decoded text.
                 var timing = Timing()
@@ -145,6 +147,12 @@ extension Engine {
                 timing.encoder = Date().timeIntervalSince(submit)
                 return timing
             }
+        }
+        if timestamps && before == out.words.count {
+            let start = Double(offset * hop) / 16000
+            var span = Word(text: r.text, start: start, end: start + Double(chunk.count) / 16000)
+            span.wholeChunk = true
+            out.words.append(span)
         }
         out.texts.append(r.text)
         out.confidences += detok.confidences(r.ids, probs: r.probs)

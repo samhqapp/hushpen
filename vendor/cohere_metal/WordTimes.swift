@@ -4,7 +4,7 @@ import Foundation
 /// computes them for one chunk: the transcript's words get their CTC labels (the head's own tokenizer), the labels
 /// are force-aligned on the word timestamp head's frames (torchaudio's `forced_align`, ported exactly, ties included),
 /// and a dynamic program then moves each word's start and end to the word boundary head's best 10 ms frames near them.
-enum WordTimes {
+extension WordTimes {
     /// One chunk's words: (place in `words`, text, start frame, end frame) on the spectrogram frames (10 ms), and what
     /// went wrong, if anything (as transformers' `alignment_error`).
     static func align(words: [String], tokenizer: AlignmentTokenizer, heads: AlignmentHeads, T: Int, T3: Int,
@@ -71,26 +71,6 @@ enum WordTimes {
     /// NFKC; on 7,860 LibriSpeech transcripts this gives transformers' words and labels exactly.
     static func splitWords(_ text: String) -> [String] {
         text.precomposedStringWithCompatibilityMapping.split(whereSeparator: \.isWhitespace).map(String.init)
-    }
-
-    /// Whether a transcript is timed token by token instead of splitting it at spaces, as transformers decides it:
-    /// Chinese and Japanese always, and with "auto" (the model doesn't say which language it heard) a text whose
-    /// letters are mostly Chinese characters or kana.
-    static func isTimedByToken(_ text: String, language: String) -> Bool {
-        guard language == "auto" else { return language == "zh" || language == "ja" }
-        var letters = 0, unspaced = 0
-        for s in text.unicodeScalars {
-            switch s.properties.generalCategory {
-            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: letters += 1
-            default: continue
-            }
-            switch s.value {
-            case 0x4E00...0x9FFF, 0x3400...0x4DBF, 0x20000...0x2A6DF, 0x2A700...0x2CEAF, 0xF900...0xFAFF, 0x2F800...0x2FA1F,  // Chinese characters
-                 0x3040...0x30FF, 0x31F0...0x31FF, 0xFF66...0xFF9F: unspaced += 1  // kana
-            default: break
-            }
-        }
-        return 2 * unspaced > letters
     }
 
     static func logSigmoid(_ x: Double) -> Double { min(x, 0) - log1p(exp(-abs(x))) }

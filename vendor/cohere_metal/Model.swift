@@ -74,9 +74,11 @@ public final class Model {
     public let folder: URL
 
     public static var defaultFolder: URL {
+        #if DEBUG
         if let env = ProcessInfo.processInfo.environment["COHERE_METAL_DIR"], !env.isEmpty {
             return URL(fileURLWithPath: env, isDirectory: true)
         }
+        #endif
         #if os(macOS)
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/cohere-metal/nano", isDirectory: true)
         #else

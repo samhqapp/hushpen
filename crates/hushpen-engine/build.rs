@@ -1,5 +1,8 @@
 //! On Linux and Windows with Vulkan, the worker opens the Vulkan loader at run time (see vulkan_loader.c).
 
+#[path = "nano/staging.rs"]
+mod staging;
+
 fn main() {
     if std::env::var("TARGET").as_deref() == Ok("aarch64-apple-darwin") {
         build_nano();
@@ -27,6 +30,8 @@ fn build_nano() {
     let vendor = "../../vendor/cohere_metal";
     println!("cargo:rerun-if-changed={vendor}");
     println!("cargo:rerun-if-changed=nano");
+    println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");
+    println!("cargo:rerun-if-env-changed=SDKROOT");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo output"));
     let binary = out.ancestors().nth(3).unwrap().join("hushpen_nano");
     let sdk = Command::new("xcrun")
@@ -39,6 +44,7 @@ fn build_nano() {
             .and_then(|v| v.parse::<u32>().ok())
             .is_some_and(|v| v >= 26)
     }) {
+        staging::remove_stale_helper(&binary).expect("remove stale Nano helper");
         println!("cargo:warning=Nano uses the standard engine with SDKs before macOS 26");
         return;
     }
@@ -56,6 +62,9 @@ fn build_nano() {
         "-o",
     ])
     .arg(out.join("hushpen_nano"));
+    if std::env::var("PROFILE").as_deref() == Ok("debug") {
+        cmd.args(["-D", "DEBUG"]);
+    }
     let library = out.join("nano.metallib");
     let compiled = Command::new("xcrun")
         .args([

@@ -119,7 +119,7 @@ fn last_error() -> String {
 }
 
 /// The text and the timed words of one window, from the runtime's JSON.
-fn parse(json: &str) -> Result<(String, Vec<Segment>), EngineError> {
+fn parse(json: &str, samples: usize) -> Result<(String, Vec<Segment>), EngineError> {
     let data: serde_json::Value =
         serde_json::from_str(json).map_err(|e| EngineError::Failed(e.to_string()))?;
     let malformed = || EngineError::Failed("invalid transcript from Cohere Transcribe".into());
@@ -129,17 +129,36 @@ fn parse(json: &str) -> Result<(String, Vec<Segment>), EngineError> {
         .trim()
         .to_owned();
     let mut words = Vec::new();
+    let space = if data["compact"] == true { "" } else { " " };
     for word in data["words"].as_array().ok_or_else(malformed)? {
         let start = word["start"].as_f64().ok_or_else(malformed)?;
         let end = word["end"].as_f64().ok_or_else(malformed)?;
-        let word = word["word"].as_str().ok_or_else(malformed)?;
+        let word = word["word"]
+            .as_str()
+            .or_else(|| word["chunk"].as_str())
+            .ok_or_else(malformed)?;
         words.push(Segment {
             start_ms: (start * 1000.0).round() as u64,
             end_ms: (end * 1000.0).round() as u64,
-            text: format!(" {}", word.trim()),
+            text: format!("{space}{}", word.trim()),
+        });
+    }
+    // Older helpers may have returned text without any alignment at all.
+    if words.is_empty() && !text.is_empty() {
+        words.push(Segment {
+            start_ms: 0,
+            end_ms: (samples * 1000 / windows::SAMPLE_RATE) as u64,
+            text: format!("{space}{text}"),
         });
     }
     Ok((text, words))
+}
+
+fn validate_samples(pcm: &[f32]) -> Result<(), EngineError> {
+    if pcm.iter().any(|sample| !sample.is_finite()) {
+        return Err(EngineError::Failed("non-finite Cohere audio sample".into()));
+    }
+    Ok(())
 }
 
 impl AsrEngine for Cohere {
@@ -195,6 +214,7 @@ impl AsrEngine for Cohere {
         let mut segments = windows::Join::default();
         let mut texts = Vec::new();
         while let Some((window, pcm)) = input.next(cancel)? {
+            validate_samples(pcm)?;
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             if let Self::Nano(engine) = self
                 && !standby
@@ -242,7 +262,7 @@ impl AsrEngine for Cohere {
             }
             // SAFETY: the result is nul-terminated and owned by the model until the next call.
             let json = unsafe { CStr::from_ptr(ptr) }.to_string_lossy();
-            let (text, words) = parse(&json)?;
+            let (text, words) = parse(&json, pcm.len())?;
             texts.push(text);
             segments.add(&window, words);
             progress(input.fraction_read());
@@ -276,6 +296,10 @@ impl AsrEngine for Cohere {
 }
 
 #[cfg(test)]
+#[path = "../nano/staging.rs"]
+mod staging;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -290,12 +314,50 @@ mod tests {
 
     #[test]
     fn parses_text_and_timed_words() {
-        let (text, words) =
-            parse(r#"{"text":" Hi there.","words":[{"word":"Hi","start":0.1,"end":0.3}]}"#)
-                .unwrap();
+        let (text, words) = parse(
+            r#"{"text":" Hi there.","words":[{"word":"Hi","start":0.1,"end":0.3}]}"#,
+            16000,
+        )
+        .unwrap();
         assert_eq!(text, "Hi there.");
         assert_eq!(words[0].start_ms, 100);
         assert_eq!(words[0].text, " Hi");
-        assert!(parse(r#"{"text":1}"#).is_err());
+        assert!(parse(r#"{"text":1}"#, 16000).is_err());
+    }
+
+    #[test]
+    fn rejects_nonfinite_audio_before_either_decoder() {
+        for sample in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(validate_samples(&[0.0, sample]).is_err());
+        }
+        assert!(validate_samples(&[-1.0, 0.0, 1.0]).is_ok());
+    }
+
+    #[test]
+    fn standard_and_nano_keep_untimed_chunks_between_timed_windows() {
+        let mut join = windows::Join::default();
+        let rate = windows::SAMPLE_RATE;
+        let responses = [
+            r#"{"text":"first","words":[{"word":"first","start":1,"end":2}]}"#,
+            r#"{"text":"middle stays here","words":[{"word":"middle","start":7,"end":8},{"chunk":"stays here","start":8,"end":33}]}"#,
+            r#"{"text":"whole window","words":[]}"#,
+            r#"{"text":"last","words":[{"word":"last","start":10,"end":11}]}"#,
+        ];
+        for (i, json) in responses.iter().enumerate() {
+            let start = i * 110 * rate;
+            let window = windows::Window {
+                start,
+                end: start + 120 * rate,
+                keep_from: start + 5 * rate,
+                keep_to: start + 115 * rate,
+            };
+            join.add(&window, parse(json, 120 * rate).unwrap().1);
+        }
+        let segments = join.into_segments();
+        assert_eq!(
+            segments.iter().map(|s| s.text.as_str()).collect::<String>(),
+            " first middle stays here whole window last"
+        );
+        assert_eq!(segments[2].start_ms, 118_000);
     }
 }

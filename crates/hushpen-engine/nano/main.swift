@@ -24,9 +24,11 @@ guard getppid() == parent else { exit(2) }
 
 let started = ProcessInfo.processInfo.systemUptime
 func profileLoad(_ phase: String) {
+    #if DEBUG
     if ProcessInfo.processInfo.environment["HUSHPEN_NANO_PROFILE"] != nil {
         fputs("Nano \(phase) \(Int((ProcessInfo.processInfo.systemUptime - started)*1000)) ms\n", stderr)
     }
+    #endif
 }
 
 // One model per process. EOF, a thrown error or a Metal failure lets the
@@ -54,9 +56,11 @@ while true {
         pcm.withUnsafeMutableBytes { buf in
             guard fread(buf.baseAddress!, 4, count, stdin) == count else { exit(4) }
         }
+        guard pcm.allSatisfy(\.isFinite) else { exit(5) }
         let result = try engine.transcribe(pcm, mode: .verbatim, language: language, timestamps: true)
-        let words: [[String: Any]] = result.words.map { ["word": $0.text, "start": $0.start, "end": $0.end] }
-        var response = try JSONSerialization.data(withJSONObject: ["text": result.text, "words": words])
+        let words: [[String: Any]] = result.words.map { [($0.wholeChunk ? "chunk" : "word"): $0.text, "start": $0.start, "end": $0.end] }
+        let compact = WordTimes.isTimedByToken(result.text, language: language)
+        var response = try JSONSerialization.data(withJSONObject: ["text": result.text, "words": words, "compact": compact])
         response.append(10)
         try output.write(contentsOf: response)
     }

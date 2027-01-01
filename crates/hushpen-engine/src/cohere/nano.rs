@@ -234,11 +234,7 @@ impl Session {
         if cancel.is_cancelled() {
             return Err(EngineError::Cancelled);
         }
-        let result = parse(&line)?;
-        if !result.0.is_empty() && result.1.is_empty() {
-            return Err(EngineError::Failed("missing Nano timestamps".into()));
-        }
-        Ok(result)
+        parse(&line, pcm.len())
     }
 }
 
@@ -278,6 +274,29 @@ fn guarded(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detect_joins_chinese_and_japanese_without_spaces() {
+        let source = include_str!("../../../../vendor/cohere_metal/spacing.swift");
+        let cases = r#"
+            precondition(WordTimes.joinChunks(["你", "好"], "auto") == "你好")
+            precondition(WordTimes.joinChunks(["a", "かな"], "auto") == "aかな")
+            precondition(WordTimes.joinChunks(["one", "", "two"], "auto") == "one two")
+            precondition(WordTimes.joinChunks(["a", "b"], "ja") == "ab")
+        "#;
+        let mut swift = Command::new("xcrun")
+            .args(["swift", "-"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        swift
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(format!("{source}\n{cases}").as_bytes())
+            .unwrap();
+        assert!(swift.wait().unwrap().success());
+    }
 
     #[test]
     fn only_known_macs_with_metal_four() {

@@ -13,10 +13,12 @@ public enum GPUProfile: String, CaseIterable {
 
     public static func detect(device: MTLDevice) -> (profile: GPUProfile, coreCount: Int) {
         let cores = detectGPUCoreCount(device: device)
+        #if DEBUG
         if let raw = ProcessInfo.processInfo.environment["COHERE_METAL_PROFILE"],
            let forced = GPUProfile(rawValue: raw.lowercased()) {
             return (forced, cores)
         }
+        #endif
         // MTLGPUFamilyApple10 = 1010 (M5 / A19+ with GPU Neural Accelerators).
         let isApple10: Bool = {
             if let fam10 = MTLGPUFamily(rawValue: 1010), device.supportsFamily(fam10) { return true }
