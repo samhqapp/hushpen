@@ -2,20 +2,11 @@ import CoreML
 import Foundation
 import Metal
 
-/// The encoder as a Core ML model on the Neural Engine (tools/export_coreml.py), in place of the Metal encoder. It takes
-/// the Metal engine's raw log-mel frames and per-bin stats, padded to one of a few lengths, and writes the encoder's
-/// output rows. The Neural Engine uses less power than the GPU for the same work.
-///
-/// The model is encoder.mlmodelc, one multifunction model: a function "b<B>" per padded mel length B, all sharing one
-/// copy of the weights. Each function loads as its own MLModel, and switching between loaded functions costs nothing.
-/// They load on a background thread: the first load on a Mac compiles each function for the Neural Engine, which takes
-/// 1-2 minutes in all (macOS caches that, but may drop it under memory pressure), and a warm load still takes ~2 s.
-/// Until a clip's length has a function loaded, the engine runs the Metal encoder for it.
+/// Load only the longest function. It covers every chunk of a long recording
+/// without keeping six more Core ML models resident for short dictations.
 final class NeuralEncoder {
     /// Padded mel lengths, one function each (export_coreml.py BUCKETS).
-    static let buckets = Array(stride(from: 512, through: 3584, by: 512))
-    /// Loaded before the others: it holds clips up to 10.24 s, most of what a dictation app sees.
-    static let first = 1024
+    static let buckets = [3584]
     /// Output rows of the longest bucket: an `enc` buffer must hold this many, since Core ML writes the whole bucket.
     static let maxRows = buckets.last! / 8
 
@@ -23,19 +14,28 @@ final class NeuralEncoder {
     private var models: [Int: MLModel] = [:]
     private var failure: Error?
     private let loading = DispatchGroup()
+    private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global())
 
-    init(folder: URL) throws {
-        let url = folder.deletingLastPathComponent().appendingPathComponent("cohere_transcribe_2_nano.mlmodelc")
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            throw EngineError.badModel("no encoder.mlmodelc in \(folder.path): run tools/export_coreml.py")
+    init(model: Model) {
+        pressure.setEventHandler { [weak self] in
+            guard let self, !memoryAvailable() else { return }
+            lock.withLock { self.models.removeAll() }
         }
+        pressure.resume()
         loading.enter()
-        Thread.detachNewThread { [self] in
+        DispatchQueue.global(qos: .utility).async { [self] in
             defer { loading.leave() }
-            // First-time Neural Engine compiles don't overlap, so the first function comes alone; warm loads of the rest
-            // do overlap (~1.7 s for all seven at once instead of ~4 s one after another).
-            load(url, [NeuralEncoder.first])
-            load(url, NeuralEncoder.buckets.filter { $0 != NeuralEncoder.first })
+            do {
+                packedWrite.wait()
+                try waitForMemory()
+                let url = try NanoGraph.prepare(model)
+                try waitForMemory()
+                load(url, NeuralEncoder.buckets)
+                profileLoad(ready ? "encoder ready" : "encoder failed \(String(describing: failure))")
+            } catch {
+                lock.withLock { failure = error }
+                profileLoad("graph failed \(error)")
+            }
         }
     }
 
@@ -60,7 +60,7 @@ final class NeuralEncoder {
                 let p = lens.dataPointer.assumingMemoryBound(to: Float.self)
                 p[0] = Float(bucket); p[1] = Float(bucket / 2); p[2] = Float(bucket / 4); p[3] = Float(bucket / 8)
                 _ = try m.prediction(from: MLDictionaryFeatureProvider(dictionary: ["mel": mel, "stats": stats, "lens": lens]))
-                lock.withLock { models[bucket] = m }
+                lock.withLock { if memoryAvailable() { models[bucket] = m } }
             } catch {
                 lock.withLock { failure = failure ?? error }
             }

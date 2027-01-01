@@ -51,6 +51,7 @@ public final class Engine: ChunkModel {
     /// Set when the encoder runs on the Neural Engine (Core ML) instead of the GPU.
     private let neural: NeuralEncoder?
     var useNeural = false
+    var neuralReady: Bool { neural?.ready == true }
     /// The Neural Engine path's two sets of chunk buffers, and the command queue the pipelined path makes mel on, so
     /// it never waits behind the decoder's command buffers.
     private var slots: [NeuralSlot] = []
@@ -107,7 +108,7 @@ public final class Engine: ChunkModel {
         guard encoder != .neuralEngine || cfg.encoder.dim == 768 else {
             throw EngineError.badModel("the Neural Engine encoder supports Nano only; use the GPU for the 2.15B model")
         }
-        neural = encoder == .neuralEngine ? (try? NeuralEncoder(folder: folder)) : nil
+        neural = encoder == .neuralEngine ? NeuralEncoder(model: model) : nil
         detok = try Detokenizer(folder: folder)
 
         maxFrames = Int(Engine.maxClipSeconds * 16000) / cfg.mel.hop + 1
@@ -222,6 +223,9 @@ public final class Engine: ChunkModel {
         encCosSin = ropeTablePacked(maxT3 + 8, D / cfg.encoder.heads, cfg.encoder.rope_theta)
         decCosSin = ropeTablePacked(maxLen + 8, cfg.decoder.head_dim, cfg.decoder.rope_theta)
         try warmPipelines()
+        // Hushpen requests word times on every window. Compile the timing
+        // kernels into the same archive before the helper announces readiness.
+        alignment = (try AlignmentHeads(gpu: gpu, model: model), try AlignmentTokenizer(folder: folder))
         gpu.finishArchive()
         guard cfg.decoder.dim == 1024 else { throw EngineError.badModel("dec_next expects a decoder width of 1024") }
         guard cfg.prompts.values.allSatisfy({ $0.values.allSatisfy { $0.count <= Engine.maxRows } }) else { throw EngineError.badModel("prompt longer than \(Engine.maxRows)") }

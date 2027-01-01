@@ -1,114 +1,72 @@
 import Foundation
 import Metal
 
-/// The decoder and both encoders share buffers. Only one call may use them.
-/// Core ML preparation runs outside that lock, including the first compilation.
+// Preparing the optional function never locks the microphone or decoder.
 final class NanoSession {
     private let engine: Engine
-    private let lock = NSLock()
     private var recording = false
-    private var prepared = false
-    private var scheduled = false
-    private var measurements = [[Double](), [Double]()]
-    private let choice: URL
+    private var failed = false
 
     init(model: URL, device: MTLDevice) throws {
-        let folder = model.deletingLastPathComponent()
-        let chip = device.name.replacingOccurrences(of: " ", with: "_")
-        let system = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
-        choice = folder.appendingPathComponent(".nano_v1_\(chip)_\(system)")
-        let installed = folder.appendingPathComponent("cohere_transcribe_2_nano.mlmodelc")
-        let candidate = FileManager.default.fileExists(atPath: installed.path)
-            && (try? String(contentsOf: choice, encoding: .utf8)) != "gpu"
+        let system = ProcessInfo.processInfo
+        var candidate = device.name == "Apple M4 Pro"
+            && system.physicalMemory >= 24 << 30
+            && system.isOperatingSystemAtLeast(.init(majorVersion: 27, minorVersion: 3, patchVersion: 1))
+        #if DEBUG
+        if system.environment["HUSHPEN_NANO_GPU_ONLY"] == "1" { candidate = false }
+        #endif
         engine = try Engine(folder: model, encoder: candidate ? .neuralEngine : .gpu)
-        if candidate {
-            DispatchQueue.global(qos: .utility).async { [self] in
-                do {
-                    try engine.waitForNeuralEngine()
-                    lock.withLock {
-                        prepared = true
-                        selectWhenIdle()
-                    }
-                } catch {
-                    log("Nano encoder preparation failed. Continuing on GPU.")
-                }
-            }
-        }
-    }
-
-    private func log(_ message: String) {
-        FileHandle.standardError.write(Data("engine: \(message)\n".utf8))
-    }
-
-    // The caller holds the session lock. A new microphone session freezes
-    // the choice through its last partial, including pauses between words.
-    private func selectWhenIdle() {
-        guard prepared && !recording && !scheduled else { return }
-        if (try? String(contentsOf: choice, encoding: .utf8)) == "neural" {
-            prepared = false
-            engine.useNeural = true
-            log("Nano Neural Engine ready.")
-            return
-        }
-        scheduled = true
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .milliseconds(100)) { [self] in
-            lock.withLock {
-                scheduled = false
-                guard prepared && !recording else { return }
-                // Alternate devices and discard each device's first pass.
-                let index = measurements[0].count == measurements[1].count ? 0 : 1
-                let sound = (0..<80000).map { Float($0 % 73) * 0.001 - 0.036 }
-                engine.useNeural = index == 1
-                do {
-                    let start = DispatchTime.now().uptimeNanoseconds
-                    _ = try engine.transcribe(sound, mode: .verbatim, language: "auto", timestamps: true)
-                    let elapsed = DispatchTime.now().uptimeNanoseconds - start
-                    measurements[index].append(Double(elapsed))
-                    engine.useNeural = false
-                    if measurements[1].count < 4 {
-                        selectWhenIdle()
-                        return
-                    }
-                    let median = measurements.map { $0.dropFirst().sorted()[1] }
-                    engine.useNeural = median[1] < median[0]
-                    let pick = engine.useNeural ? "neural" : "gpu"
-                    try? pick.write(to: choice, atomically: true, encoding: .utf8)
-                    log("Nano selected \(pick).")
-                } catch {
-                    engine.useNeural = false
-                    log("Nano comparison failed. Continuing on GPU.")
-                }
-                prepared = false
-            }
-        }
-    }
-
-    private func run<T>(_ work: () throws -> T) throws -> T {
-        do { return try work() }
-        catch where engine.useNeural {
-            engine.useNeural = false
-            try? FileManager.default.removeItem(at: choice)
-            log("Nano prediction failed. Retrying on GPU.")
-            return try work()
-        }
     }
 
     func microphone(_ event: UInt8) throws {
-        try lock.withLock {
-            switch event {
-            case 1: recording = true
-            case 2:
-                recording = false
-                selectWhenIdle()
-            default:
-                if recording { try run { try engine.keepWarm() } }
-            }
+        switch event {
+        case 1: recording = true
+        case 2: recording = false
+        default: if recording { try engine.keepWarm() }
         }
     }
 
     func transcribe(_ pcm: [Float], _ language: String) throws -> Engine.Transcript {
-        try lock.withLock {
-            try run { try engine.transcribe(pcm, mode: .verbatim, language: language, timestamps: true) }
+        func decode() throws -> Engine.Transcript {
+            try engine.transcribe(pcm, mode: .verbatim, language: language, timestamps: true)
+        }
+        engine.useNeural = !failed && !recording && pcm.count >= 30 * 16000
+            && memoryAvailable() && engine.neuralReady
+        if engine.useNeural { profileLoad("neural window") }
+        defer { engine.useNeural = false }
+        do { return try decode() }
+        catch where engine.useNeural {
+            failed = true
+            engine.useNeural = false
+            fputs("engine: Nano prediction failed. Retrying on GPU.\n", stderr)
+            return try decode()
         }
     }
+}
+
+func memoryAvailable() -> Bool {
+    func read(_ key: String) -> Int32? {
+        var value: Int32 = 0
+        var size = MemoryLayout.size(ofValue: value)
+        return sysctlbyname(key, &value, &size, nil, 0) == 0 ? value : nil
+    }
+    // A warning can persist with over 40% available. Require at least
+    // 8 GiB of headroom then, and always stop on critical or unknown levels.
+    guard let free = read("kern.memorystatus_level"), (0...100).contains(free) else { return false }
+    switch read("kern.memorystatus_vm_pressure_level") {
+    case 1: return free >= 25
+    case 2: return free >= 35
+    default: return false
+    }
+}
+
+// Only the background cache writer waits. A transient warning while saving
+// the packed copy should not discard hundreds of megabytes of completed work.
+func waitForMemory() throws {
+    guard !memoryAvailable() else { return }
+    let deadline = DispatchTime.now() + 90
+    while !memoryAvailable() && DispatchTime.now() < deadline {
+        Thread.sleep(forTimeInterval: 1)
+    }
+    guard memoryAvailable() else { throw EngineError.badModel("memory pressure") }
 }

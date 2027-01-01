@@ -3,6 +3,9 @@ import CryptoKit
 import Foundation
 import Metal
 
+// Serialize the two large cache writes without blocking the first decode.
+let packedWrite = DispatchGroup()
+
 // Only the catalog revision has this tensor directory and these tokenizer IDs.
 // Check the entire file before using its fixed offsets or interpreting any shape.
 func loadWeights(_ url: URL, _ entries: [String: Model.Entry], _ buffer: MTLBuffer, _ length: Int) throws {
@@ -27,7 +30,9 @@ func loadWeights(_ url: URL, _ entries: [String: Model.Entry], _ buffer: MTLBuff
     try repack(data, entries, output)
     profileLoad("repacked")
     // Keep the shared buffer alive while saving. Inference only reads these weights.
+    packedWrite.enter()
     DispatchQueue.global(qos: .utility).async {
+        defer { packedWrite.leave() }
         withExtendedLifetime(buffer) { saveWeights(cache, buffer.contents(), length) }
     }
 }

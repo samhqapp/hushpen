@@ -62,6 +62,16 @@ fn build_nano() {
         "-o",
     ])
     .arg(out.join("hushpen_nano"));
+    cmd.args([
+        "-Xlinker",
+        "-sectcreate",
+        "-Xlinker",
+        "__TEXT",
+        "-Xlinker",
+        "__nano_graph",
+        "-Xlinker",
+        "nano/nano_graph.bin",
+    ]);
     if std::env::var("PROFILE").as_deref() == Ok("debug") {
         cmd.args(["-D", "DEBUG"]);
     }
