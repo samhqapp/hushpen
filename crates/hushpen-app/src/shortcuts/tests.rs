@@ -590,7 +590,6 @@ fn a_stopped_key_listener_cannot_open_the_recorder(cx: &mut TestAppContext) {
 mod view {
     use super::*;
     use crate::shell::Shell;
-    use crate::views::View;
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AnyWindowHandle, Bounds, Point, WindowBounds, WindowOptions, px, size};
 
@@ -633,11 +632,10 @@ mod view {
                 cx,
             )
         });
-        settings.update(cx, |settings, cx| settings.set_query("shortcut".into(), cx));
         shell.update(cx, |shell, cx| {
             shell.attach_settings(settings, cx);
             shell.attach_shortcuts(rig.shortcuts.clone(), cx);
-            shell.select(View::Settings, cx);
+            shell.open_settings(crate::settings::SettingsPage::Shortcuts, cx);
         });
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))
             .unwrap();
@@ -717,6 +715,20 @@ mod view {
                 .contains("Then it works here")
         );
         click(cx, handle, "settings.shortcut.pasteLast.open");
+    }
+
+    /// "I want another key" on General: Settings, the field, then the new key.
+    #[gpui_kit::test]
+    fn the_hold_key_can_be_changed_on_general(cx: &mut TestAppContext) {
+        let rig = rig(cx);
+        let (handle, shell) = open(cx, &rig);
+        shell.update(cx, |shell, cx| shell.select(crate::views::View::Home, cx));
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        for id in ["sidebar.settings", "settings.shortcut.hold"] {
+            crate::controller::testkit::click_scrolled(cx, handle, id);
+        }
+        assert_eq!(state(cx, &rig)["recording"], "hold");
     }
 
     #[gpui_kit::test]

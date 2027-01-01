@@ -1,7 +1,8 @@
 //! Window chrome that GPUI does not control the same way on every OS.
 //!
 //! GPUI 0.3.7 writes a 16384 px `max_size` on X11 and leaves the zoom button and full screen
-//! on macOS. The window resizes in height only, between two limits. The app calls
+//! on macOS. The window has one width and a height between two limits, which are the same value
+//! for the main window: it does not resize. The app calls
 //! [`lock_chrome`] once, right after the window opens, with the native handle. On X11 the lock
 //! stays on watch and writes the hints back if a later write replaces them.
 
@@ -104,8 +105,8 @@ fn motif_hints_locked(value: Option<&[u32]>) -> bool {
     value == Some(MOTIF_FRAMELESS.as_slice())
 }
 
-/// Make the window frameless, `width` wide, and resizable in height only, between the two
-/// limits: no maximize, no full screen. Safe to call on any backend; backends it does not
+/// Make the window frameless, `width` wide, and as tall as the two limits allow (equal limits
+/// hold one size): no maximize, no full screen. Safe to call on any backend; backends it does not
 /// know are left alone.
 pub fn lock_chrome(handle: WindowHandle, limits: SizeLimits) -> Result<(), ChromeError> {
     match handle {
@@ -120,6 +121,34 @@ pub fn lock_chrome(handle: WindowHandle, limits: SizeLimits) -> Result<(), Chrom
             Ok(())
         }
     }
+}
+
+/// Gives an open window new limits and the size they hold at once. Its middle stays where it is,
+/// and the window stays inside the usable part of its screen. `false` means that this backend
+/// (Wayland) places no window, so the caller resizes it. The system reports the new size through
+/// callbacks before this returns, so the caller must not hold what those callbacks need.
+pub fn resize_chrome(handle: WindowHandle, limits: SizeLimits) -> Result<bool, ChromeError> {
+    match handle {
+        #[cfg(target_os = "linux")]
+        WindowHandle::X11(window) => x11::resize(window, limits).map(|()| true),
+        #[cfg(target_os = "macos")]
+        WindowHandle::AppKit(view) => appkit::resize(view, limits).map(|()| true),
+        #[cfg(target_os = "windows")]
+        WindowHandle::Win32(window) => windows::resize(window, limits).map(|()| true),
+        _ => {
+            let _ = limits;
+            Ok(false)
+        }
+    }
+}
+
+/// Where a window of the length `old` at `start` begins on one axis once it is `new` long: its
+/// middle stays, unless that puts an end outside of the `room` that begins at `first`.
+fn recentered(start: f64, old: f64, new: f64, first: f64, room: f64) -> f64 {
+    (start + (old - new) / 2.0)
+        .min(first + room - new)
+        .max(first)
+        .round()
 }
 
 /// Leaves a fixed window only its close button: macOS hides minimize and zoom and refuses full
@@ -396,6 +425,33 @@ pub fn pointer_screen() -> Option<PointerScreen> {
     })
 }
 
+/// The room that every X11 monitor has, with the width of the whole desktop in the same units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LeastScreen {
+    pub width: f32,
+    pub height: f32,
+    pub desktop_width: f32,
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn least_of(screens: &[ScreenRect], desktop_width: f32) -> Option<LeastScreen> {
+    let least = |side: fn(&ScreenRect) -> f32| screens.iter().map(side).reduce(f32::min);
+    Some(LeastScreen {
+        width: least(|screen| screen.width)?,
+        height: least(|screen| screen.height)?,
+        desktop_width,
+    })
+}
+
+/// What fits on every X11 monitor, or `None` with no X server.
+#[cfg(target_os = "linux")]
+pub fn least_screen() -> Option<LeastScreen> {
+    let layout = overlay_x11::screens()
+        .map_err(|error| log::debug!("the screens could not be read: {error}"))
+        .ok()?;
+    least_of(&layout.screens, layout.desktop_width)
+}
+
 /// Every screen, where the pointer is, and how wide the whole desktop is, all in one unit.
 struct Layout {
     screens: Vec<ScreenRect>,
@@ -445,6 +501,21 @@ mod tests {
         assert_ne!(functions & MWM_FUNC_RESIZE, 0);
         assert_ne!(functions & MWM_FUNC_MINIMIZE, 0);
         assert_ne!(functions & MWM_FUNC_CLOSE, 0);
+    }
+
+    #[test]
+    fn a_resized_window_keeps_its_middle_and_stays_on_its_screen() {
+        // A 1175 point window in the middle of a 1920 point screen.
+        assert_eq!(recentered(372.0, 1175.0, 1410.0, 0.0, 1920.0), 255.0);
+        assert_eq!(recentered(372.0, 1175.0, 1034.0, 0.0, 1920.0), 443.0);
+        // Against an edge it grows away from the edge.
+        assert_eq!(recentered(0.0, 1175.0, 1410.0, 0.0, 1920.0), 0.0);
+        assert_eq!(recentered(745.0, 1175.0, 1410.0, 0.0, 1920.0), 510.0);
+        // A second screen left of the first one, and a menu bar of 33 points.
+        assert_eq!(recentered(-1900.0, 940.0, 1410.0, -1920.0, 1920.0), -1920.0);
+        assert_eq!(recentered(40.0, 750.0, 900.0, 33.0, 949.0), 33.0);
+        // With too little room the start stays in sight.
+        assert_eq!(recentered(10.0, 600.0, 900.0, 25.0, 700.0), 25.0);
     }
 
     #[test]
@@ -515,6 +586,18 @@ mod tests {
         assert_eq!(screen_at(&screens, 700.0, 450.0), Some(left));
         assert_eq!(screen_at(&screens, 1440.0, 0.0), Some(right));
         assert_eq!(screen_at(&screens, 3000.0, -150.0), Some(right));
+    }
+
+    #[test]
+    fn the_least_screen_is_what_fits_on_every_monitor() {
+        let wide = rect(0.0, 0.0, 2560.0, 1080.0);
+        let tall = rect(2560.0, 0.0, 1200.0, 1920.0);
+        let least = least_of(&[wide, tall], 3760.0).unwrap();
+        assert_eq!(
+            (least.width, least.height, least.desktop_width),
+            (1200.0, 1080.0, 3760.0)
+        );
+        assert_eq!(least_of(&[], 3760.0), None);
     }
 
     #[test]

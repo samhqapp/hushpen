@@ -455,7 +455,7 @@ fn share_opens_on_the_managed_server_row(cx: &mut TestAppContext) {
     assert!(present(cx, &view, "devices.share.home"));
     assert!(present(cx, &view, "devices.share.tailscale"));
     assert!(!present(cx, &view, "devices.share.all"));
-    assert!(present(cx, &view, "devices.share.name.help"));
+    assert!(present(cx, &view, "devices.share.name.note"));
     cx.update_window(view.handle, |_, window, cx| {
         view.devices
             .read(cx)

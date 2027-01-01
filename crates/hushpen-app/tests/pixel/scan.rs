@@ -1,6 +1,7 @@
 //! Scans of a capture against the hook tree the same frame gave: where color may appear, which
 //! lines may appear, and how tall each row of a group is.
 
+use hushpen_app::theme::{BODY, HELP, TOOLBAR_TITLE, TextToken, size};
 use image::RgbaImage;
 use std::fmt::Write as _;
 
@@ -71,10 +72,6 @@ const WINDOW_LIGHTS: Rect = Rect {
     h: 52.0,
 };
 
-fn scale_of(image: &RgbaImage) -> f32 {
-    image.width() as f32 / 940.0
-}
-
 /// The controls and words inside which color is allowed, each with the control that owns it.
 fn color_owners(nodes: &[Node]) -> Vec<(String, Rect)> {
     let mut owners = vec![("window lights".to_owned(), WINDOW_LIGHTS)];
@@ -96,8 +93,13 @@ fn color_owners(nodes: &[Node]) -> Vec<(String, Rect)> {
             || node.id == "home.map"
             // A running Transcribe file draws its progress ring in the accent.
             || node.id.starts_with("import.progress.")
-            // The accent check of the Cleanup profile in use.
-            || (node.id.starts_with("settings.cleanup.card.") && node.id.ends_with(".active"))
+            // The bar on the small screen of Settings, a step of the path that needs a fix, and
+            // the words the example changed.
+            || node.id.starts_with("settings.flowbar.position")
+            || node.id.starts_with("settings.path.")
+            || node.id.starts_with("settings.cleanup.example.")
+            // The menu of AI models fills its chosen option in a soft accent (owner pick).
+            || node.id.starts_with("settings.cleanup.aiModel.option.")
             || node.id.contains("status")
             || node.id.contains(".state.");
         if allowed {
@@ -109,7 +111,7 @@ fn color_owners(nodes: &[Node]) -> Vec<(String, Rect)> {
 
 /// Lists each owner that holds colored pixels, and returns the colored pixels no owner holds.
 pub fn colored_regions(image: &RgbaImage, nodes: &[Node]) -> (String, Vec<String>) {
-    let scale = scale_of(image);
+    let scale = super::SCALE as f32;
     let owners = color_owners(nodes);
     let mut held = vec![0usize; owners.len()];
     let mut stray: Vec<(u32, u32)> = Vec::new();
@@ -172,7 +174,7 @@ fn differs(a: [u8; 4], b: [u8; 4]) -> bool {
 /// The lines of the capture: runs of at least 40 logical pixels, one or two physical pixels
 /// thick, that differ from the pixels on both sides.
 fn lines_of(image: &RgbaImage) -> Vec<Line> {
-    let scale = scale_of(image);
+    let scale = super::SCALE as f32;
     let min_run = (MIN_LINE * scale) as u32;
     let (width, height) = image.dimensions();
     let pixel = |x: u32, y: u32| image.get_pixel(x, y).0;
@@ -296,6 +298,12 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
         return Some("the track of a slider");
     }
     if visible()
+        .filter(|node| node.id == "settings.path")
+        .any(|node| node.rect.has(line.from + 1.0, line.at))
+    {
+        return Some("the line between two steps of the path");
+    }
+    if visible()
         .filter(|node| node.focused)
         .any(|node| node.rect.inflated(BLEED).has(line.from + 1.0, line.at))
     {
@@ -352,17 +360,6 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
             return Some("the page under the scrim of a sheet");
         }
     }
-    // The Cleanup profile list draws one rounded outline around its stacked card frames.
-    if !line.horizontal
-        && visible().any(|node| {
-            node.id.starts_with("settings.cleanup.card.")
-                && node.id.ends_with(".frame")
-                && ((line.at - node.rect.x).abs() <= TOLERANCE + 1.0
-                    || (line.at - node.rect.right()).abs() <= TOLERANCE + 1.0)
-        })
-    {
-        return Some("outline of the profile list");
-    }
     for group in visible().filter(|node| node.is("Group")) {
         let rect = group.rect;
         if line.horizontal {
@@ -373,14 +370,16 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
             {
                 return Some("group outline");
             }
-            // A line between rows spans the whole group, edge to edge. A group in a sheet sits
-            // over a group of the page, so a line that fits neither tries the next group.
+            // A line between rows starts and ends where the text of the rows does. A group in a
+            // sheet sits over a group of the page, so a line that fits neither tries the next
+            // group.
+            let inset = size::ROW_PADDING;
             if line.at > rect.y
                 && line.at < rect.bottom()
-                && (line.from - rect.x).abs() <= TOLERANCE
-                && (line.to - rect.right()).abs() <= TOLERANCE
+                && (line.from - rect.x - inset).abs() <= TOLERANCE
+                && (rect.right() - inset - line.to).abs() <= TOLERANCE
             {
-                return Some("hairline between rows, full width");
+                return Some("hairline between rows, as wide as their text");
             }
         } else {
             if line.from < rect.y - TOLERANCE || line.to > rect.bottom() + TOLERANCE {
@@ -444,17 +443,25 @@ pub fn line_report(image: &RgbaImage, nodes: &[Node]) -> (String, Vec<String>) {
     (report, problems)
 }
 
-/// The room a row has for its text: 13 px body at 1.3 and 11 px secondary at 1.3.
+/// The height of one line of text in a type.
+const fn line_of(text: TextToken) -> f32 {
+    text.size * 1.3
+}
+
+/// A row holds a title and at most one line of help. The highest are the ones of Settings.
 const ROW_MIN: f32 = 36.0;
-const ROW_MAX: f32 = 36.0 + 11.0 * 1.3 + 1.0;
+const ROW_MAX: f32 =
+    2.0 * size::SETTING_ROW_PADDING + line_of(BODY) + size::SETTING_HELP_GAP + HELP_MAX;
+const HELP_MAX: f32 = HELP.size * HELP.line_height + 1.0;
 /// A box lower than this hides the bottoms of "g" and "y" in 13 px type.
-const TITLE_MIN: f32 = 13.0 * 1.3 - 0.4;
-const TITLE_MAX: f32 = 13.0 * 1.3 + 1.0;
-const SECONDARY_MAX: f32 = 11.0 * 1.3 + 1.0;
-/// Rows that hold more than a line by design: the text areas of Read aloud, of the words of a new
-/// voice and of the cleanup prompt, the lines to read for Find best settings, and the pairing
-/// code and number.
-const TALL_ROWS: [&str; 7] = [
+const TITLE_MIN: f32 = line_of(BODY) - 0.4;
+const TITLE_MAX: f32 = line_of(BODY) + 1.0;
+/// The title of a page or a sheet has the larger type.
+const PAGE_TITLE_MAX: f32 = line_of(TOOLBAR_TITLE) + 1.0;
+/// Rows that hold more by design: the text areas of Read aloud, of the words of a new voice and of
+/// the cleanup prompt, the lines to read for Find best settings, the pairing code and number, and
+/// the note on what an online service gets.
+const TALL_ROWS: [&str; 8] = [
     "read.text",
     "voices.words",
     "home.transcript",
@@ -462,7 +469,25 @@ const TALL_ROWS: [&str; 7] = [
     "enhance.reading",
     "devices.add.code.row",
     "devices.add.number.row",
+    "devices.online.note.text",
 ];
+/// The lines that may take more than one line. Two are privacy texts that stay word for word:
+/// what Record calls keeps, and where the access token goes. One is no help: the name and the
+/// size of a model on a device, or what the device says when it cannot load it.
+const LONG_HELP: [&str; 3] = [
+    "settings.meetings.mode.row.detail",
+    "models.access.token.row.detail",
+    "devices.memory.speech.detail",
+];
+
+/// The list inside a card that scrolls by itself, the day over its rows, and the line of help at
+/// the end of a card: not rows.
+fn not_a_row(id: &str) -> bool {
+    id == "history.rows"
+        || id == "models.packs.list.scroll"
+        || id.starts_with("history.day.")
+        || id.ends_with(".help")
+}
 
 /// The rows of every group, as `(group, row, height)`, from the elements that span a group.
 pub fn rows_of(nodes: &[Node]) -> Vec<(String, String, f32)> {
@@ -514,6 +539,29 @@ pub fn cut_buttons(nodes: &[Node]) -> Vec<String> {
         .collect()
 }
 
+/// How many lines of help a page of Settings has, also below the window, and the ones that take
+/// more than one line and the rows that are too low.
+pub fn help_report(nodes: &[Node]) -> (usize, Vec<String>) {
+    let mut problems = Vec::new();
+    let of_settings = nodes.iter().filter(|node| node.rect.h > 0.0);
+    let mut helps = 0;
+    for node in of_settings {
+        let help = node.id.ends_with(".detail") || node.id.ends_with(".help");
+        helps += usize::from(help);
+        if help && node.rect.h > HELP_MAX && !LONG_HELP.contains(&node.id.as_str()) {
+            problems.push(format!(
+                "{} is {:.1} px high: help is one line",
+                node.id, node.rect.h
+            ));
+        }
+        let row = node.id.starts_with("settings.") && node.id.ends_with(".row");
+        if row && node.rect.h < size::SETTING_ROW_HEIGHT - 0.1 {
+            problems.push(format!("{} is {:.1} px high", node.id, node.rect.h));
+        }
+    }
+    (helps, problems)
+}
+
 /// A table of the rows of every group, and the rows and lines of text that break the sizes.
 pub fn row_report(nodes: &[Node]) -> (String, Vec<String>) {
     let mut report = String::new();
@@ -535,7 +583,7 @@ pub fn row_report(nodes: &[Node]) -> (String, Vec<String>) {
     }
     for (group, row, height) in rows {
         writeln!(report, "row {height:>6.1} px {row} in {group}").unwrap();
-        if TALL_ROWS.contains(&row.as_str()) {
+        if TALL_ROWS.contains(&row.as_str()) || not_a_row(&row) {
             continue;
         }
         if height < ROW_MIN - 0.1 || height > ROW_MAX {
@@ -548,10 +596,17 @@ pub fn row_report(nodes: &[Node]) -> (String, Vec<String>) {
         .iter()
         .filter(|node| node.visible && !node.is("Group"))
     {
-        let limit = if node.id.ends_with(".title") {
+        let page_title = node.id == "view.title"
+            || node.id.ends_with(".sheet.title")
+            || (node.is("Heading") && node.id.ends_with(".title"));
+        let limit = if page_title {
+            PAGE_TITLE_MAX
+        } else if node.id.ends_with(".title") {
             TITLE_MAX
+        } else if LONG_HELP.contains(&node.id.as_str()) {
+            2.0 * HELP_MAX
         } else if node.id.ends_with(".detail") || node.id.ends_with(".help") {
-            SECONDARY_MAX
+            HELP_MAX
         } else {
             continue;
         };
@@ -563,7 +618,7 @@ pub fn row_report(nodes: &[Node]) -> (String, Vec<String>) {
         }
         if node.rect.h > limit {
             problems.push(format!(
-                "{} is {:.1} px high: more than one line",
+                "{} is {:.1} px high: more lines than it may have",
                 node.id, node.rect.h
             ));
         }
@@ -673,7 +728,7 @@ mod tests {
         };
         for id in [
             "settings.shortcut.hold.text",
-            "settings.flowbar.position.current",
+            "settings.general.profile.current",
         ] {
             assert_eq!(found(id, 13.0), 1, "{id}: as high as the type");
             assert_eq!(found(id, 17.0), 0, "{id}: one whole line");

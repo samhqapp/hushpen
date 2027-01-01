@@ -3,9 +3,10 @@
 
 use super::controls::{Slider, field, slider, switch};
 use super::menu::{PopUp, pop_up};
-use super::{ROW_GAP, icon, secondary, text_column, title, value};
+use super::scope::is_roomy;
+use super::{ROW_GAP, icon, text_column, title, value};
 use crate::hook;
-use crate::theme::{BODY, Palette, StyledType, radius, size, space};
+use crate::theme::{BODY, HELP, Palette, SECONDARY, StyledType, radius, size, space};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::InputState;
@@ -16,17 +17,23 @@ use gpui_kit::{
 };
 use std::sync::Arc;
 
-/// One line of a group: icon, text, then a value or controls on the right.
+/// One line of a group: icon, text, then a value or controls on the right. On a page of Settings
+/// ([`super::roomy`]) it is higher.
 pub fn row(palette: Palette) -> Div {
+    let (height, padding) = if is_roomy() {
+        (size::SETTING_ROW_HEIGHT, size::SETTING_ROW_PADDING)
+    } else {
+        (size::ROW_MIN_HEIGHT, space::XS + space::XXS)
+    };
     div()
         .flex()
         .items_center()
         .gap(px(ROW_GAP))
         .w_full()
         .flex_none()
-        .min_h(px(size::ROW_MIN_HEIGHT))
+        .min_h(px(height))
         .px(px(size::ROW_PADDING))
-        .py(px(space::XS + space::XXS))
+        .py(px(padding))
         .text_token(BODY)
         .text_color(palette.label)
 }
@@ -41,7 +48,24 @@ pub fn icon_row(
 ) -> Div {
     row(palette)
         .child(icon(palette, name))
-        .child(text_column().child(title).children(detail))
+        .child(lines().child(title).children(detail))
+}
+
+/// The column of a name and the line under it.
+fn lines() -> Div {
+    let gap = if is_roomy() {
+        size::SETTING_HELP_GAP
+    } else {
+        0.0
+    };
+    text_column().gap(px(gap))
+}
+
+/// The type and the color of the help in a row.
+pub fn help_text(palette: Palette) -> Div {
+    div()
+        .text_token(if is_roomy() { HELP } else { SECONDARY })
+        .text_color(palette.label_secondary)
 }
 
 /// A title and at most one short line under it, each under its own id with its text as the
@@ -53,16 +77,22 @@ pub fn named_lines(
     detail: Option<(SharedString, String)>,
 ) -> Div {
     let text = text.into();
-    text_column()
+    // A card of two columns can be narrow, so a long name takes a second line there.
+    let name = if is_roomy() {
+        div().text_token(BODY).text_color(palette.label)
+    } else {
+        title(palette)
+    };
+    lines()
         .child(
-            title(palette)
-                .id(title_id)
+            name.id(title_id)
                 .test_support()
                 .aria_label(text.clone())
                 .child(text),
         )
         .children(detail.map(|(id, detail)| {
-            secondary(palette)
+            help_text(palette)
+                .truncate()
                 .id(id)
                 .test_support()
                 .aria_label(detail.clone())
@@ -71,9 +101,19 @@ pub fn named_lines(
         }))
 }
 
-/// A row with a title on the left, at most one short line of help under it, and a value or
-/// control on the right. `id` names the row; the title and the help take `<id>.title` and
-/// `<id>.detail`.
+/// The help of the row `id`, under `<id>.detail`. It takes a second line where the room is
+/// narrow, so none of it is cut. The help on the pages of Settings is short enough for one line.
+fn help(palette: Palette, id: &SharedString, text: String) -> impl IntoElement + use<> {
+    help_text(palette)
+        .id(SharedString::from(format!("{id}.detail")))
+        .test_support()
+        .aria_label(text.clone())
+        .w_full()
+        .child(text)
+}
+
+/// A row with a title on the left, a short help under it, and a value or control on the right.
+/// `id` names the row; the title and the help take `<id>.title` and `<id>.detail`.
 pub fn labeled_row(
     palette: Palette,
     id: SharedString,
@@ -81,16 +121,100 @@ pub fn labeled_row(
     detail: Option<String>,
     trailing: impl IntoElement,
 ) -> AnyElement {
-    let text = named_lines(
-        palette,
-        format!("{id}.title").into(),
-        label,
-        detail.map(|detail| (format!("{id}.detail").into(), detail)),
-    );
+    let detail = detail.filter(|detail| !detail.is_empty());
+    let text = named_lines(palette, format!("{id}.title").into(), label, None)
+        .children(detail.map(|detail| help(palette, &id, detail)));
     row(palette)
         .id(id)
         .test_support()
         .child(text)
+        .child(div().flex_none().flex().items_center().child(trailing))
+        .into_any_element()
+}
+
+/// A [`labeled_row`] for a wide control or a long help: the help runs under both, over the whole
+/// width of the row.
+pub fn stacked_row(
+    palette: Palette,
+    id: SharedString,
+    label: impl Into<SharedString>,
+    detail: String,
+    trailing: impl IntoElement,
+) -> AnyElement {
+    let label = label.into();
+    // A wide control leaves little room, so a long title takes a second line.
+    let title = div()
+        .id(SharedString::from(format!("{id}.title")))
+        .test_support()
+        .aria_label(label.clone())
+        .flex_1()
+        .min_w_0()
+        .child(label);
+    let help = help(palette, &id, detail);
+    let mut row = row(palette)
+        .flex_col()
+        .items_start()
+        .justify_center()
+        .gap(px(space::XS));
+    if !is_roomy() {
+        row = row.py(px(space::SM));
+    }
+    row.id(id)
+        .test_support()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(ROW_GAP))
+                .w_full()
+                .child(title)
+                .child(div().flex_none().flex().items_center().child(trailing)),
+        )
+        .child(help)
+        .into_any_element()
+}
+
+/// A [`labeled_row`] with no help, for a page that shows the settings people change most.
+pub fn short_row(
+    palette: Palette,
+    id: SharedString,
+    label: impl Into<SharedString>,
+    trailing: impl IntoElement,
+) -> AnyElement {
+    labeled_row(palette, id, label, None, trailing)
+}
+
+/// A row of a card: the muted name of a fact or a setting at the left, and its value or control
+/// at the right, with no help line. The title takes `<id>.title`.
+pub fn card_row(
+    palette: Palette,
+    id: SharedString,
+    label: impl Into<SharedString>,
+    trailing: impl IntoElement,
+) -> AnyElement {
+    let label = label.into();
+    div()
+        .id(id.clone())
+        .test_support()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(space::MD))
+        .w_full()
+        .flex_none()
+        .min_h(px(size::CARD_ROW_HEIGHT))
+        .px(px(size::ROW_PADDING))
+        .text_token(BODY)
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}.title")))
+                .test_support()
+                .aria_label(label.clone())
+                .min_w_0()
+                .truncate()
+                .text_color(palette.label_secondary)
+                .child(label),
+        )
         .child(div().flex_none().flex().items_center().child(trailing))
         .into_any_element()
 }
@@ -125,6 +249,22 @@ pub fn slider_row(
     set: impl Fn(f32, &mut App) + 'static,
 ) -> AnyElement {
     let (id, title) = (control.id.clone(), control.label);
+    labeled_row(
+        palette,
+        format!("{id}.row").into(),
+        title,
+        Some(detail.to_owned()),
+        slider_with_reading(palette, control, set),
+    )
+}
+
+/// The slider of a [`slider_row`] with its reading, for a row that is built another way.
+pub fn slider_with_reading(
+    palette: Palette,
+    control: Slider,
+    set: impl Fn(f32, &mut App) + 'static,
+) -> AnyElement {
+    let id = control.id.clone();
     let reading = value(palette)
         .id(SharedString::from(format!("{id}.value")))
         .test_support()
@@ -133,20 +273,14 @@ pub fn slider_row(
         .text_right()
         .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
         .child(control.reading.clone());
-    let trailing = div()
+    div()
         .flex_none()
         .flex()
         .items_center()
         .gap(px(space::XS))
         .child(reading)
-        .child(slider(palette, control, set));
-    labeled_row(
-        palette,
-        format!("{id}.row").into(),
-        title,
-        Some(detail.to_owned()),
-        trailing,
-    )
+        .child(slider(palette, control, set))
+        .into_any_element()
 }
 
 /// A row with a pop-up button on the right, titled with the label of the button. The row takes
@@ -295,11 +429,8 @@ pub fn notice_row(
         Notice::Alert => (IconName::CircleAlert, palette.label, Role::Alert),
         Notice::Failure => (IconName::CircleAlert, palette.error, Role::Status),
     };
-    let message = if notice == Notice::Failure {
-        div()
-    } else {
-        title(palette)
-    };
+    // A notice says what to do, so it is never cut: a long one takes a second line.
+    let message = div().text_token(BODY);
     row(palette)
         .id(id)
         .test_support()
@@ -358,8 +489,11 @@ pub fn press_row<F: Fn(&mut Window, &mut App) + 'static>(
     press: F,
 ) -> impl IntoElement + ParentElement + Styled {
     hook::mark_disabled(&id, !enabled);
+    let hover = enabled.then(|| super::row_fill(&id, palette, Some(focus)));
     let element = row(palette)
         .id(id)
+        .relative()
+        .children(hover)
         .test_support()
         .role(Role::Button)
         .aria_label(label)
@@ -370,8 +504,6 @@ pub fn press_row<F: Fn(&mut Window, &mut App) + 'static>(
         element
             .track_focus(focus)
             .cursor_pointer()
-            .hover(move |style| style.bg(palette.hover()))
-            .focus_visible(move |style| style.bg(palette.hover()))
             .on_click(on_click)
     } else {
         element.text_color(palette.label_tertiary)

@@ -78,6 +78,10 @@ pub trait Host {
     /// native call for after the App is free.
     fn hide(&mut self, cx: &mut App) -> Option<Native>;
     fn window(&self) -> Option<AnyWindowHandle>;
+    /// Whether the window can be larger than the pill and keep the pill where it is.
+    fn has_room(&self) -> bool {
+        true
+    }
 }
 
 /// Native window work that [`run`] does after the App is free again.
@@ -85,8 +89,8 @@ pub type Native = Box<dyn FnOnce()>;
 
 pub type SharedHost = Rc<RefCell<Box<dyn Host>>>;
 
-/// Opens the transcript of a saved row on the main window.
-pub type OpenHistory = Rc<dyn Fn(&str, &mut App)>;
+/// Opens History on the main window, on the transcript of a saved row when it gets one.
+pub type OpenHistory = Rc<dyn Fn(Option<&str>, &mut App)>;
 
 /// Opens the Models page on the main window.
 pub type OpenModels = Rc<dyn Fn(&mut App)>;
@@ -121,8 +125,11 @@ pub struct FlowBar {
     work_since: u64,
     /// Whether this listening run shows its words, read once as it starts, so its size holds.
     live: Option<bool>,
-    /// The pointer is on the round button of the undo or the notice pill.
+    /// The pointer is on the round button that the words can name, or on a reading.
     hover: bool,
+    /// The result, the notice, or the offer that the cross closed. It stays closed until the bar
+    /// has something else to say.
+    dismissed: Option<(&'static str, String)>,
     /// The look the bar wanted last. A bar on its way out keeps it.
     target: Props,
     /// What the bar draws on this frame.
@@ -144,6 +151,8 @@ pub struct FlowBar {
     native: WindowHandle,
     /// Device pixels per logical pixel, for the pointer. X11 only.
     scale: f32,
+    /// What [`Host::has_room`] says.
+    room: bool,
 }
 
 impl FlowBar {
@@ -164,6 +173,7 @@ impl FlowBar {
             work_since: 0,
             live: None,
             hover: false,
+            dismissed: None,
             target: Props::new(BarState::Idle),
             props: Props::gone(),
             painted_clear: false,
@@ -177,6 +187,7 @@ impl FlowBar {
             drag_origin: None,
             native: WindowHandle::Other,
             scale: 1.0,
+            room: true,
         }
     }
 
@@ -201,7 +212,7 @@ impl FlowBar {
         )
     }
 
-    /// What "Open history" does: it gets the id of the newest saved row.
+    /// What "Open history" does: it gets the id of the saved row that the pill speaks of.
     pub fn on_open_history(&mut self, open: OpenHistory) {
         self.open_history = Some(open);
     }
@@ -335,6 +346,16 @@ impl FlowBar {
         ) {
             shown.message = notice;
         }
+        if self
+            .dismissed
+            .as_ref()
+            .is_some_and(|(key, message)| *key == shown.state.key() && *message == shown.message)
+        {
+            shown.state = BarState::Idle;
+            shown.message.clear();
+        } else {
+            self.dismissed = None;
+        }
         let state = shown.state;
         let live = if state == BarState::Listening {
             *self
@@ -388,11 +409,7 @@ impl FlowBar {
             state == BarState::Transcribing && matches!(stage, Stage::Starting | Stage::Speaking);
         if !matches!(
             state,
-            BarState::Undo
-                | BarState::Cancelled
-                | BarState::Learn
-                | BarState::Learned
-                | BarState::Ask(_)
+            BarState::Cancelled | BarState::Learn | BarState::Learned | BarState::Ask(_)
         ) && !state.is_failure()
             && !reading
         {
@@ -452,7 +469,14 @@ impl FlowBar {
             Vec::new()
         };
         let goal_size = view::size_of(&target);
-        let props = self.motion.frame(now, target, wanted, &wave, mode);
+        let mut props = self.motion.frame(now, target, wanted, &wave, mode);
+        // A window that cannot be see-through has nothing to blur into: the pill only fades.
+        let composited = composited(cx);
+        if !composited {
+            props.blur = 0.0;
+        }
+        props.room = composited && self.room;
+        let around = view::margin(&props);
         let size = self.motion.size();
         if props != self.props {
             self.props = props;
@@ -482,8 +506,8 @@ impl FlowBar {
         self.origin = at;
         self.visible.then(|| {
             Bounds::new(
-                point(px(at.0), px(at.1)),
-                gpui_kit::size(px(size.0), px(size.1)),
+                point(px(at.0 - around), px(at.1 - around)),
+                gpui_kit::size(px(size.0 + 2.0 * around), px(size.1 + 2.0 * around)),
             )
         })
     }
@@ -617,10 +641,30 @@ impl FlowBar {
         }
     }
 
-    /// The cross: the recording is thrown away, as with Esc.
+    /// The cross of a dictation: the recording is thrown away, as with Esc. A cleanup of the
+    /// selection has no dictation, so it stops on its own.
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         hook::record_event("flowbar", "cancel");
+        if self.controller.read(cx).tidying() {
+            self.controller
+                .update(cx, |controller, cx| controller.stop_tidying(cx));
+            cx.notify();
+            return;
+        }
         self.send(AppEvent::Esc, cx);
+    }
+
+    /// The cross of a result, a notice, or an offer: the pill goes, and nothing else changes.
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        hook::record_event("flowbar", "close");
+        let Props { state, message, .. } = &self.target;
+        self.dismissed = Some((state.key(), message.clone()));
+        self.hover = false;
+        if state.is_failure() {
+            self.display.clear();
+        }
+        wake(cx);
+        cx.notify();
     }
 
     /// Stop on the reading pill: the shortcut reading stops, as with Esc.
@@ -645,16 +689,20 @@ impl FlowBar {
         refused
     }
 
-    /// The "Open history" button of a failure.
+    /// The clock: History opens on the dictation the pill speaks of. A refusal has no row there,
+    /// so it opens the list.
     pub fn open_history(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.controller.read(cx).last_row_id().map(str::to_owned) else {
-            return;
-        };
+        let id = self
+            .controller
+            .read(cx)
+            .last_row_id()
+            .filter(|_| self.target.open_history || self.target.state == BarState::Result)
+            .map(str::to_owned);
         hook::record_event("flowbar", "open history");
         self.display.clear();
         if let Some(open) = self.open_history.clone() {
             // The main window reads state that this update holds, so it runs after the update.
-            cx.defer(move |cx| open(&id, cx));
+            cx.defer(move |cx| open(id.as_deref(), cx));
         }
         cx.notify();
     }
@@ -675,13 +723,12 @@ impl FlowBar {
             .update(cx, |controller, cx| controller.recover(cx))
     }
 
-    /// The pointer came onto or left the round button of the undo or the notice pill. The
-    /// text of the pill names the button at once, without waiting for the next tick.
+    /// The pointer came onto or left a round button that the words name, or a reading. The next
+    /// tick starts the change, and it comes at once.
     pub fn hover_button(&mut self, inside: bool, cx: &mut Context<Self>) {
-        self.hover = inside;
-        if self.props.hover != inside {
-            self.props.hover = inside;
-            cx.notify();
+        if self.hover != inside {
+            self.hover = inside;
+            wake(cx);
         }
     }
 
@@ -767,11 +814,15 @@ impl FlowBar {
 impl Render for FlowBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.painted_clear = self.props.presence <= 0.0;
-        let composited = Os::current()
-            .capabilities(false, crate::theme::chrome::compositor(cx))
-            .overlay_translucent;
-        view::content(&self.props, Some(&cx.entity()), composited)
+        view::content(&self.props, Some(&cx.entity()), composited(cx))
     }
+}
+
+/// Whether the window of the bar can be see-through.
+fn composited(cx: &App) -> bool {
+    Os::current()
+        .capabilities(false, crate::theme::chrome::compositor(cx))
+        .overlay_translucent
 }
 
 /// Keeps `host` in step with `bar` for as long as the app runs. Returns the host, which the
@@ -878,7 +929,9 @@ fn drive(
     bar: &WeakEntity<FlowBar>,
 ) -> Option<(Option<Duration>, Option<Native>)> {
     let screen = driver.borrow().screen(cx);
+    let room = driver.borrow().has_room();
     let Ok((plan, fast, pressed)) = bar.update(cx, |bar, cx| {
+        bar.room = room;
         let plan = bar.tick(screen, cx);
         (
             plan,

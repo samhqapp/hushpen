@@ -18,7 +18,7 @@ SMALL_Q5_BYTES=190085487
 TURBO_Q5_SHA=394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2
 SPEECH_ORDER=$(jq -er '.whisper | sort_by((if .default then 0 elif .new then 1 else 2 end), .bytes) | map(.id) | join(",")' /speech_catalog.json)
 speech_count=$(jq -er '.whisper | length' /speech_catalog.json)
-# All packs are in the state. Only English is shown before a search in this slot.
+# All packs are in the state. They share one row, which has the Language packs button.
 visible=$(jq -er '[.whisper[] | select(.languages != "tinyasr" or .default)] | length' /speech_catalog.json)
 missing=$((speech_count - 1)) # Only Base is already installed.
 
@@ -31,6 +31,13 @@ now_ms() { echo $(($(date +%s%N) / 1000000)); }
 index_of() { $HC state | jq -r ".models.models | map(.id) | index(\"$1\")"; }
 # click_row <button> <id> clicks models.<button>.<index of id>
 click_row() { $HC click "models.$1.$(index_of "$2")" >/dev/null; }
+# delete_row <id>: opens the details of the model and deletes it there
+delete_row() {
+  click_row row "$1"
+  wait_until 5 sheet_open
+  $HC click models.sheet.delete >/dev/null
+}
+sheet_open() { $HC tree | jq -e 'any(.[]; .id == "models.sheet.delete")' >/dev/null; }
 progress_at_least() { [ "$(m "$1" '.progress // 0')" -ge "$2" ]; }
 downloads_empty() { [ -z "$(ls "$DOWNLOADS" 2>/dev/null)" ]; }
 download_files() { ls "$DOWNLOADS" 2>/dev/null; }
@@ -61,7 +68,7 @@ select_model() {
 models_rendered() { $HC tree | jq -e 'any(.[]; .id | startswith("models.row."))' >/dev/null; }
 
 open_models() {
-  $HC click sidebar.models >/dev/null
+  hook_action open-view '{"view":"models"}' >/dev/null
   wait_until 5 view_is models
   # The tree follows the next frame: wait until the rows exist before a click targets one.
   wait_until 5 models_rendered
@@ -83,7 +90,7 @@ listed=$(jq -r '[.models[].id] | join(",")' "$RUN_OUT/002-state.json")
 others=$(jq '[.llm_models, .voice_models, .voice_extras, .speaker_models] | map(length) | add' "$RUN_OUT/002-state.json")
 [ "$rows" = $((visible + others)) ] || failures+="$rows rows in the tree, want $((visible + others)); "
 [ "$listed" = "$SPEECH_ORDER" ] || failures+="catalog order is $listed; "
-[ "$buttons" = $((visible - 1 + others)) ] || failures+="$buttons Download buttons, want $((visible - 1 + others)); "
+[ "$buttons" = $((visible - 2 + others)) ] || failures+="$buttons Get buttons, want $((visible - 2 + others)); "
 [ "$(jq -r '.models[] | select(.id == "base-q5_1") | "\(.state) \(.active)"' "$RUN_OUT/002-state.json")" = "ready true" ] || failures+="base-q5_1 is not ready and active; "
 [ "$(jq '[.models[] | select(.state == "not_downloaded")] | length' "$RUN_OUT/002-state.json")" = "$missing" ] || failures+="expected $missing speech models awaiting download; "
 [ "$(jq '[.models[] | select(.bytes > 0)] | length' "$RUN_OUT/002-state.json")" = "$speech_count" ] || failures+="a model has no size; "
@@ -111,7 +118,7 @@ while [ $(($(now_ms) - started)) -lt 420000 ]; do
     $HC click sidebar.history >/dev/null
     wait_until 1 view_is history && h_ms=$(($(now_ms) - t0)) || h_ms=-1
     t0=$(now_ms)
-    $HC click sidebar.models >/dev/null
+    hook_action open-view '{"view":"models"}' >/dev/null
     wait_until 1 view_is models && m_ms=$(($(now_ms) - t0)) || m_ms=-1
     responsive="History ${h_ms} ms, Models ${m_ms} ms"
   fi
@@ -234,7 +241,7 @@ select_model base-q5_1
 wait_until 30 m_is small-q5_1 .state ready
 open_models
 shot 008-before
-click_row delete base-q5_1
+delete_row base-q5_1
 wait_until 5 m_is base-q5_1 .state not_downloaded
 shot 008-after-default-delete
 failures=""
@@ -244,7 +251,7 @@ moved=$($HC state | jq -r .models.active)
 [ "$moved" = small-q5_1 ] || failures+="the default is $moved after the delete, not small-q5_1; "
 wait_until 5 chosen_is small-q5_1 || failures+="settings.json names '$(chosen)', not small-q5_1; "
 [ "$($HC state | jq -r .models.notice)" = null ] || failures+="a notice shows: $($HC state | jq -c .models.notice); "
-click_row delete small-q5_1
+delete_row small-q5_1
 wait_until 5 m_is small-q5_1 .state not_downloaded
 shot 008-after-delete
 [ ! -e "$MODELS/ggml-small-q5_1.bin" ] || failures+="small-q5_1 .bin is still there; "

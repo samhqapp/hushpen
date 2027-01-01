@@ -54,7 +54,9 @@ fn bar_on(cx: &mut TestAppContext, rig: Rig) -> Bar {
         let source = Rc::clone(&pointer);
         bar.pointer = Rc::new(move |_| *source.borrow());
         let log = Rc::clone(&opened);
-        bar.on_open_history(Rc::new(move |id, _| log.borrow_mut().push(id.to_owned())));
+        bar.on_open_history(Rc::new(move |id, _| {
+            log.borrow_mut().push(id.unwrap_or_default().to_owned())
+        }));
     });
     Bar {
         rig,
@@ -427,6 +429,8 @@ fn a_fresh_install_shows_no_bar_until_a_dictation_starts(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn a_bar_that_goes_away_fades_out_before_its_window_closes(cx: &mut TestAppContext) {
+    // Without a compositor the window cannot be see-through, and the bar only fades.
+    cx.update(|cx| crate::theme::chrome::set_compositor(true, cx));
     let bar = bar(cx, &["base"], "base");
     bar.bar.update(cx, |bar, _| bar.animate = true);
     bar.at(11_000);
@@ -456,11 +460,38 @@ fn a_bar_that_goes_away_fades_out_before_its_window_closes(cx: &mut TestAppConte
         BarState::Cancelled,
         "it keeps its last look while it goes"
     );
-    let mut now = gone;
-    while bar.tick(cx).is_some() {
+    let (mut now, mut blurred) = (gone, 0);
+    while let Some(window) = bar.tick(cx) {
+        // The window has room for the blur around the pill, and the pill stays in its place.
+        let (at, (width, height)) = bar.bar.read_with(cx, |bar, _| bar.frame());
+        let around = view::margin(&bar.props(cx));
+        let (x, y, w, h) = rect(window);
+        assert!((x + around - at.0).abs() < 0.01 && (y + around - at.1).abs() < 0.01);
+        assert!((w - 2.0 * around - width).abs() < 0.01);
+        assert!((h - 2.0 * around - height).abs() < 0.01);
+        blurred += usize::from(around > 0.0);
         now += 16;
         bar.at(now);
         assert!(now < gone + 600, "the window is still open after 600 ms");
+    }
+    assert!(blurred > 3, "{blurred} frames with a blur");
+}
+
+/// Wayland keeps its window at the size of the pill, so the pill never moves for the blur.
+#[gpui_kit::test]
+fn a_window_without_room_keeps_the_size_of_the_pill(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::theme::chrome::set_compositor(true, cx));
+    let bar = bar(cx, &["base"], "base");
+    bar.bar.update(cx, |bar, _| {
+        bar.animate = true;
+        bar.room = false;
+    });
+    for step in 0..20 {
+        bar.at(11_000 + step * 16);
+        if let Some(window) = bar.tick(cx) {
+            let (at, size) = bar.bar.read_with(cx, |bar, _| bar.frame());
+            assert_eq!(rect(window), (at.0, at.1, size.0, size.1));
+        }
     }
 }
 
@@ -736,11 +767,10 @@ fn an_ai_cleaned_paste_offers_undo_cleanup_in_place_of_the_flash(cx: &mut TestAp
     assert_eq!(bar.state(cx), BarState::Undo);
     let props = bar.props(cx);
     assert_eq!(props.message, "Pasted");
-    assert!(props.text_width > 0.0, "the line is measured");
     assert_eq!(
-        view::size_of(&props).0,
-        (2.0 * view::ROUND_END + props.text_width).ceil(),
-        "the pill fits the mark, the line, and the button"
+        view::size_of(&props),
+        view::LISTENING_SIZE,
+        "a tick stands where the wave stood, so the pill keeps its size"
     );
     let state = bar.bar.read_with(cx, |bar, _| bar.state_json());
     assert_eq!(state["state"], "undo");
@@ -913,8 +943,7 @@ fn a_second_of_frames(
             each(frame, ms, cx);
             let bounds = rect(bar.tick(cx).expect("the bar shows"));
             let props = bar.props(cx);
-            let (width, height) = props.frame.expect("the motion sizes every frame");
-            let drawn = (width * props.scale, height * props.scale);
+            let drawn = props.frame.expect("the motion sizes every frame");
             println!(
                 "FLOWBAR_FRAME {name:>12} {frame:>2} +{:>4} ms  window {:?}  pill {drawn:?}",
                 ms - from,
@@ -976,7 +1005,7 @@ fn the_pill_keeps_its_bounds_on_every_frame_of_a_state(cx: &mut TestAppContext) 
         working.iter().all(|bounds| *bounds == working[0]),
         "the transcribing pill changed its bounds: {working:?}"
     );
-    assert_eq!(working[0].2, view::TRANSCRIBING_SIZE.0);
+    assert_eq!(working[0].2, view::LISTENING_SIZE.0);
 
     bar.rig.controller.read_with(cx, |controller, _| {
         controller.show_ai_phase(Some(Phase::Preparing))
@@ -1103,6 +1132,62 @@ mod in_a_window {
     }
 
     #[gpui_kit::test]
+    fn a_refusal_opens_the_list_of_history_because_it_has_no_row(cx: &mut TestAppContext) {
+        let bar = bar(cx, &[], "base");
+        let handle = open(cx, &bar);
+        bar.at(11_000);
+        bar.click(cx);
+        frame(cx, &bar, handle);
+        click(cx, &bar, handle, "flowbar.open-history");
+        assert_eq!(*bar.opened.borrow(), [""]);
+        assert_eq!(bar.state(cx), BarState::Idle);
+    }
+
+    #[gpui_kit::test]
+    fn the_cross_closes_a_pill_until_it_has_something_else_to_say(cx: &mut TestAppContext) {
+        let target = cleaned_target();
+        let bar = cleaned_bar(cx, Some(&target));
+        let handle = open(cx, &bar);
+        click(cx, &bar, handle, "flowbar.close");
+        settle(cx, &bar.rig);
+        assert_eq!(bar.state(cx), BarState::Idle, "the offer is closed");
+        assert!(target.undos.lock().unwrap().is_empty(), "nothing is undone");
+        assert_eq!(machine_state(cx, &bar.rig), State::Done, "no new dictation");
+        bar.at(3_000 + UNDO_WINDOW_MS + 200);
+        assert_eq!(bar.state(cx), BarState::Idle);
+
+        // The next result shows again, though it says the same.
+        send_at(cx, &bar.rig, 20_000, AppEvent::Tick).unwrap();
+        bar.at(20_000);
+        assert_eq!(bar.state(cx), BarState::Idle);
+        dictate(
+            cx,
+            &bar,
+            JobOutcome::Failed(Failure::new("ENGINE_NO_SPEECH", "no audio")),
+        );
+        assert_eq!(bar.state(cx), BarState::Error);
+        frame(cx, &bar, handle);
+        click(cx, &bar, handle, "flowbar.close");
+        assert_eq!(
+            bar.state(cx),
+            BarState::Idle,
+            "though the pipeline still says failed"
+        );
+        say(
+            &bar.rig,
+            JobOutcome::Failed(Failure::new("ENGINE_NO_SPEECH", "no audio")),
+        );
+        bar.at(31_000);
+        bar.click(cx);
+        assert_eq!(bar.state(cx), BarState::Listening);
+        bar.tick(cx);
+        bar.at(34_000);
+        bar.click(cx);
+        settle(cx, &bar.rig);
+        assert_eq!(bar.state(cx), BarState::Error, "the same failure once more");
+    }
+
+    #[gpui_kit::test]
     fn the_undo_button_takes_the_cleanup_back_without_starting_a_dictation(
         cx: &mut TestAppContext,
     ) {
@@ -1128,16 +1213,19 @@ mod in_a_window {
     }
 
     #[gpui_kit::test]
-    fn the_pointer_on_the_undo_button_makes_the_pill_say_undo_paste(cx: &mut TestAppContext) {
+    fn the_undo_button_says_undo_paste_and_the_pointer_on_it_changes_no_words(
+        cx: &mut TestAppContext,
+    ) {
         let target = cleaned_target();
         let bar = cleaned_bar(cx, Some(&target));
         let handle = open(cx, &bar);
-        assert!(!bar.props(cx).hover);
+        let before = bar.props(cx);
 
         cx.update_window(handle, |_, window, cx| window.hover("flowbar.undo", cx))
             .unwrap();
         frame(cx, &bar, handle);
-        assert!(bar.props(cx).hover);
+        assert_eq!(bar.props(cx).message, before.message);
+        assert!(!bar.props(cx).hover, "only the circle itself answers");
         let label = cx
             .update_window(handle, |_, window, _| {
                 window
@@ -1146,10 +1234,6 @@ mod in_a_window {
             })
             .unwrap();
         assert_eq!(label.as_deref(), Some(view::UNDO_LABEL));
-
-        bar.bar.update(cx, |bar, cx| bar.hover_button(false, cx));
-        frame(cx, &bar, handle);
-        assert!(!bar.props(cx).hover);
     }
 
     #[gpui_kit::test]
@@ -1169,7 +1253,7 @@ mod in_a_window {
         let props = bar.props(cx);
         assert_eq!(props.state, BarState::Cancelled);
         assert_eq!(props.message, view::CANCELLED_TEXT);
-        assert!(present(cx, handle, "flowbar.mark"));
+        assert!(present(cx, handle, "flowbar.close"));
         let label = cx
             .update_window(handle, |_, window, _| {
                 window

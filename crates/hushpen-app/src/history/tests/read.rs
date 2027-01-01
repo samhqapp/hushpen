@@ -32,7 +32,7 @@ fn seed_read(view: &Fixture, id: &str, seconds: u32) -> Row {
 }
 
 #[gpui_kit::test]
-fn a_read_row_names_read_aloud_its_engine_and_its_voice(cx: &mut TestAppContext) {
+fn a_read_row_names_read_aloud_and_the_search_finds_its_voice(cx: &mut TestAppContext) {
     let view = open(cx);
     seed(&view, "D", 1_000, "dictated");
     seed_read(&view, "R", 3);
@@ -49,10 +49,7 @@ fn a_read_row_names_read_aloud_its_engine_and_its_voice(cx: &mut TestAppContext)
     assert_eq!(read["kind"], "read");
     assert_eq!(read["title"], SPOKEN);
     let meta = read["meta"].as_str().unwrap();
-    assert!(
-        meta.ends_with("Read aloud | Chatterbox Turbo | Narrator | 3.0 s"),
-        "{meta}"
-    );
+    assert!(meta.starts_with("Read aloud, "), "{meta}");
 
     view.history
         .update(cx, |history, cx| history.set_query("narrator".into(), cx));

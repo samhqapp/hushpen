@@ -8,6 +8,7 @@ pub mod instance;
 pub mod keys;
 pub mod local_time;
 pub mod login_item;
+pub mod machine;
 pub mod meeting_probe;
 pub mod memory;
 pub mod notify;

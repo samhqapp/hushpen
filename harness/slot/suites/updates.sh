@@ -74,9 +74,8 @@ start_feed_app() {
 }
 open_updates() {
   focus "$(app_window)"
-  $HC action open-view '{"view":"settings"}' >/dev/null
+  open_page app
   wait_until 10 view_is settings || return 1
-  $HC action settings-search '{"query":"updates"}' >/dev/null
   wait_until 10 tree_has settings.updates.checkNow
 }
 check_now() { hclick settings.updates.checkNow; }

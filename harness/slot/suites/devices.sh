@@ -81,7 +81,8 @@ pair_host() {
 
 [ -x /app/hushpen-host ] || setup_failed "the host program is missing"
 fresh || setup_failed "the debug desktop did not start"
-real_click sidebar.devices || setup_failed "the Devices sidebar control could not be clicked"
+real_click sidebar.settings || setup_failed "the Settings sidebar control could not be clicked"
+hclick settings.list.devices || setup_failed "Devices in the list of Settings could not be clicked"
 $HC wait view=devices 5000 >/dev/null || setup_failed "Devices did not open"
 snapshot devices-default
 failures=""

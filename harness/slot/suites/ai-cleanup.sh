@@ -141,9 +141,8 @@ read_row() {
 
 open_settings_cleanup() {
   focus "$(app_window)"
-  $HC action open-view '{"view":"settings"}' >/dev/null
+  open_page cleanup
   wait_until 10 view_is settings || return 1
-  $HC action settings-search '{"query":"cleanup"}' >/dev/null
   wait_until 10 tree_has settings.cleanup.ai
 }
 open_home() {
@@ -286,10 +285,12 @@ $HC click history.row.0 >/dev/null
 wait_until 5 tree_has history.detail
 sleep 0.4
 shot aic-005-detail
-[ "$(tree_text history.detail.rule)" = "$ROW_RULE" ] || failures+="the detail shows rule '$(tree_text history.detail.rule)'; "
-[ "$(tree_text history.detail.llm)" = "$ROW_LLM" ] || failures+="the detail shows AI text '$(tree_text history.detail.llm)'; "
-check_failures "VAL-AIC-005 self-correction" "raw '$ROW_RAW' rule '$ROW_RULE' ai '$ROW_LLM' entry '$GOT'; the detail view shows rule and AI text" "$failures"
-$HC click history.back >/dev/null 2>&1
+# The final text is the AI text; the rule text shows once Original is chosen.
+[ "$(tree_text history.detail.final)" = "$ROW_LLM" ] || failures+="the reader shows AI text '$(tree_text history.detail.final)'; "
+$HC click history.version.rule >/dev/null || failures+="the reader has no Original text; "
+wait_until 5 tree_has history.detail.rule
+[ "$(tree_text history.detail.rule)" = "$ROW_RULE" ] || failures+="the reader shows rule '$(tree_text history.detail.rule)'; "
+check_failures "VAL-AIC-005 self-correction" "raw '$ROW_RAW' rule '$ROW_RULE' ai '$ROW_LLM' entry '$GOT'; the reader shows rule and AI text" "$failures"
 
 echo "== VAL-AIC-007 an instruction in speech does not change the output"
 failures=""

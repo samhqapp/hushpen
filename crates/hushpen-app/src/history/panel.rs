@@ -1,34 +1,31 @@
-//! The History view: one group with the search box and a row for each transcript, or the detail
-//! of one transcript.
+//! The History view: the list of transcripts at the left, and at the right the one that is open
+//! with its Details ([`super::reader`]). Each side scrolls on its own. The search and the
+//! buttons of the list are in the title bar of the window.
 
-use super::transcript::{Preview, Trigger};
-use super::{Answer, History, ROW_HEIGHT, STRIP_HEIGHT, Strip};
-
-use crate::{hook, motion};
-
-use crate::theme::{self, Palette, size, space};
-
+use super::day;
+use super::{Answer, HEADING_HEIGHT, History, ROW_HEIGHT, STRIP_HEIGHT, Strip};
+use crate::theme::{self, BODY, Palette, SMALL, StyledType, TOOLBAR_TITLE, radius, size, space};
 use crate::ui::{self, Kind, Notice};
-
+use crate::{hook, motion};
 use gpui_kit::TestSupportExt as _;
-
 use gpui_kit::assets::IconName;
-
-use gpui_kit::component::input::InputState;
-
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, Entity, FocusHandle, FontFeatures, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, RenderOnce, Role, StatefulInteractiveElement, Styled,
-    Window, div, px, svg,
+    AnyElement, App, ClickEvent, Entity, FocusHandle, FontFeatures, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Role, StatefulInteractiveElement, Styled, Window,
+    div, px,
 };
-
 use hushpen_core::export::Format;
-
+use hushpen_core::{catalog, language};
 use hushpen_store::history::Row;
 
 const EMPTY_TEXT: &str = "No transcripts yet. Press Record on Home, or use your shortcut.";
-
 const TITLE_CHARS: usize = 160;
+/// How far the fill of a row stays from the edge of the card. The text of the row still starts
+/// where the title of the card starts.
+const ROW_INSET: f32 = space::SM;
+/// The width of the reader for each point of the list. In the window of the default size, the
+/// buttons under the text then fit on one line.
+const READER_SHARE: f32 = 1.4;
 
 /// What the list shows for a row.
 pub fn title(row: &Row) -> String {
@@ -118,11 +115,12 @@ pub(super) fn clip_duration(duration_ms: i64) -> String {
     format!("{}m {:02}s", total_s / 60, total_s % 60)
 }
 
-pub(super) fn elapsed_seconds(ms: i64) -> String {
-    if (1..50).contains(&ms) {
-        "<0.1 s".to_owned()
+/// A measured time: "41 ms" under a second, else "1.6 s".
+pub(super) fn elapsed(ms: i64) -> String {
+    if ms < 1000 {
+        format!("{ms} ms")
     } else {
-        seconds(ms)
+        clip_duration(ms)
     }
 }
 
@@ -141,74 +139,19 @@ pub fn source(row: &Row) -> Option<String> {
     }
 }
 
-pub(super) struct ListMeta {
-    pub parts: Vec<String>,
-    wait: Option<usize>,
-}
-
-pub(super) fn list_meta_parts(row: &Row) -> ListMeta {
-    let mut parts = vec![when_short(row.created_at)];
-    parts.extend(source(row));
-    if is_read(row) {
-        parts.extend(row.model_id.as_deref().map(engine_name));
-    }
-    if is_import(row) || is_read(row) {
-        parts.extend(row.source_name.clone());
-    }
-    if row.duration_ms > 0 {
-        parts.push(clip_duration(row.duration_ms));
-    }
-    let wait = super::timing::wait_label(row).map(|label| {
-        parts.push(label);
-        parts.len() - 1
-    });
-    append_outcome(row, &mut parts);
-    ListMeta { parts, wait }
-}
-
-pub(super) fn append_outcome(row: &Row, parts: &mut Vec<String>) {
-    // A read is always spoken to the end; the source word says what it was.
-    if !is_read(row) {
+/// The line under the text of a row: "Mail, 09:15", or the name of the file it came from. A
+/// result that is not the usual one follows, such as "Failed"; the rest is in the Details of the
+/// row.
+pub fn meta(row: &Row) -> String {
+    let file = row.source_name.clone().filter(|_| is_import(row));
+    let mut parts: Vec<String> = file.or_else(|| source(row)).into_iter().collect();
+    parts.push(when(row.created_at)[11..].to_owned());
+    let usual = row.status == "completed"
+        && (row.kind != "dictation" || row.insert_outcome.as_deref() == Some("pasted"));
+    if !usual {
         parts.push(outcome(row));
     }
-    if row.audio_removed_at.is_some() {
-        parts.push(AUDIO_REMOVED.to_owned());
-    }
-}
-
-pub fn meta(row: &Row) -> String {
-    list_meta_parts(row).parts.join(" | ")
-}
-
-pub(super) fn meta_line(palette: Palette, parts: Vec<String>, wait: Option<(usize, &Row)>) -> Div {
-    let mut line = ui::secondary(palette)
-        .flex()
-        .items_center()
-        .gap(px(space::XS + 2.0))
-        .font_features(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
-        .overflow_hidden()
-        .whitespace_nowrap();
-    for (index, part) in parts.into_iter().enumerate() {
-        if index > 0 {
-            let color = palette.label_tertiary;
-            line = line.child(
-                div()
-                    .flex_none()
-                    .w(px(1.0))
-                    .h(px(10.0))
-                    .rounded(px(0.5))
-                    .bg(theme::faded(color, 0.3))
-                    .py(px(2.0))
-                    .child(div().size_full().bg(theme::faded(color, 0.7))),
-            );
-        }
-        if let Some((_, row)) = wait.filter(|(at, _)| *at == index) {
-            line = line.child(super::timing::wait_segment(palette, row, part));
-        } else {
-            line = line.child(div().min_w_0().truncate().child(part));
-        }
-    }
-    line
+    parts.join(", ")
 }
 
 pub const AUDIO_REMOVED: &str = "Audio removed";
@@ -241,7 +184,30 @@ pub(super) fn engine_name(key: &str) -> String {
     .to_owned()
 }
 
-/// What the detail view says in place of the player, or `None` when the audio plays.
+/// The name the Models view gives a speech or cleanup model, or the id when the catalog lacks it.
+pub(super) fn model_name(id: &str) -> String {
+    let catalog = catalog::embedded();
+    catalog
+        .whisper(id)
+        .or_else(|| catalog.llm(id))
+        .map_or_else(|| id.to_owned(), |entry| entry.name.clone())
+}
+
+/// The name of a language code, as Home shows it.
+pub(super) fn language_name(code: &str) -> String {
+    match language::name(code) {
+        Some(name) => name.to_owned(),
+        None if code == language::AUTO => language::label(code).to_owned(),
+        None => code.to_owned(),
+    }
+}
+
+/// Digits of one width, so times line up and do not jump.
+pub(super) fn tabular() -> FontFeatures {
+    FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
+}
+
+/// What the reader says in place of the player, or `None` when the audio plays.
 pub fn audio_note(row: &Row, available: bool) -> Option<String> {
     if available {
         return None;
@@ -269,313 +235,22 @@ pub fn audio_note(row: &Row, available: bool) -> Option<String> {
     })
 }
 
-pub fn render(history: &Entity<History>, _: &mut App) -> impl IntoElement + use<> {
-    View {
-        history: history.clone(),
-        covered: ui::is_covered(),
-    }
+/// The search field for the title bar.
+pub fn search_field(history: &Entity<History>, cx: &App) -> impl IntoElement + use<> {
+    div()
+        .w(px(size::SEARCH_FIELD_WIDTH))
+        .child(ui::search_field(
+            theme::palette(cx),
+            hook::id("history", "search"),
+            "Search transcripts",
+            history.read(cx).search_input(),
+        ))
 }
 
-#[derive(IntoElement)]
-struct View {
-    history: Entity<History>,
-    covered: bool,
-}
-
-impl RenderOnce for View {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let history = &self.history;
-        let detail = history.read(cx).detail().cloned();
-        let key = detail.as_ref().map_or("list", |row| row.id.as_str());
-        let preview = window.use_keyed_state(
-            hook::id(
-                "history.transcript",
-                if self.covered { "covered" } else { key },
-            ),
-            cx,
-            |_, _| Preview::default(),
-        );
-        ui::covered(self.covered, || match detail {
-            Some(row) => super::detail::detail_view(history, &preview, row, cx).into_any_element(),
-            None => list_view(history, &preview, cx).into_any_element(),
-        })
-    }
-}
-
-struct Snapshot {
-    /// The drawn rows, with the index of the first, and the height of the rows above and below.
-    rows: Vec<Row>,
-    first: usize,
-    above: f32,
-    below: f32,
-    /// For each drawn row, its open suggestions.
-    strips: Vec<Vec<Strip>>,
-    row_focus: Vec<FocusHandle>,
-    query: String,
-    total: i64,
-    has_more: bool,
-    can_undo: bool,
-    confirming: bool,
-    message: Option<String>,
-    notice: Option<String>,
-    search: Entity<InputState>,
-    selecting: bool,
-    /// For each drawn row, whether it is selected.
-    selected: Vec<bool>,
-    selection_len: usize,
-    select_focus: FocusHandle,
-    select_all_focus: FocusHandle,
-    format_focus: [FocusHandle; 4],
-}
-
-/// Stacks the rows of the list into a group. A transcript row draws its own line above it, so
-/// every row is the same height, and the spacers that stand in for rows outside the screen take
-/// no line: both pass `false`.
-fn list_group(palette: Palette, rows: Vec<(AnyElement, bool)>) -> AnyElement {
-    let mut frame = ui::group_frame(hook::id("history", "list"), palette);
-    for (index, (row, lined)) in rows.into_iter().enumerate() {
-        if index > 0 && lined {
-            frame = frame.child(ui::line(palette));
-        }
-        frame = frame.child(row);
-    }
-    frame.into_any_element()
-}
-
-fn list_view(
-    history: &Entity<History>,
-    preview: &Entity<Preview>,
-    cx: &mut App,
-) -> impl IntoElement + use<> {
-    if history.read(cx).page_due() {
-        let history = history.clone();
-        cx.defer(move |cx| history.update(cx, |history, cx| history.load_more(cx)));
-    }
+/// The buttons for the title bar: Select and Clear all.
+pub fn toolbar(history: &Entity<History>, cx: &App) -> [AnyElement; 2] {
     let palette = theme::palette(cx);
-    let (snap, focus) = {
-        let view = history.read(cx);
-        let drawn = view.window_rows();
-        (
-            Snapshot {
-                rows: view.rows()[drawn.clone()].to_vec(),
-                first: drawn.start,
-                above: view.rows_height(0..drawn.start),
-                below: view.rows_height(drawn.end..view.rows().len()),
-                strips: view.rows()[drawn.clone()]
-                    .iter()
-                    .map(|row| view.strips(&row.id).to_vec())
-                    .collect(),
-                row_focus: view.row_focus[drawn].to_vec(),
-                query: view.query().to_owned(),
-                total: view.total(),
-                has_more: view.has_more(),
-                can_undo: view.can_undo(),
-                confirming: view.confirming_clear(),
-                message: view.message().map(str::to_owned),
-                notice: view.notice().map(str::to_owned),
-                search: view.search_input().clone(),
-                selecting: view.selecting(),
-                selected: view.rows()[view.window_rows()]
-                    .iter()
-                    .map(|row| view.is_selected(&row.id))
-                    .collect(),
-                selection_len: view.selection().len(),
-                select_focus: view.focus.select.clone(),
-                select_all_focus: view.focus.select_all.clone(),
-                format_focus: view.focus.export_format.clone(),
-            },
-            [
-                view.focus.clear.clone(),
-                view.focus.clear_confirm.clone(),
-                view.focus.clear_cancel.clone(),
-                view.focus.undo.clone(),
-                view.focus.more.clone(),
-            ],
-        )
-    };
-    let [
-        clear_focus,
-        confirm_focus,
-        cancel_focus,
-        undo_focus,
-        more_focus,
-    ] = focus;
-    let mut rows: Vec<(AnyElement, bool)> =
-        vec![(toolbar(palette, history, &snap, &clear_focus), true)];
-    if snap.selecting {
-        rows.push((select_bar(palette, history, &snap), true));
-    }
-    if let Some(notice) = snap.notice.clone() {
-        rows.push((notice_row(palette, "notice", notice, Notice::Info), true));
-    }
-    if snap.confirming {
-        rows.push((
-            confirm_row(palette, history, snap.total, &confirm_focus, &cancel_focus),
-            true,
-        ));
-    }
-    if snap.can_undo {
-        rows.push((undo_row(palette, history, &undo_focus), true));
-    }
-    if let Some(message) = snap.message.clone() {
-        rows.push((notice_row(palette, "message", message, Notice::Alert), true));
-    }
-    if snap.rows.is_empty() {
-        let searching = !snap.query.is_empty();
-        rows.push((
-            notice_row(
-                palette,
-                if searching { "no-results" } else { "empty" },
-                if searching {
-                    format!("No transcripts match \u{201c}{}\u{201d}.", snap.query)
-                } else {
-                    EMPTY_TEXT.to_owned()
-                },
-                Notice::Info,
-            ),
-            true,
-        ));
-    }
-    if snap.above > 0.0 {
-        rows.push((
-            div().flex_none().h(px(snap.above)).into_any_element(),
-            false,
-        ));
-    }
-    for (offset, (((row, focus), selected), strips)) in snap
-        .rows
-        .into_iter()
-        .zip(snap.row_focus)
-        .zip(snap.selected)
-        .zip(snap.strips)
-        .enumerate()
-    {
-        let mode = snap.selecting.then_some(selected);
-        let entry = entry_row(
-            palette,
-            (history, preview),
-            snap.first + offset,
-            row,
-            focus,
-            mode,
-            cx,
-        );
-        rows.push((
-            if strips.is_empty() {
-                entry
-            } else {
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .child(entry)
-                    .children(
-                        strips
-                            .into_iter()
-                            .map(|strip| strip_row(palette, history, strip)),
-                    )
-                    .into_any_element()
-            },
-            false,
-        ));
-    }
-    if snap.below > 0.0 {
-        rows.push((
-            div().flex_none().h(px(snap.below)).into_any_element(),
-            false,
-        ));
-    }
-    if snap.has_more {
-        let more = {
-            let history = history.clone();
-            move |_: &mut Window, cx: &mut App| {
-                history.update(cx, |history, cx| history.load_more(cx));
-            }
-        };
-        rows.push((
-            ui::row(palette)
-                .justify_center()
-                .child(ui::button(
-                    palette,
-                    hook::id("history", "more"),
-                    "Show more",
-                    Kind::Plain,
-                    Some(&more_focus),
-                    true,
-                    more,
-                ))
-                .into_any_element(),
-            true,
-        ));
-    }
-    list_group(palette, rows)
-}
-
-/// A suggestion under its row: "Write “Zorvanta” instead of “Zorvonto”?" with Add, Never suggest
-/// this, and ✕. On a hint for a real word, made while AI cleanup was off, Add fixes only this row.
-fn strip_row(palette: Palette, history: &Entity<History>, strip: Strip) -> AnyElement {
-    let Strip { suggestion, focus } = strip;
-    let id = suggestion.id;
-    let text = format!(
-        "Write \u{201c}{}\u{201d} instead of \u{201c}{}\u{201d}?",
-        suggestion.write, suggestion.heard
-    );
-    let press = |answer: Answer| {
-        let history = history.clone();
-        move |_: &mut Window, cx: &mut App| {
-            history.update(cx, |history, cx| history.answer_suggestion(id, answer, cx));
-        }
-    };
-    let [add_focus, never_focus, hide_focus] = &focus;
-    ui::row(palette)
-        .id(hook::id("history.suggestion", &id.to_string()))
-        .test_support()
-        .role(Role::Group)
-        .aria_label(text.clone())
-        .h(px(STRIP_HEIGHT))
-        .child(ui::icon(palette, IconName::BookA))
-        .child(ui::title(palette).flex_1().min_w_0().child(text))
-        .child(ui::button(
-            palette,
-            hook::id("history.suggestion.add", &id.to_string()),
-            "Add",
-            Kind::Default,
-            Some(add_focus),
-            true,
-            press(Answer::Add),
-        ))
-        .child(ui::button(
-            palette,
-            hook::id("history.suggestion.never", &id.to_string()),
-            "Never suggest this",
-            Kind::Plain,
-            Some(never_focus),
-            true,
-            press(Answer::Never),
-        ))
-        .child(ui::icon_button(
-            palette,
-            hook::id("history.suggestion.hide", &id.to_string()),
-            IconName::X,
-            "Hide".to_owned(),
-            "Hide this suggestion",
-            hide_focus,
-            press(Answer::Hide),
-        ))
-        .into_any_element()
-}
-
-/// A notice row of the History view, under the id `history.<name>`.
-pub(super) fn notice_row(palette: Palette, name: &str, text: String, notice: Notice) -> AnyElement {
-    ui::notice_row(palette, hook::id("history", name), text, notice, None)
-}
-
-fn toolbar(
-    palette: Palette,
-    history: &Entity<History>,
-    snap: &Snapshot,
-    clear_focus: &FocusHandle,
-) -> AnyElement {
+    let view = history.read(cx);
     let clear = {
         let history = history.clone();
         move |_: &mut Window, cx: &mut App| {
@@ -592,57 +267,357 @@ fn toolbar(
             });
         }
     };
-    let can_select = snap.total > 0 || !snap.rows.is_empty() || snap.selecting;
-    let can_clear = snap.total > 0;
-    ui::row(palette)
-        .id(hook::id("history", "toolbar"))
-        .test_support()
-        .child(
-            div().flex_1().min_w_0().child(
-                ui::field(
-                    palette,
-                    hook::id("history", "search"),
-                    "Search transcripts",
-                    &snap.search,
-                )
-                .prefix(ui::glyph(palette, IconName::Search)),
-            ),
+    let can_clear = view.total() > 0;
+    let can_select = can_clear || !view.rows().is_empty() || view.selecting();
+    ui::same_width(None, || {
+        [
+            ui::button(
+                palette,
+                hook::id("history", "select"),
+                if view.selecting() { "Done" } else { "Select" },
+                Kind::Plain,
+                can_select.then_some(&view.focus.select),
+                can_select,
+                select,
+            )
+            .into_any_element(),
+            ui::button(
+                palette,
+                hook::id("history", "clear"),
+                "Clear all",
+                Kind::Plain,
+                can_clear.then_some(&view.focus.clear),
+                can_clear,
+                clear,
+            )
+            .into_any_element(),
+        ]
+    })
+}
+
+/// The page, which takes the whole height it gets.
+pub fn render(history: &Entity<History>, window: &mut Window, cx: &mut App) -> AnyElement {
+    if history.read(cx).page_due() {
+        let history = history.clone();
+        cx.defer(move |cx| history.update(cx, |history, cx| history.load_more(cx)));
+    }
+    let palette = theme::palette(cx);
+    let notices = notices(palette, history, cx);
+    let view = history.read(cx);
+    let (none, open) = (
+        view.rows().is_empty() && view.query().is_empty(),
+        view.detail().cloned(),
+    );
+    let list = list(palette, history, cx);
+    let reader = (!none).then(|| {
+        let side = div().flex_grow(READER_SHARE).flex_basis(px(0.0)).min_w_0();
+        match open {
+            Some(row) => side
+                .h_full()
+                .child(super::reader::render(history, row, window, cx)),
+            None => side,
+        }
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(size::CARD_GAP))
+        .size_full()
+        .children(
+            (!notices.is_empty())
+                .then(|| ui::group(hook::id("history", "notices"), palette, notices)),
         )
-        .child(ui::button(
-            palette,
-            hook::id("history", "select"),
-            if snap.selecting { "Done" } else { "Select" },
-            Kind::Plain,
-            can_select.then_some(&snap.select_focus),
-            can_select,
-            select,
-        ))
-        .child(ui::button(
-            palette,
-            hook::id("history", "clear"),
-            "Clear all",
-            Kind::Plain,
-            can_clear.then_some(clear_focus),
-            can_clear,
-            clear,
-        ))
+        .child(
+            div()
+                .flex()
+                .gap(px(size::CARD_GAP))
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .flex_grow(1.0)
+                        .flex_basis(px(0.0))
+                        .min_w_0()
+                        .h_full()
+                        .child(list),
+                )
+                .children(reader),
+        )
         .into_any_element()
 }
 
+/// What asks for an answer or says what just happened, above both sides.
+fn notices(palette: Palette, history: &Entity<History>, cx: &App) -> Vec<AnyElement> {
+    let view = history.read(cx);
+    let mut rows = Vec::new();
+    if view.selecting() {
+        rows.push(ui::same_width(None, || select_bar(palette, history, view)));
+    }
+    if let Some(notice) = view.notice() {
+        rows.push(notice_row(
+            palette,
+            "notice",
+            notice.to_owned(),
+            Notice::Info,
+        ));
+    }
+    if view.confirming_clear() {
+        rows.push(ui::same_width(None, || {
+            confirm_row(
+                palette,
+                history,
+                view.total(),
+                &view.focus.clear_confirm,
+                &view.focus.clear_cancel,
+            )
+        }));
+    }
+    if view.can_undo() {
+        rows.push(undo_row(palette, history, &view.focus.undo));
+    }
+    if let Some(message) = view.message() {
+        rows.push(notice_row(
+            palette,
+            "message",
+            message.to_owned(),
+            Notice::Alert,
+        ));
+    }
+    rows
+}
+
+/// The list card. Its title stays while the rows scroll.
+fn list(palette: Palette, history: &Entity<History>, cx: &App) -> AnyElement {
+    let view = history.read(cx);
+    let searching = !view.query().is_empty();
+    let title = if searching {
+        "Search results"
+    } else {
+        "All dictations"
+    };
+    let drawn = view.window_rows();
+    let space_of = |height: f32| (height > 0.0).then(|| div().flex_none().h(px(height)));
+    let mut rows = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .pb(px(space::MD))
+        .children(space_of(view.rows_height(0..drawn.start)));
+    if view.rows().is_empty() {
+        let (name, text) = if searching {
+            (
+                "no-results",
+                format!("No transcripts match \u{201c}{}\u{201d}.", view.query()),
+            )
+        } else {
+            ("empty", EMPTY_TEXT.to_owned())
+        };
+        rows = rows.child(
+            div()
+                .id(hook::id("history", name))
+                .test_support()
+                .role(Role::Status)
+                .aria_label(text.clone())
+                .px(px(size::ROW_PADDING))
+                .py(px(space::SM))
+                .text_token(BODY)
+                .text_color(palette.label_secondary)
+                .child(text),
+        );
+    }
+    let today = day::today();
+    for index in drawn.clone() {
+        let row = &view.rows()[index];
+        rows = rows
+            .children(
+                view.has_heading(index)
+                    .then(|| heading(palette, index, day::name(day::of(row.created_at), today))),
+            )
+            .child(entry_row(palette, history, view, index, row))
+            .children(
+                view.strips(&row.id)
+                    .iter()
+                    .map(|strip| ui::same_width(None, || strip_row(palette, history, strip))),
+            );
+    }
+    rows = rows.children(space_of(view.rows_height(drawn.end..view.rows().len())));
+    if view.has_more() {
+        let more = {
+            let history = history.clone();
+            move |_: &mut Window, cx: &mut App| {
+                history.update(cx, |history, cx| history.load_more(cx));
+            }
+        };
+        rows = rows.child(
+            div()
+                .flex()
+                .justify_center()
+                .py(px(space::SM))
+                .child(ui::button(
+                    palette,
+                    hook::id("history", "more"),
+                    "Show more",
+                    Kind::Plain,
+                    Some(&view.focus.more),
+                    true,
+                    more,
+                )),
+        );
+    }
+    let card = ui::group_frame(hook::id("history", "list"), palette);
+    // Beside the reader the card keeps one height, whatever the search finds.
+    let card = if view.rows().is_empty() && !searching {
+        card
+    } else {
+        card.h_full()
+    };
+    card.child(
+        div()
+            .id(hook::id("history", "list.heading"))
+            .test_support()
+            .role(Role::Heading)
+            .aria_label(title)
+            .flex_none()
+            .px(px(size::ROW_PADDING))
+            .pt(px(size::CARD_GAP))
+            .pb(px(space::SM))
+            .text_token(TOOLBAR_TITLE)
+            .text_color(palette.label)
+            .child(title),
+    )
+    .child(
+        div()
+            .id(hook::id("history", "rows"))
+            .test_support()
+            .relative()
+            .flex_grow(1.0)
+            .flex_shrink(1.0)
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&view.scroll)
+            .child(rows)
+            .child(ui::card_fade(&view.scroll, palette.group)),
+    )
+    .into_any_element()
+}
+
+/// The day above its first row.
+fn heading(palette: Palette, index: usize, day: String) -> AnyElement {
+    div()
+        .id(hook::indexed("history", "day", index))
+        .test_support()
+        .role(Role::Heading)
+        .aria_label(day.clone())
+        .flex()
+        .items_end()
+        .flex_none()
+        .h(px(HEADING_HEIGHT))
+        .px(px(size::ROW_PADDING))
+        .pb(px(space::XS))
+        .child(ui::secondary(palette).child(day))
+        .into_any_element()
+}
+
+/// A suggestion under its row: "Write “Zorvanta” instead of “Zorvonto”?" with Add, Never suggest
+/// this, and ✕. On a hint for a real word, made while AI cleanup was off, Add fixes only this row.
+fn strip_row(palette: Palette, history: &Entity<History>, strip: &Strip) -> AnyElement {
+    let Strip { suggestion, focus } = strip;
+    let id = suggestion.id;
+    let text = format!(
+        "Write \u{201c}{}\u{201d} instead of \u{201c}{}\u{201d}?",
+        suggestion.write, suggestion.heard
+    );
+    let press = |answer: Answer| {
+        let history = history.clone();
+        move |_: &mut Window, cx: &mut App| {
+            history.update(cx, |history, cx| history.answer_suggestion(id, answer, cx));
+        }
+    };
+    let [add_focus, never_focus, hide_focus] = focus;
+    div()
+        .id(hook::id("history.suggestion", &id.to_string()))
+        .test_support()
+        .role(Role::Group)
+        .aria_label(text.clone())
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap(px(space::SM))
+        .flex_none()
+        .w_full()
+        .h(px(STRIP_HEIGHT))
+        .px(px(size::ROW_PADDING))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(ui::ROW_GAP))
+                .child(ui::icon(palette, IconName::BookA))
+                .child(ui::tooltip_if_cut(
+                    ui::title(palette)
+                        .id(hook::id("history.suggestion.text", &id.to_string()))
+                        .flex_1()
+                        .min_w_0()
+                        .child(text.clone()),
+                    text,
+                ))
+                .child(ui::icon_button(
+                    palette,
+                    hook::id("history.suggestion.hide", &id.to_string()),
+                    IconName::X,
+                    "Hide".to_owned(),
+                    "Hide this suggestion",
+                    hide_focus,
+                    press(Answer::Hide),
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(px(space::SM))
+                .pl(px(size::NAV_ICON + ui::ROW_GAP))
+                .child(ui::button(
+                    palette,
+                    hook::id("history.suggestion.add", &id.to_string()),
+                    "Add",
+                    Kind::Default,
+                    Some(add_focus),
+                    true,
+                    press(Answer::Add),
+                ))
+                .child(ui::button(
+                    palette,
+                    hook::id("history.suggestion.never", &id.to_string()),
+                    "Never suggest this",
+                    Kind::Plain,
+                    Some(never_focus),
+                    true,
+                    press(Answer::Never),
+                )),
+        )
+        .into_any_element()
+}
+
+/// A notice row of the History view, under the id `history.<name>`.
+pub(super) fn notice_row(palette: Palette, name: &str, text: String, notice: Notice) -> AnyElement {
+    ui::notice_row(palette, hook::id("history", name), text, notice, None)
+}
+
 /// The line above the list while rows are being chosen: how many, and the four formats.
-fn select_bar(palette: Palette, history: &Entity<History>, snap: &Snapshot) -> AnyElement {
+fn select_bar(palette: Palette, history: &Entity<History>, view: &History) -> AnyElement {
     let all = {
         let history = history.clone();
         move |_: &mut Window, cx: &mut App| {
             history.update(cx, |history, cx| history.toggle_select_all(cx));
         }
     };
-    let count = snap.selection_len;
+    let count = view.selection().len();
     let text = match count {
         0 => "Choose transcripts to export.".to_owned(),
         count => format!("{count} selected"),
     };
-    let can_all = !snap.rows.is_empty();
+    let can_all = !view.rows().is_empty();
     banner(
         palette,
         "select-bar",
@@ -656,14 +631,14 @@ fn select_bar(palette: Palette, history: &Entity<History>, snap: &Snapshot) -> A
                 hook::id("history", "select-all"),
                 "All",
                 Kind::Plain,
-                can_all.then_some(&snap.select_all_focus),
+                can_all.then_some(&view.focus.select_all),
                 can_all,
                 all,
             ))
             .child(format_buttons(
                 palette,
                 history,
-                &snap.format_focus,
+                &view.focus.export_format,
                 count > 0,
             )),
     )
@@ -775,37 +750,42 @@ fn undo_row(palette: Palette, history: &Entity<History>, focus: &FocusHandle) ->
 }
 
 /// A row with a sentence and the controls that answer it.
-pub(super) fn banner(
+fn banner(
     palette: Palette,
     name: &'static str,
     text: String,
     controls: impl IntoElement,
 ) -> AnyElement {
-    ui::row(palette)
-        .id(hook::id("history", name))
-        .test_support()
-        .aria_label(text.clone())
-        .child(ui::title(palette).flex_1().min_w_0().child(text))
-        .child(controls)
-        .into_any_element()
+    motion::joining(
+        hook::id("history.joining", name),
+        ui::row(palette)
+            .id(hook::id("history", name))
+            .test_support()
+            .aria_label(text.clone())
+            .child(ui::title(palette).flex_1().min_w_0().child(text))
+            .child(controls),
+    )
 }
 
+/// One row: its text, then where and when. The open one has the selection fill. While rows are
+/// being chosen, a box leads the row and the chosen ones have the fill.
 fn entry_row(
     palette: Palette,
-    (history, preview): (&Entity<History>, &Entity<Preview>),
+    history: &Entity<History>,
+    view: &History,
     index: usize,
-    mut row: Row,
-    focus: FocusHandle,
-    selection: Option<bool>,
-    cx: &App,
+    row: &Row,
 ) -> AnyElement {
-    let id = row.id.clone();
-    let selecting = selection.is_some();
-    // While rows are being chosen, a press chooses the row instead of opening it.
-    let open = {
-        let history = history.clone();
-        move |_: &mut Window, cx: &mut App| {
-            let id = id.clone();
+    let selecting = view.selecting();
+    let chosen = view.is_selected(&row.id);
+    let filled = if selecting {
+        chosen
+    } else {
+        view.detail().is_some_and(|open| open.id == row.id)
+    };
+    let press = {
+        let (history, id) = (history.clone(), row.id.clone());
+        move |cx: &mut App| {
             history.update(cx, |history, cx| {
                 if selecting {
                     history.toggle_selected(&id, cx);
@@ -816,14 +796,14 @@ fn entry_row(
         }
     };
     let on_click = {
-        let open = open.clone();
-        move |_: &ClickEvent, window: &mut Window, cx: &mut App| open(window, cx)
+        let press = press.clone();
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| press(cx)
     };
     let neighbours = history.clone();
     let on_key = move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
         let target = match event.keystroke.key.as_str() {
             "enter" | "space" => {
-                open(window, cx);
+                press(cx);
                 cx.stop_propagation();
                 return;
             }
@@ -835,123 +815,81 @@ fn entry_row(
         // The handle exists anyway: scroll to the row, and the next frame draws it focused.
         if let Some(handle) = neighbours.read(cx).reveal_row(target) {
             window.focus(&handle, cx);
+            neighbours.update(cx, |history, cx| history.follow_focus(target, cx));
             window.refresh();
             cx.stop_propagation();
         }
     };
-    let headline = title(&row);
-    let row_id = row.id.clone();
-    let ListMeta { parts, wait } = list_meta_parts(&row);
-    let detail_label = parts.join(" | ");
-    let detail = meta_line(palette, parts, wait.map(|at| (at, &row)))
-        .id(hook::indexed("history", "meta", index))
-        .test_support()
-        .aria_label(detail_label)
-        .w_full();
-    let label = match selection {
-        Some(true) => format!("{headline}, selected"),
-        _ => headline.clone(),
-    };
-    let glyph = match (selection, row.status.as_str()) {
-        (Some(true), _) => IconName::SquareCheck,
-        (Some(false), _) => IconName::Square,
-        (None, "failed") => IconName::CircleAlert,
-        (None, "cancelled") => IconName::X,
-        (None, _) if is_read(&row) => IconName::Volume2,
-        (None, _) => IconName::Clock,
-    };
-    let original = (!selecting && row.status != "cancelled")
-        .then(|| {
-            [&mut row.final_text, &mut row.rule_text, &mut row.raw_text]
-                .into_iter()
-                .find(|value| value.as_ref().is_some_and(|text| !text.trim().is_empty()))
-                .and_then(Option::take)
-                .map(gpui_kit::SharedString::from)
-        })
-        .flatten();
-    let hovered = history.read(cx).hovered_row.as_ref() == Some(&row.id);
-    let place = hook::id("history.hover", &row.id);
-    let history = history.clone();
-    let row_id_for_hover = row_id.clone();
-    let on_hover = {
-        let history = history.clone();
-        move |inside: &bool, _: &mut Window, cx: &mut App| {
-            history.update(cx, |history, cx| {
-                if *inside {
-                    history.hovered_row = Some(row_id_for_hover.clone());
-                } else if history.hovered_row.as_ref() == Some(&row_id_for_hover) {
-                    history.hovered_row = None;
-                } else {
-                    return;
-                }
-                cx.notify();
-            });
-        }
-    };
+    let (headline, meta) = (title(row), meta(row));
+    let has_text = row.kind == "meeting" || title_text(row).is_some();
+    let id = hook::indexed("history", "row", index);
+    let hover = (!filled).then(|| ui::hover_fill(&id, palette.hover(), radius::SELECTION));
     let element = div()
-        .id(hook::indexed("history", "row", index))
+        .id(id)
+        .relative()
         .test_support()
-        .track_focus(&focus)
+        .track_focus(&view.row_focus[index])
         .role(Role::Button)
-        .aria_label(label)
-        .flex_1()
-        .min_h_0()
-        .w_full()
+        .aria_label(if filled {
+            format!("{headline}, selected")
+        } else {
+            headline.clone()
+        })
+        .children(hover)
         .flex()
         .items_center()
         .gap(px(ui::ROW_GAP))
-        .px(px(size::ROW_PADDING))
+        .size_full()
+        .px(px(size::ROW_PADDING - ROW_INSET))
+        .rounded(px(radius::SELECTION))
         .cursor_pointer()
-        .on_hover(on_hover)
         .active(move |style| style.bg(palette.selection))
-        .focus_visible(move |style| style.bg(palette.hover()))
+        .focus_visible(move |style| style.bg(palette.focus()))
         .on_click(on_click)
-        .on_key_down(on_key);
-    let id = hook::indexed("history", "name", index);
-    let text = if let Some(full) = original {
-        ui::text_column().child(Trigger {
-            preview: preview.clone(),
-            history,
-            key: row_id.into(),
-            id,
-            palette,
-            shortened: headline.ends_with('\u{2026}') && full.chars().nth(TITLE_CHARS).is_some(),
-            display: headline.into(),
-            full,
-            element: ui::title(palette),
-            interactive: false,
-            suppressed: ui::is_covered(),
-        })
-    } else {
-        ui::named_lines(palette, id, headline, None)
-    }
-    .child(detail);
-    let element = element.child(ui::icon(palette, glyph)).child(text);
-    let content = motion::moving(place, f32::from(hovered), motion::FAST, move |at| {
-        let fill = if selection == Some(true) {
-            palette.selection
-        } else {
-            theme::faded(palette.hover(), at)
-        };
-        element.bg(fill).children((!selecting).then(|| {
-            div().flex_none().size(px(14.0)).child(
-                svg()
-                    .path(IconName::ChevronRight.path())
-                    .size(px(14.0))
-                    .left(px(3.0 * (at - 1.0)))
-                    .text_color(palette.label_secondary)
-                    .opacity(0.65 * at),
+        .on_key_down(on_key)
+        .children(selecting.then(|| {
+            ui::icon(
+                palette,
+                if chosen {
+                    IconName::SquareCheck
+                } else {
+                    IconName::Square
+                },
             )
         }))
-    });
-    // The line sits outside the focus fill, so it spans the group like every other line.
+        .child(
+            ui::text_column()
+                .child(
+                    ui::title(palette)
+                        .id(hook::indexed("history", "name", index))
+                        .test_support()
+                        .aria_label(headline.clone())
+                        .text_color(if has_text {
+                            palette.label
+                        } else {
+                            palette.label_secondary
+                        })
+                        .child(headline),
+                )
+                .child(
+                    ui::secondary(palette)
+                        .id(hook::indexed("history", "meta", index))
+                        .test_support()
+                        .aria_label(meta.clone())
+                        .text_token(SMALL)
+                        .font_features(tabular())
+                        .child(meta),
+                ),
+        );
     div()
-        .h(px(ROW_HEIGHT))
-        .w_full()
         .flex_none()
-        .flex()
-        .flex_col()
-        .child(ui::line(palette))
-        .child(content)
+        .w_full()
+        .h(px(ROW_HEIGHT))
+        .px(px(ROW_INSET))
+        .child(if filled {
+            element.bg(palette.selection)
+        } else {
+            element
+        })
         .into_any_element()
 }

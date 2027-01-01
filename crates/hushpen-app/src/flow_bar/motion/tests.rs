@@ -3,21 +3,23 @@
 
 use super::*;
 use crate::flow_bar::working::{self, Stage};
+use crate::motion::HAZE;
 use hushpen_core::flow_bar::BarState;
 
 const FRAME_MS: u64 = 16;
 
-/// The most a frame of 16 ms may change. A fade of 100 ms has six frames, so its steps are
-/// limited and smooth, not zero.
-const MAX_CONTENT_STEP: f32 = 0.25;
+/// The most a frame of 16 ms may change. The shortest fade is 144 ms, so its steps are limited
+/// and smooth, not zero.
+const MAX_FADE_STEP: f32 = 0.18;
 const MAX_PRESENCE_STEP: f32 = 0.31;
-const MAX_SCALE_STEP: f32 = 0.025;
+const MAX_SCALE_STEP: f32 = 0.05;
+const MAX_BLUR_STEP: f32 = 1.6;
 /// The share of a size change one frame may cover, and the most the first frame may move.
-const MAX_WIDTH_SHARE: f32 = 0.14;
-const MAX_FIRST_WIDTH_SHARE: f32 = 0.06;
+const MAX_WIDTH_SHARE: f32 = 0.16;
+const MAX_FIRST_WIDTH_SHARE: f32 = 0.03;
 /// The most a waveform bar may grow, shrink, or move in a frame while one wave turns into the
-/// next. The processing wave itself moves up to 2.5 pt in a frame.
-const MAX_BAR_STEP: f32 = 4.5;
+/// next.
+const MAX_BAR_STEP: f32 = 3.0;
 
 fn with_text(state: BarState, message: &str, width: f32) -> Props {
     Props {
@@ -44,26 +46,38 @@ fn looks() -> Vec<(&'static str, Props)> {
         text_width: 128.0,
         ..transcribing.clone()
     };
-    let notice = with_text(BarState::Error, "No speech heard", 93.0);
-    let history = Props {
-        open_history: true,
-        ..notice.clone()
+    let reading = Props {
+        stage: Stage::Speaking,
+        hover: true,
+        ..transcribing.clone()
     };
+    let cancelled = with_text(BarState::Cancelled, "Cancelled", 57.0);
     vec![
         ("idle", Props::new(BarState::Idle)),
         ("listening", Props::new(BarState::Listening)),
         ("transcribing", transcribing),
         ("cleaning", cleaning),
         ("preparing", preparing),
-        ("pasted", with_text(BarState::Result, "Pasted", 39.0)),
+        ("reading", reading),
+        ("pasted", with_text(BarState::Result, "Pasted", 0.0)),
         ("copied", with_text(BarState::Result, "Copied", 41.0)),
-        ("undo", with_text(BarState::Undo, "Pasted", 39.0)),
+        ("undo", with_text(BarState::Undo, "Pasted", 0.0)),
+        ("cancelled", cancelled.clone()),
         (
-            "cancelled",
-            with_text(BarState::Cancelled, "Cancelled", 57.0),
+            "cancelled, pointer on Recover",
+            Props {
+                hover: true,
+                ..cancelled
+            },
         ),
-        ("notice", notice),
-        ("notice with history", history),
+        (
+            "failed",
+            with_text(BarState::Error, "No speech heard", 93.0),
+        ),
+        (
+            "learn",
+            with_text(BarState::Learn, "Add “Zorvanta”?", 102.0),
+        ),
     ]
 }
 
@@ -105,26 +119,22 @@ fn width(props: &Props) -> f32 {
     props.frame.unwrap().0
 }
 
-/// The opacity the content of the frame shows with: the old content or the new.
-fn content(props: &Props) -> f32 {
-    if props.prev_fade > 0.0 {
-        props.prev_fade
-    } else {
-        props.fade
-    }
+/// The parts the frame draws.
+fn parts(props: &Props) -> Layers {
+    props.layers.clone().unwrap_or_else(|| view::at_rest(props))
 }
 
-/// Which look the content of the frame is.
-fn shown_look(props: &Props) -> (BarState, String, bool) {
-    let look = match &props.prev {
-        Some(prev) if props.prev_fade > 0.0 => prev,
-        _ => props,
-    };
-    (look.state, look.message.clone(), look.preparing())
+/// The opacity of `middle` in the frame: 0 when it has no part in it.
+fn opacity(layers: &Layers, middle: &Middle) -> f32 {
+    layers
+        .middles
+        .iter()
+        .find(|layer| layer.middle == *middle)
+        .map_or(0.0, |layer| layer.alpha)
 }
 
 #[test]
-fn a_new_bar_fades_and_grows_in_at_its_size_within_180_ms() {
+fn a_new_bar_comes_out_of_a_blur_at_its_size_in_180_ms() {
     let listening = Props::new(BarState::Listening);
     let mut motion = Motion::default();
     let first = motion.frame(0, listening.clone(), true, &[], Mode::Full);
@@ -134,27 +144,26 @@ fn a_new_bar_fades_and_grows_in_at_its_size_within_180_ms() {
         view::LISTENING_SIZE.0,
         "no growing out of a circle"
     );
-    assert_eq!(first.scale, SCALE_FROM);
+    assert_eq!(first.blur, HAZE);
     let mut last = first;
     for (now, frame) in run(&mut motion, 0, 12, &listening, true, Mode::Full) {
         assert!(frame.presence >= last.presence && frame.presence <= 1.0);
         assert!(frame.presence - last.presence <= MAX_PRESENCE_STEP, "{now}");
-        assert!(frame.scale >= last.scale && frame.scale <= 1.0);
+        assert!(frame.blur <= last.blur && last.blur - frame.blur <= MAX_BLUR_STEP);
         assert_eq!(width(&frame), view::LISTENING_SIZE.0);
         last = frame;
-        if now >= 176 {
-            assert_eq!(last.presence, 1.0, "in after {now} ms");
-        }
+        let sharp = (last.presence, last.blur) == (1.0, 0.0);
+        assert_eq!(sharp, now >= 180, "after {now} ms");
     }
     assert!(motion.is_settled());
 }
 
 #[test]
-fn a_bar_that_goes_fades_and_shrinks_a_little_in_place_and_never_shows_again_once_clear() {
+fn a_bar_that_goes_blurs_away_in_place_in_140_ms_and_never_shows_again_once_clear() {
     for (name, props) in looks() {
         let (mut motion, now) = settled(&props, Mode::Full);
         let frames = run(&mut motion, now, 20, &props, false, Mode::Full);
-        let mut last = 1.0;
+        let (mut last, mut blur) = (1.0, 0.0);
         let mut clear_at = None;
         for (at, frame) in &frames {
             assert!(frame.presence <= last, "{name}: the fade goes back at {at}");
@@ -168,7 +177,8 @@ fn a_bar_that_goes_fades_and_shrinks_a_little_in_place_and_never_shows_again_onc
                 Some(view::size_of(&props)),
                 "{name}: the window keeps its size"
             );
-            assert!((frame.scale - (SCALE_FROM + 0.04 * frame.presence)).abs() < 1e-4);
+            assert!(frame.blur >= blur && frame.blur - blur <= MAX_BLUR_STEP);
+            blur = frame.blur;
             if let Some(clear) = clear_at {
                 assert_eq!(
                     frame.presence, 0.0,
@@ -180,27 +190,82 @@ fn a_bar_that_goes_fades_and_shrinks_a_little_in_place_and_never_shows_again_onc
             last = frame.presence;
         }
         let clear = clear_at.expect("it fades out to nothing");
-        assert!(clear - now <= 176, "{name}: clear after {} ms", clear - now);
+        // The first frame that shows nothing after 140 ms.
+        assert_eq!(clear - now, 9 * FRAME_MS, "{name}");
         assert!(motion.is_gone());
-        assert_eq!(frames.last().unwrap().1.scale, SCALE_FROM);
+        assert_eq!(blur, HAZE);
     }
 }
 
 #[test]
 fn the_fade_turns_back_without_a_jump_when_the_bar_is_wanted_again() {
-    let pasted = with_text(BarState::Result, "Pasted", 39.0);
+    let pasted = with_text(BarState::Result, "Pasted", 0.0);
     let listening = Props::new(BarState::Listening);
     let (mut motion, now) = settled(&pasted, Mode::Full);
     let going = run(&mut motion, now, 4, &pasted, false, Mode::Full);
     let (at, half) = going.last().unwrap().clone();
     assert!(half.presence > 0.0 && half.presence < 1.0);
     let back = run(&mut motion, at, 12, &listening, true, Mode::Full);
-    let mut last = half.presence;
+    let (mut last, mut blur) = (half.presence, half.blur);
     for (_, frame) in &back {
         assert!((frame.presence - last).abs() <= MAX_PRESENCE_STEP);
-        last = frame.presence;
+        assert!(frame.presence >= last && frame.blur <= blur);
+        (last, blur) = (frame.presence, frame.blur);
     }
-    assert_eq!(last, 1.0);
+    assert_eq!((last, blur), (1.0, 0.0));
+}
+
+#[test]
+fn a_fade_that_turns_around_starts_from_what_shows() {
+    for n in 0..=20 {
+        let value = n as f32 / 20.0;
+        assert!((smooth(smooth_at(value)) - value).abs() < 1e-3, "{value}");
+    }
+}
+
+/// Two frames in a row: no part of the pill may jump between them.
+fn no_jump(name: &str, last: &Props, frame: &Props) {
+    let (a, b) = (parts(last), parts(frame));
+    for (side, a, b) in [("left", &a.left, &b.left), ("right", &a.right, &b.right)] {
+        assert!(
+            (a.alpha - b.alpha).abs() <= MAX_FADE_STEP,
+            "{name}: the {side} circle goes from {} to {}",
+            a.alpha,
+            b.alpha
+        );
+        // A circle that nobody sees may change its size and its color at once.
+        if a.alpha > 0.0 && b.alpha > 0.0 {
+            assert!(
+                (a.scale - b.scale).abs() <= MAX_SCALE_STEP,
+                "{name}: {side}"
+            );
+            for (x, y) in [
+                (a.fill.r, b.fill.r),
+                (a.fill.g, b.fill.g),
+                (a.fill.b, b.fill.b),
+            ] {
+                assert!((x - y).abs() <= 0.08, "{name}: the {side} fill jumps");
+            }
+        }
+    }
+    for layer in a.middles.iter().chain(&b.middles) {
+        // The wave that folds into the tick is the same bars in the first frame.
+        let folds = |layers: &Layers| {
+            layers
+                .middles
+                .iter()
+                .any(|layer| matches!(layer.middle, Middle::Tick(_)) && layer.bars.is_some())
+        };
+        if folds(&b) && matches!(layer.middle, Middle::Wave | Middle::Tick(_)) {
+            continue;
+        }
+        let step = (opacity(&a, &layer.middle) - opacity(&b, &layer.middle)).abs();
+        assert!(
+            step <= MAX_FADE_STEP,
+            "{name}: {:?} changes by {step}",
+            layer.middle
+        );
+    }
 }
 
 /// Every change from one look to another, frame by frame at 60 frames a second.
@@ -226,62 +291,58 @@ fn no_change_between_two_looks_jumps_in_size_opacity_scale_or_wave() {
                     MAX_WIDTH_SHARE
                 };
                 assert!(
-                    // The last step may snap the half point the spring calls settled.
-                    step <= change * share + 0.6,
+                    step <= change * share + 0.01,
                     "{name}: the width moves {step} at {at} (frame {index}, {} to {})",
                     width(&last),
                     width(frame)
                 );
-                let lo = w0.min(w1) - 0.01;
-                let hi = w0.max(w1) + 0.01;
-                assert!(
-                    (lo..=hi).contains(&width(frame)),
-                    "{name}: overshoot to {} at {at}",
-                    width(frame)
-                );
-                assert!(
-                    !(frame.prev_fade > 0.0 && frame.fade > 0.0),
-                    "{name}: two contents at once at {at}"
-                );
-                if shown_look(frame) == shown_look(&last) {
-                    let step = (content(frame) - content(&last)).abs();
-                    assert!(step <= MAX_CONTENT_STEP, "{name}: content {step} at {at}");
-                } else {
-                    assert!(
-                        content(frame) <= MAX_CONTENT_STEP && content(&last) <= MAX_CONTENT_STEP,
-                        "{name}: the content switches while it shows at {at}"
-                    );
-                }
-                // The marks of a look draw only while its own content shows.
-                if frame.prev_fade == 0.0 && last.prev_fade == 0.0 && same_look(frame, &last) {
-                    assert!(
-                        (frame.marks - last.marks).abs() <= MAX_CONTENT_STEP,
-                        "{name}"
-                    );
-                    assert!(
-                        (frame.mark_scale - last.mark_scale).abs() <= MAX_SCALE_STEP,
-                        "{name}: marks scale at {at}"
-                    );
-                }
+                let (lo, hi) = (w0.min(w1) - 0.01, w0.max(w1) + 0.01);
+                assert!((lo..=hi).contains(&width(frame)), "{name}: overshoot");
+                no_jump(&format!("{name} at {at}"), &last, frame);
                 if let (Some(a), Some(b)) = (view::drawn_wave(&last), view::drawn_wave(frame))
-                    && view::morphs(&last)
-                    && view::morphs(frame)
+                    && view::look(&last).middle == Middle::Wave
+                    && view::look(frame).middle == Middle::Wave
                 {
                     for (a, b) in a.iter().zip(&b) {
                         assert!(
                             (a.height - b.height).abs() <= MAX_BAR_STEP,
                             "{name}: a wave bar jumps at {at}: {a:?} {b:?}"
                         );
-                        assert!((a.alpha - b.alpha).abs() <= MAX_CONTENT_STEP, "{name}");
+                        assert!((a.alpha - b.alpha).abs() <= MAX_FADE_STEP, "{name}");
                     }
                 }
                 last = frame.clone();
             }
             assert!(motion.is_settled(), "{name}: still moving after 800 ms");
             assert_eq!(width(&last), w1, "{name}: lands on the new size");
-            assert_eq!((last.fade, last.marks, last.prev_fade), (1.0, 1.0, 0.0));
+            assert_eq!(last.layers, None, "{name}: every part is in its place");
         }
     }
+}
+
+/// A new state in the middle of a change goes on from what shows.
+#[test]
+fn a_change_that_is_cut_short_goes_on_from_where_it_is() {
+    let listening = Props::new(BarState::Listening);
+    let transcribing = Props::new(BarState::Transcribing);
+    let failed = with_text(BarState::Error, "No speech heard", 93.0);
+    let (mut motion, mut now) = settled(&listening, Mode::Full);
+    let mut last = motion.frame(
+        now + 1,
+        listening.clone(),
+        true,
+        &wave_for(&listening),
+        Mode::Full,
+    );
+    for props in [&transcribing, &failed, &listening, &failed, &transcribing] {
+        for (at, frame) in run(&mut motion, now + 1, 7, props, true, Mode::Full) {
+            no_jump(&format!("cut short at {at}"), &last, &frame);
+            last = frame;
+            now = at;
+        }
+    }
+    run(&mut motion, now, 60, &transcribing, true, Mode::Full);
+    assert!(motion.is_settled());
 }
 
 #[test]
@@ -306,12 +367,9 @@ fn a_listening_wave_turns_into_the_processing_wave_where_it_stands() {
         listened,
         "no pop on the first frame"
     );
-    assert_eq!(
-        first.prev.as_ref().map(|prev| prev.state),
-        Some(BarState::Listening)
-    );
+    let circles = parts(&first);
     assert!(
-        first.prev_fade > 0.9,
+        circles.left.alpha > 0.9 && circles.right.alpha > 0.9,
         "the circles fade out around the wave"
     );
     let frames = run(&mut motion, now + 2, 30, &transcribing, true, Mode::Full);
@@ -319,38 +377,85 @@ fn a_listening_wave_turns_into_the_processing_wave_where_it_stands() {
     assert!(frames.last().unwrap().1.morph.is_none(), "the turn ends");
 }
 
+/// The everyday end: the wave that worked becomes the tick, and nothing fades.
 #[test]
-fn the_marks_come_in_after_the_size_has_settled() {
+fn the_wave_folds_into_the_tick() {
     let transcribing = Props::new(BarState::Transcribing);
-    let undo = with_text(BarState::Undo, "Pasted", 39.0);
+    let pasted = with_text(BarState::Undo, "Pasted", 0.0);
     let (mut motion, now) = settled(&transcribing, Mode::Full);
-    let frames = run(&mut motion, now, 40, &undo, true, Mode::Full);
-    let goal = view::size_of(&undo).0;
+    let last = motion.frame(now + 1, transcribing.clone(), true, &[], Mode::Full);
+    let worked = view::drawn_wave(&last).unwrap();
+    let frames = run(&mut motion, now + 1, 50, &pasted, true, Mode::Full);
+    let first = parts(&frames[0].1).middles;
+    assert_eq!(first.len(), 1, "the tick takes the place of the wave");
+    assert_eq!(first[0].middle, Middle::Tick(None));
+    assert_eq!(first[0].alpha, 1.0);
+    assert_eq!(first[0].bars.as_ref(), Some(&worked));
+    let mut done = 0.0;
     for (at, frame) in &frames {
-        if frame.marks > 0.0 {
-            assert!(
-                (width(frame) - goal).abs() <= 0.05 * (118.0 - goal),
-                "marks at {at} while the width is {}",
-                width(frame)
-            );
-            assert!(frame.mark_scale >= MARK_FROM);
-        }
+        assert_eq!(width(frame), view::LISTENING_SIZE.0, "the pill holds still");
+        let tick = parts(frame).middles.pop().unwrap().done;
+        assert!(tick >= done && tick - done < 0.04, "{at}: {done} to {tick}");
+        done = tick;
     }
-    let first_in = frames
-        .iter()
-        .find(|(_, frame)| frame.marks > 0.0)
-        .unwrap()
-        .0;
-    assert!(
-        first_in - now >= MARKS_AFTER_MS as u64,
-        "marks in after {} ms",
-        first_in - now
-    );
-    assert_eq!(frames.last().unwrap().1.mark_scale, 1.0);
+    assert_eq!(done, 1.0);
+    // From a pill with words there is no wave to fold, so the tick draws itself.
+    let failed = with_text(BarState::Error, "No speech heard", 93.0);
+    let (mut motion, now) = settled(&failed, Mode::Full);
+    let (_, frame) = run(&mut motion, now, 1, &pasted, true, Mode::Full).remove(0);
+    let tick = parts(&frame).middles.pop().unwrap();
+    assert_eq!((tick.bars, tick.alpha), (None, 0.0));
+}
+
+/// Recover and the clock stand in the same place: the circle stays, its mark and color change.
+#[test]
+fn a_circle_that_both_looks_have_never_leaves() {
+    let listening = Props::new(BarState::Listening);
+    let failed = with_text(BarState::Error, "No speech heard", 93.0);
+    let (mut motion, now) = settled(&listening, Mode::Full);
+    let mut both = false;
+    for (at, frame) in run(&mut motion, now, 40, &failed, true, Mode::Full) {
+        let parts = parts(&frame);
+        assert_eq!(parts.left.alpha, 1.0, "the cross at {at}");
+        assert_eq!(parts.left.glyphs.len(), 1, "the same cross at {at}");
+        assert_eq!((parts.right.alpha, parts.right.scale), (1.0, 1.0), "{at}");
+        both |= parts.right.glyphs.len() == 2;
+    }
+    assert!(both, "the marks trade places");
+}
+
+#[test]
+fn a_move_takes_380_ms_and_starts_softly() {
+    assert_eq!(MOVE_MS, 380.0);
+    assert_eq!((calm(0.0), calm(1.0)), (0.0, 1.0));
+    assert!(calm(0.05) < 0.03, "a soft start: {}", calm(0.05));
+    assert!(calm(0.6) > 0.9, "a long, calm end: {}", calm(0.6));
+    let mut last = 0.0;
+    for n in 1..=100 {
+        let now = calm(n as f32 / 100.0);
+        assert!(now >= last && now <= 1.0);
+        last = now;
+    }
+    let failed = with_text(BarState::Error, "No speech heard", 93.0);
+    let (mut motion, now) = settled(&Props::new(BarState::Transcribing), Mode::Full);
+    let goal = view::size_of(&failed).0;
+    for (at, frame) in run(&mut motion, now, 30, &failed, true, Mode::Full) {
+        // The first frame starts the move, so it ends one frame later.
+        assert_eq!(width(&frame) == goal, at - now - FRAME_MS >= 380, "{at}");
+    }
 }
 
 #[test]
 fn reduce_motion_only_crossfades_and_changes_the_size_while_the_pill_is_empty() {
+    let seen = |props: &Props| {
+        let parts = parts(props);
+        parts
+            .middles
+            .iter()
+            .map(|layer| layer.alpha)
+            .chain([parts.left.alpha, parts.right.alpha])
+            .fold(0.0, f32::max)
+    };
     for (from_name, from) in looks() {
         for (to_name, to) in looks() {
             if from_name == to_name {
@@ -359,23 +464,34 @@ fn reduce_motion_only_crossfades_and_changes_the_size_while_the_pill_is_empty() 
             let (mut motion, now) = settled(&from, Mode::Crossfade);
             let mut last = motion.frame(now + 1, from.clone(), true, &[], Mode::Crossfade);
             for (at, frame) in run(&mut motion, now + 1, 30, &to, true, Mode::Crossfade) {
-                assert_eq!((frame.scale, frame.mark_scale), (1.0, 1.0));
+                assert_eq!(frame.blur, 0.0);
                 assert!(frame.morph.is_none());
+                let parts = parts(&frame);
+                assert!(
+                    parts.left.scale == 1.0 && parts.right.scale == 1.0,
+                    "{from_name} -> {to_name}: a circle grows at {at}"
+                );
+                assert!(parts.middles.iter().all(|layer| layer.done == 1.0));
                 if width(&frame) != width(&last) {
                     assert!(
-                        content(&frame) < 0.05 && content(&last) < 0.05,
+                        seen(&frame) < 0.05 && seen(&last) < 0.1,
                         "{from_name} -> {to_name}: resized with content at {at}"
                     );
                 }
                 last = frame;
             }
             assert_eq!(width(&last), view::size_of(&to).0);
+            assert!(motion.is_settled(), "{from_name} -> {to_name}");
         }
     }
-    let pasted = with_text(BarState::Result, "Pasted", 39.0);
+    let pasted = with_text(BarState::Result, "Pasted", 0.0);
     let (mut motion, now) = settled(&pasted, Mode::Crossfade);
-    let gone = motion.frame(now + 16, pasted, false, &[], Mode::Crossfade);
-    assert_eq!(gone.presence, 0.0, "Reduce Motion hides at once");
+    let mut last = 1.0;
+    for (at, frame) in run(&mut motion, now, 9, &pasted, false, Mode::Crossfade) {
+        assert!(frame.presence < last, "it fades out: {at}");
+        assert_eq!(frame.blur, 0.0, "and never blurs");
+        last = frame.presence;
+    }
     assert!(motion.is_gone());
 }
 
@@ -383,35 +499,33 @@ fn reduce_motion_only_crossfades_and_changes_the_size_while_the_pill_is_empty() 
 fn the_waveform_rises_fast_and_falls_slow() {
     let listening = Props::new(BarState::Listening);
     let mut motion = Motion::default();
-    for n in 0..4 {
+    for n in 0..8 {
         motion.frame(n * FRAME_MS, listening.clone(), true, &[1.0], Mode::Full);
     }
     let up = motion.wave[0];
     assert!(up > 0.7, "rose to {up}");
-    for n in 4..8 {
+    for n in 8..16 {
         motion.frame(n * FRAME_MS, listening.clone(), true, &[0.0], Mode::Full);
     }
     let down = motion.wave[0];
-    assert!(down > 0.2 && down < up, "fell to {down}");
+    assert!(down > 0.4 && down < up, "fell to {down}");
 }
 
 #[test]
-fn a_stall_does_not_replay_and_instant_mode_jumps_to_the_goal() {
-    let undo = with_text(BarState::Undo, "Pasted", 39.0);
+fn a_stall_lands_on_the_new_look_and_instant_mode_jumps_to_the_goal() {
+    let failed = with_text(BarState::Error, "No speech heard", 93.0);
     let (mut motion, now) = settled(&Props::new(BarState::Listening), Mode::Full);
-    motion.frame(now + 1, undo.clone(), true, &[], Mode::Full);
-    let after = motion.frame(now + 10_000, undo.clone(), true, &[], Mode::Full);
-    assert!(
-        width(&after) > view::size_of(&undo).0,
-        "one stalled step is at most 50 ms"
-    );
+    motion.frame(now + 1, failed.clone(), true, &[], Mode::Full);
+    let after = motion.frame(now + 10_000, failed.clone(), true, &[], Mode::Full);
+    assert_eq!(after.frame, Some(view::size_of(&failed)));
+    assert_eq!(after.layers, None);
 
     let mut instant = Motion::default();
-    let drawn = instant.frame(0, undo.clone(), true, &[], Mode::Instant);
-    assert_eq!(drawn.frame, Some(view::size_of(&undo)));
-    assert_eq!((drawn.presence, drawn.fade, drawn.marks), (1.0, 1.0, 1.0));
+    let drawn = instant.frame(0, failed.clone(), true, &[], Mode::Instant);
+    assert_eq!(drawn.frame, Some(view::size_of(&failed)));
+    assert_eq!((drawn.presence, drawn.layers), (1.0, None));
     assert!(instant.is_settled());
-    let gone = instant.frame(16, undo, false, &[], Mode::Instant);
+    let gone = instant.frame(16, failed, false, &[], Mode::Instant);
     assert_eq!(gone.presence, 0.0);
     assert!(instant.is_gone());
 }

@@ -286,7 +286,7 @@ pub fn move_sheet(
             .child(ui::button(
                 palette,
                 id("sheet.stop"),
-                if stopping { "Stopping…" } else { "Stop" },
+                if stopping { "Stopping" } else { "Stop" },
                 Kind::Plain,
                 Some(&button_focus),
                 !stopping && !restarting,

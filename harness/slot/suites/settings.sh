@@ -21,7 +21,7 @@ TM="python3 /harness/slot/tray-menu.py"
 # Launch at login writes into this folder, never the real one.
 export XDG_CONFIG_HOME=/tmp/hp-xdg-config
 AUTOSTART=$XDG_CONFIG_HOME/autostart/hushpen.desktop
-SECTION_KEYS="general shortcuts audio cleanup engine flowbar storage updates"
+SECTION_KEYS="general shortcuts audio cleanup flowbar storage updates"
 
 pstate() { $HC state | jq -r .pipeline.state; }
 pstate_is() { [ "$(pstate)" = "$1" ]; }
@@ -87,27 +87,23 @@ open_view() { # <view key>
   $HC action open-view "{\"view\":\"$1\"}" >/dev/null
   wait_until 10 view_is "$1"
 }
-headings() { # the section headings of the last frame, top to bottom (the tree is sorted by id)
-  $HC tree | jq -r \
-    '[.[] | select(.id | test("^settings\\.[a-z]+\\.heading$"))] | sort_by(.bounds.y) | .[].id | ltrimstr("settings.") | rtrimstr(".heading")' \
-    | paste -sd' ' -
-}
-# The tree is the last frame, which can still be the one before the query: wait until it shows
-# the sections the query keeps.
-list_drawn() { [ "$(headings)" = "$(sv '.sections | join(" ")')" ]; }
-search() { # <query>: the Settings search set to the query, the list drawn for it
-  $HC action settings-search "$(jq -nc --arg query "$1" '{query: $query}')" >/dev/null || return 1
-  wait_until 10 list_drawn
-}
-section() { # <section key>: the Settings view searched down to that section, its group rendered
-  local query=$1
+place_of() { # <section key> -> the page of Settings that has its rows, and their card
   case "$1" in
-    shortcuts) query=shortcut ;;
-    flowbar) query="flow bar" ;;
+    general) echo "app start" ;;
+    shortcuts) echo "shortcuts dictate" ;;
+    audio) echo "sound sounds" ;;
+    cleanup) echo "cleanup text" ;;
+    flowbar) echo "dictation flowbar" ;;
+    storage) echo "calls data" ;;
+    updates) echo "app updates" ;;
   esac
-  open_view settings || return 1
-  search "$query" || return 1
-  tree_has "settings.$1.heading"
+}
+section() { # <section key>: its page open and its card rendered
+  local page card
+  read -r page card <<<"$(place_of "$1")"
+  open_page "$page" || return 1
+  wait_until 10 view_is settings || return 1
+  wait_until 10 tree_has "settings.$card.heading"
 }
 tab_to() { # <id>: Tab until that element has focus
   local id=$1
@@ -118,13 +114,12 @@ tab_to() { # <id>: Tab until that element has focus
   done
   [ "$(tree_get "$id" focused)" = true ]
 }
-first_control() { # <section key> -> the tree id of its first control (Linux has no GPU row)
+first_control() { # <section key> -> the tree id of a control on its page
   case "$1" in
     general) echo settings.general.launchAtLogin ;;
     shortcuts) echo settings.shortcut.hold ;;
     audio) echo settings.audio.mic ;;
     cleanup) echo settings.cleanup.rules ;;
-    engine) echo settings.engine.threads ;;
     flowbar) echo settings.flowbar.enabled ;;
     storage) echo settings.storage.changeFolder ;;
     updates) echo settings.updates.check ;;
@@ -141,13 +136,14 @@ ids=$(/harness/slot/targets.sh)
 echo "$ids"
 GT=$(grep -o 'gtk=[0-9]*' <<<"$ids" | cut -d= -f2)
 
-echo "== VAL-SET-001 one list of 8 sections with headings, the search, the keyboard, Esc closes a dropdown"
+echo "== VAL-SET-001 General and its list of pages, the search, the keyboard, Esc closes a dropdown"
 failures=""
-section general || failures+="Settings did not open; "
-search "" || failures+="the empty search drew '$(headings)' for '$(sv '.sections | join(" ")')'; "
-heading_ids=$(headings)
-[ "$heading_ids" = "$SECTION_KEYS" ] || failures+="the headings top to bottom read '$heading_ids'; "
-tree_has settings.section.general && failures+="a tab bar is still there; "
+$HC click sidebar.settings >/dev/null
+wait_until 10 sv_is .page general || failures+="Settings opened on '$(sv .page)', not General; "
+for key in shortcuts sound dictation cleanup models devices readAloud calls permissions app; do
+  tree_has "settings.list.$key" || failures+="General has no way to $key; "
+done
+section general || failures+="App & updates did not open; "
 width=$(tree_get settings.search bounds.width)
 awk -v w="$width" 'BEGIN { exit !(w >= 300) }' || failures+="the search field is $width px wide; "
 $HC tree >"$RUN_OUT/001-tree.json"
@@ -158,22 +154,20 @@ for key in $SECTION_KEYS; do
 done
 # Keyboard only: Ctrl+F puts the caret in the search, typing filters, Esc clears, then leaves.
 section general >/dev/null
-search "" >/dev/null
 focus "$(app_window)"
-xdotool key Escape # no picker open: a no-op that settles the focus
 xdotool key ctrl+f
 wait_until 5 search_focused || failures+="Ctrl+F did not focus the search; "
 xdotool type --delay 40 mic
 wait_until 5 query_is mic || failures+="typing gave the query '$(sv .query)'; "
-tree_has settings.audio.mic || failures+="the search for mic has no Microphone row; "
-tree_has settings.general.launchAtLogin && failures+="the search for mic still shows General; "
+tree_has settings.hit.audio.mic || failures+="the search for mic does not find Microphone; "
+tree_has settings.general.launchAtLogin && failures+="the search for mic still shows the page; "
 xdotool key Escape
 wait_until 5 query_is "" || failures+="the first Esc left '$(sv .query)'; "
 search_focused || failures+="the first Esc moved the focus; "
 xdotool key Escape
 sleep 0.3
 search_focused && failures+="the second Esc kept the focus in the search; "
-# From the search field, Tab reaches the first control of each section it was searched down to.
+# From the search field, Tab reaches the controls of each page.
 for key in $SECTION_KEYS; do
   section "$key" >/dev/null || continue
   xdotool key ctrl+f
@@ -183,14 +177,14 @@ for key in $SECTION_KEYS; do
 done
 # Esc in the open retention dropdown closes it and focuses the trigger again.
 section storage >/dev/null
-$HC click settings.storage.retention >/dev/null
+hclick settings.storage.retention
 wait_until 5 tree_has settings.storage.retention.option.never || failures+="the retention dropdown did not open; "
 focus "$(app_window)"
 xdotool key Escape
 sleep 0.3
 tree_has settings.storage.retention.option.never && failures+="Esc left the dropdown open; "
 [ "$(tree_get settings.storage.retention focused)" = true ] || failures+="after Esc the trigger is not focused; "
-check_failures "VAL-SET-001 list, search, and keyboard" "headings top to bottom: $heading_ids; a 300 px search, Ctrl+F, typing, Esc twice; Tab reaches each first control; Esc closes the retention dropdown onto its trigger" "$failures"
+check_failures "VAL-SET-001 list, search, and keyboard" "opens on General with the way to ten pages; a 300 px search, Ctrl+F, typing, Esc twice; Tab reaches a control of each page; Esc closes the retention dropdown onto its trigger" "$failures"
 
 echo "== VAL-SET-002 launch at login writes and removes the XDG autostart file"
 failures=""
@@ -216,8 +210,7 @@ $HC click settings.general.launchAtLogin >/dev/null
 wait_until 5 test -f "$AUTOSTART" || failures+="no autostart file after the second on; "
 rm -f "$AUTOSTART"
 open_view home >/dev/null
-open_view settings >/dev/null
-wait_until 10 tree_has settings.general.launchAtLogin || failures+="Settings did not draw General again; "
+section general || failures+="Settings did not draw the page again; "
 wait_until 5 sv_is .launch_at_login false || failures+="after the file was removed by hand the toggle still reads on; "
 setting_is startup.launchAtLogin false || failures+="the key is $(sget startup.launchAtLogin) after the hand removal; "
 $HC click settings.general.launchAtLogin >/dev/null
@@ -258,11 +251,12 @@ check_failures "VAL-SET-003 start hidden" "no window mapped, tray item on D-Bus,
 
 echo "== VAL-SET-004 the five controls write their keys and take effect"
 failures=""
-section cleanup >/dev/null && $HC click settings.cleanup.rules >/dev/null
-section audio >/dev/null && $HC click settings.audio.sounds >/dev/null
-section flowbar >/dev/null && { $HC click settings.flowbar.enabled >/dev/null; $HC click settings.flowbar.idle >/dev/null; }
+section cleanup >/dev/null && hclick settings.cleanup.rules
+section audio >/dev/null && hclick settings.audio.sounds
+# Show between dictations goes away with the bar, so it is turned on first.
+section flowbar >/dev/null && { hclick settings.flowbar.idle; hclick settings.flowbar.enabled; }
 section storage >/dev/null && {
-  $HC click settings.storage.retention >/dev/null
+  hclick settings.storage.retention
   wait_until 5 tree_has settings.storage.retention.option.never
   $HC click settings.storage.retention.option.never >/dev/null
 }
@@ -299,7 +293,7 @@ wait_until 240 run_ended || failures+="the bar-off run did not end; "
 bar_visible && failures+="the bar shows after the run with overlay.enabled off; "
 gtk_commit >/dev/null
 # Only "show when idle" off again: the bar maps during listening and unmaps after the result.
-section flowbar >/dev/null && { $HC click settings.flowbar.enabled >/dev/null; $HC click settings.flowbar.idle >/dev/null; }
+section flowbar >/dev/null && { hclick settings.flowbar.enabled; hclick settings.flowbar.idle; }
 wait_until 5 setting_is overlay.enabled true || failures+="overlay.enabled did not turn back on; "
 wait_until 5 setting_is overlay.idleVisible false || failures+="overlay.idleVisible did not turn back off; "
 gtk_clear
@@ -374,7 +368,7 @@ section storage >/dev/null
 mkdir -p "$NEW"
 $HC paths "$NEW" >/dev/null
 old_pid=$(ui_pid)
-$HC click settings.storage.changeFolder >/dev/null
+hclick settings.storage.changeFolder
 # The move runs, the old process quits, and a fresh copy binds the hook socket.
 wait_until 60 dead "$old_pid" || failures+="the old process did not quit after the move; "
 wait_until 60 $HC state >/dev/null || failures+="the app never came back on the hook; "
@@ -423,7 +417,7 @@ section storage >/dev/null
 READONLY_DIR=/proc/hushpen-read-only-move
 rows_before=$(sqlite3 "$NEW/history/history.db" 'select count(*) from transcript')
 $HC paths "$READONLY_DIR" >/dev/null
-$HC click settings.storage.changeFolder >/dev/null
+hclick settings.storage.changeFolder
 wait_until 10 move_state_is failed || failures+="the move did not fail (state $(sv .move.state)); "
 [ "$(sv .move.error)" = DATA_FOLDER_MOVE_FAILED ] || failures+="the move error is $(sv .move.error); "
 shot 007-readonly
@@ -504,7 +498,8 @@ sleep 0.3
 shot 010-licenses-click
 # The click above left the focus on the licenses row; move it away so the Tabs prove the way.
 licenses_unfocused() { [ "$(tree_get about.open.licenses focused)" != true ]; }
-$HC click sidebar.about >/dev/null
+open_view home >/dev/null
+open_view about >/dev/null
 wait_until 5 licenses_unfocused || failures+="the focus stayed on the licenses row; "
 focus "$(app_window)"
 reached=0

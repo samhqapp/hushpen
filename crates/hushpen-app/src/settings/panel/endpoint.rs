@@ -46,7 +46,7 @@ pub fn preset(page: &Page, cx: &mut App) -> Vec<AnyElement> {
     vec![page.menu(
         "cleanup.endpointPreset",
         "API service",
-        "Ollama, LM Studio and OpenRouter fill in the address for you.",
+        "Fills in the address for you",
         preset.label().to_owned(),
         slots::ENDPOINT_PRESET,
         menu,

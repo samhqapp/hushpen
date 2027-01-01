@@ -3,12 +3,19 @@
 use super::Settings;
 use crate::enhance::Mode;
 use crate::hook;
+use crate::window_size::WindowSize;
 use gpui_kit::{Context, FocusHandle, Window};
 use serde_json::{Value, json};
 
 impl Settings {
     pub fn toggle_start_hidden(&mut self, cx: &mut Context<Self>) {
         self.flip("startup.startHidden", cx);
+    }
+
+    /// Saves the size of the main window and gives it to the open one.
+    pub fn set_window_size(&mut self, choice: WindowSize, cx: &mut Context<Self>) {
+        self.set(crate::window_size::SETTING, json!(choice.key()), cx);
+        crate::window_chrome::choose_size(choice, cx);
     }
 
     pub fn toggle_sounds(&mut self, cx: &mut Context<Self>) {

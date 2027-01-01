@@ -19,6 +19,7 @@ const MICS: usize = 12;
 struct Home {
     rig: Rig,
     handle: AnyWindowHandle,
+    shell: gpui_kit::Entity<Shell>,
 }
 
 /// Home in a window, with `MICS` microphones; the first is the system default.
@@ -29,6 +30,7 @@ fn home(cx: &mut TestAppContext) -> Home {
             id: format!("mic{n}"),
             name: format!("Microphone {n}"),
             is_default: n == 1,
+            ..InputDevice::default()
         })
         .collect();
     rig.mic
@@ -52,9 +54,9 @@ fn home(cx: &mut TestAppContext) -> Home {
         shell.attach_mic(rig.mic.clone(), cx);
         shell.attach_dictation(rig.dictation.clone(), cx);
     });
-    // The Microphone row leads Settings > Audio.
-    testkit::open_settings(cx, &rig, &shell, crate::settings::SettingsPage::Audio);
-    let home = Home { rig, handle };
+    // The Microphone row leads its page.
+    testkit::open_settings(cx, &rig, &shell, crate::settings::SettingsPage::Sound);
+    let home = Home { rig, handle, shell };
     act(cx, &home, |_, _| {});
     // Lets the content pane settle after the switch to Settings, so its rise does not mix with
     // the menu's drop.
@@ -130,7 +132,7 @@ fn the_menu_drops_into_place_each_time_it_opens(cx: &mut TestAppContext) {
         window.simulate_next_frame(cx);
     });
     let settled = bounds(cx, &home, "home.mic.list").top();
-    assert_eq!(settled - opening, px(motion::TRAVEL), "it starts higher");
+    assert_eq!(settled - opening, px(motion::NUDGE), "it starts higher");
     press(cx, &home, "escape");
     assert!(find(cx, &home, "home.mic.list").is_none());
     open_mics(cx, &home);
@@ -296,7 +298,10 @@ fn a_press_outside_only_closes_the_menu(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_language_menu_floats_over_the_microphone_group(cx: &mut TestAppContext) {
     let home = home(cx);
-    click(cx, &home, "sidebar.settings.dictation");
+    home.shell.update(cx, |shell, cx| {
+        shell.open_settings(crate::settings::SettingsPage::Dictation, cx)
+    });
+    act(cx, &home, |_, _| {});
     click(cx, &home, "home.language");
     let list = bounds(cx, &home, "home.language.list");
     let dictation = bounds(cx, &home, "home.dictation");
@@ -348,6 +353,7 @@ fn a_short_menu_has_no_search_field(cx: &mut TestAppContext) {
             id: format!("mic{n}"),
             name: format!("Microphone {n}"),
             is_default: n == 1,
+            ..InputDevice::default()
         })
         .collect();
     home.rig
@@ -384,6 +390,7 @@ fn the_menu_keeps_its_width_while_a_query_leaves_shorter_options(cx: &mut TestAp
             id: format!("mic{n}"),
             name: format!("Studio condenser microphone number {n}"),
             is_default: n == 1,
+            ..InputDevice::default()
         })
         .collect();
     home.rig

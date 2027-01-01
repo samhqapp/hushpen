@@ -6,7 +6,6 @@ use crate::mic::{MicBackend, MicSession};
 use crate::settings::{Parts as SettingsParts, Settings};
 use crate::shell::Shell;
 use crate::theme::space;
-use crate::views::View;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Bounds, Point, SharedString, TestAppContext, WindowBounds,
@@ -188,7 +187,7 @@ fn rig(cx: &mut TestAppContext, ear: Ear) -> Rig {
     });
     shell.update(cx, |shell, cx| {
         shell.attach_settings(settings.clone(), cx);
-        shell.select(View::Settings, cx);
+        shell.open_settings(crate::settings::SettingsPage::Sound, cx);
     });
     let rig = Rig {
         storage,
@@ -198,8 +197,6 @@ fn rig(cx: &mut TestAppContext, ear: Ear) -> Rig {
         _tmp: tmp,
     };
     render(cx, &rig);
-    click(cx, &rig, "sidebar.settings.audio");
-    click(cx, &rig, "settings.advanced.rows.toggle");
     rig
 }
 
@@ -266,7 +263,7 @@ fn the_row_offers_off_auto_and_custom_and_starts_on_auto(cx: &mut TestAppContext
     );
     assert_eq!(
         label(cx, &rig, "settings.audio.enhance.row.detail"),
-        "Adjusts the recording so the speech model hears you better."
+        "Helps the model hear you"
     );
     assert!(selected(cx, &rig, "settings.audio.enhance.auto"));
     assert!(!present(cx, &rig, "settings.audio.enhance.adjust"));
@@ -289,7 +286,7 @@ fn picking_custom_opens_the_sheet_and_esc_gives_focus_back(cx: &mut TestAppConte
     assert_eq!(label(cx, &rig, "enhance.treble.value"), "0 dB");
     assert_eq!(
         label(cx, &rig, "enhance.noiseReduction.row.detail"),
-        "Can make the text worse. For noisy rooms only. Skips a quiet voice."
+        "For noisy rooms only. Can make the text worse."
     );
     assert!(
         present(cx, &rig, "enhance.play"),

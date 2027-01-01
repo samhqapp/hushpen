@@ -349,7 +349,7 @@ fn open_view(cx: &mut App, shell: &Entity<Shell>, args: &Value) -> Result<Value,
         let known: Vec<_> = View::ALL.iter().map(|view| view.key()).collect();
         format!("unknown view '{key}'; one of: {}", known.join(", "))
     })?;
-    // Settings takes an optional page, such as {"view": "settings", "page": "audio"}.
+    // Settings takes an optional page, such as {"view": "settings", "page": "sound"}.
     let page = match args.get("page").and_then(Value::as_str) {
         Some(key) if view == View::Settings => {
             Some(SettingsPage::from_key(key).ok_or_else(|| {
@@ -362,7 +362,7 @@ fn open_view(cx: &mut App, shell: &Entity<Shell>, args: &Value) -> Result<Value,
     };
     shell.update(cx, |shell, cx| match page {
         Some(page) => shell.open_settings(page, cx),
-        None => shell.select(view, cx),
+        None => shell.open(view, cx),
     });
     Ok(match page {
         Some(page) => json!({"view": view.key(), "page": page.key()}),
@@ -769,10 +769,6 @@ mod tests {
                 *view
             );
             assert_eq!(state(cx, &fixture)["view"], view.key());
-            if *view == View::Settings {
-                // Settings swaps the sidebar to its pages.
-                ask(cx, &fixture, Call::Click("sidebar.back".into())).unwrap();
-            }
         }
     }
 
@@ -791,8 +787,8 @@ mod tests {
         let fixture = open(cx);
         let state = state(cx, &fixture);
         assert_eq!(state["settings"]["dictation.maxMinutes"], 6);
-        assert_eq!(state["window"]["width"], 940.0);
-        assert_eq!(state["window"]["height"], 600.0);
+        assert_eq!(state["window"]["width"], 1175.0);
+        assert_eq!(state["window"]["height"], 750.0);
         let translucent = hushpen_core::os::Os::current()
             .capabilities(false, false)
             .translucent;
@@ -804,7 +800,7 @@ mod tests {
         assert_eq!(state["window"]["sidebar_material"], "none");
         assert_eq!(
             state["window"]["sidebar_fill"],
-            if translucent { "none" } else { "#2B2B2D" }
+            if translucent { "none" } else { "#242426" }
         );
         if translucent {
             assert_eq!(state["window"]["root_fill"], "none");
@@ -844,16 +840,16 @@ mod tests {
             light,
         ) {
             (true, _) => "none",
-            (false, true) => "#E8E8EA",
-            (false, false) => "#2B2B2D",
+            (false, true) => "#EDEDEF",
+            (false, false) => "#242426",
         };
         let root_fill = |light: bool| match (
             hushpen_core::os::Os::current() == hushpen_core::os::Os::Mac,
             light,
         ) {
             (true, _) => "none",
-            (false, true) => "#F5F5F5",
-            (false, false) => "#1E1E1E",
+            (false, true) => "#F4F4F5",
+            (false, false) => "#1C1C1E",
         };
 
         let before = state(cx, &fixture);
@@ -940,7 +936,11 @@ mod tests {
         let Ok(Answer::Value(value)) = ask(cx, &fixture, deep) else {
             panic!("open-view with a page failed");
         };
-        assert_eq!(value, json!({"view": "settings", "page": "audio"}));
+        assert_eq!(
+            value,
+            json!({"view": "settings", "page": "sound"}),
+            "a key from before the pages were named by problem"
+        );
         assert_eq!(
             fixture.shell.read_with(cx, |shell, _| shell.active()),
             View::Settings

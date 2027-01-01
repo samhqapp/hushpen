@@ -275,7 +275,7 @@ pub fn register_actions(cx: &mut App, surfaces: &Surfaces) {
 }
 
 fn open_view(shell: &WeakEntity<Shell>, view: View, cx: &mut App) {
-    let _ = shell.update(cx, |shell, cx| shell.select(view, cx));
+    let _ = shell.update(cx, |shell, cx| shell.open(view, cx));
     main_window::show(cx);
 }
 

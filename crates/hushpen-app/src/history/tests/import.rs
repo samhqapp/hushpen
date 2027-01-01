@@ -35,7 +35,7 @@ fn pick(cx: &mut TestAppContext, view: &Fixture, path: &Path) {
 }
 
 #[gpui_kit::test]
-fn the_list_row_says_import_and_names_the_file(cx: &mut TestAppContext) {
+fn the_list_row_of_an_import_names_the_file(cx: &mut TestAppContext) {
     let view = open(cx);
     seed(&view, "D", 1_000, "dictated");
     seed_import(&view, "I", "interview.mp3", "en");
@@ -49,8 +49,7 @@ fn the_list_row_says_import_and_names_the_file(cx: &mut TestAppContext) {
         .find(|row| row["id"] == "I")
         .unwrap();
     let meta = import["meta"].as_str().unwrap();
-    assert!(meta.contains("File | interview.mp3"), "{meta}");
-    assert!(meta.contains("interview.mp3"), "{meta}");
+    assert!(meta.starts_with("interview.mp3, "), "{meta}");
     let dictation = rows
         .as_array()
         .unwrap()

@@ -30,7 +30,7 @@ tree_field() { # <id> <jq expression on the element>
 }
 rows_are() { [ "$(q "select count(*) from transcript where kind = '$1'")" = "$2" ]; }
 open_view() { # <view key>
-  $HC click "sidebar.$1" >/dev/null
+  hook_action open-view "{\"view\":\"$1\"}" >/dev/null
   wait_until 5 st_is .view "$1"
   sleep 0.4
 }
@@ -145,8 +145,7 @@ wait_until 5 st_is .files.mode transcribe || failures+="a real click on Transcri
 check_failures "Manual control in the title bar" "files.mode is centered on y $mode_mid (chrome line 26) and x $pane_mid (pane 586), inside the 52 px band after the title; real clicks switch Read aloud and Transcribe" "$failures"
 
 echo "== Audio enhance row and its sheet"
-open_view settings
-hook_action settings-search '{"query":"enhance"}' >/dev/null
+open_page sound
 sleep 0.5
 shot feat-03-enhance-row
 failures=""
@@ -169,7 +168,6 @@ real_click enhance.done
 wait_until 5 st_is .enhance.sheet null || failures+="Done left the sheet open; "
 hook_action enhance-set '{"mode":"auto"}' >/dev/null
 wait_until 5 st_is .enhance.mode auto || failures+="could not return to Auto; "
-hook_action settings-search '{"query":""}' >/dev/null
 check_failures "Audio enhance row" "Off|Auto|Custom with Auto chosen (low cut 80 Hz, bass -6 dB); Custom opened the tuning sheet with its sliders and record button; Done closed it" "$failures"
 
 echo "== dictation from a fed WAV"
@@ -299,9 +297,9 @@ echo "== Read aloud page of Settings"
 failures=""
 hook_action history-close >/dev/null
 open_view settings
-hclick sidebar.settings.readAloud || failures+="could not reach the Read aloud page; "
+hclick settings.list.readAloud || failures+="could not reach the Read aloud page; "
 sleep 0.5
-hclick settings.advanced.rows.toggle || failures+="could not open Advanced; "
+hclick settings.readAloud.more.toggle || failures+="could not open Mix voices; "
 sleep 0.4
 shot feat-08-read-aloud-settings
 for id in settings.readAloud.voice settings.readAloud.blend.0 settings.readAloud.blendWeight.0 \

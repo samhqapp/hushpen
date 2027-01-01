@@ -26,9 +26,15 @@ use std::sync::Arc;
 const OFF_OPACITY: f32 = 0.35;
 /// How much of a route row shows while it is dragged.
 const DRAGGED_OPACITY: f32 = 0.5;
+/// The "+ Add" button of a row with the cell around it.
+const ADD_GROUP: &str = "devices-add";
 
 /// Said once, on every view, after an update took phones out of the devices.
-pub fn removed_banner(devices: &Entity<Devices>, cx: &App) -> Option<AnyElement> {
+pub fn removed_banner(
+    devices: &Entity<Devices>,
+    margin: gpui_kit::Pixels,
+    cx: &App,
+) -> Option<AnyElement> {
     let palette = theme::palette(cx);
     let state = devices.read(cx);
     if state.removed_phones.is_empty() {
@@ -64,7 +70,7 @@ pub fn removed_banner(devices: &Entity<Devices>, cx: &App) -> Option<AnyElement>
         div()
             .w_full()
             .flex_none()
-            .px(px(space::XXL))
+            .px(margin)
             .pt(px(space::XS))
             .pb(px(space::SM))
             .child(ui::group(
@@ -242,7 +248,7 @@ pub fn render(devices: &Entity<Devices>, cx: &mut App) -> impl IntoElement {
     let palette = theme::palette(cx);
     let state = devices.read(cx);
     let live = state.settings.enabled;
-    let mut page = div().flex().flex_col().gap(px(space::XXL)).w_full();
+    let mut page = div().flex().flex_col().gap(px(space::XXXL)).w_full();
     if let Some(notice) = state.notice.clone().filter(|_| state.sheet.is_none()) {
         page = page.child(ui::group(
             hook::id("devices", "notice.group"),
@@ -267,7 +273,7 @@ pub fn render(devices: &Entity<Devices>, cx: &mut App) -> impl IntoElement {
     let below = div()
         .flex()
         .flex_col()
-        .gap(px(space::XXL))
+        .gap(px(space::XXXL))
         .w_full()
         .child(route_section(
             palette,
@@ -284,7 +290,9 @@ pub fn render(devices: &Entity<Devices>, cx: &mut App) -> impl IntoElement {
             cx,
         ))
         .child(device_section(palette, devices, state, cx))
-        .child(cleanup_options(palette, devices, state, cx));
+        .child(ui::same_width(None, || {
+            cleanup_options(palette, devices, state, cx)
+        }));
     page.child(general)
         .child(dimmed(hook::id("devices", "dim"), live, below))
         .children(
@@ -376,7 +384,7 @@ fn route_section(
     cx: &App,
 ) -> AnyElement {
     let (key, title, ids) = match kind {
-        ModelKind::Speech => ("speech", "Speech to Text", &state.settings.routes.speech),
+        ModelKind::Speech => ("speech", "Speech to text", &state.settings.routes.speech),
         ModelKind::Cleanup => ("cleanup", "Text cleanup", &state.settings.routes.cleanup),
     };
     let route = Route::new(ids.clone(), state.settings.no_local_models);
@@ -678,7 +686,7 @@ fn device_section(
             hook::id("devices", "heading.devices"),
             "Your devices",
         ))
-        .child(
+        .child(ui::same_width(None, || {
             div()
                 .flex()
                 .items_center()
@@ -687,13 +695,13 @@ fn device_section(
                 .child(ui::button(
                     palette,
                     hook::id("devices", "add"),
-                    "Add Device…",
+                    "Add Device",
                     Kind::Plain,
                     Some(&state.focus.get(focus::ADD, cx)),
                     true,
                     add,
-                )),
-        );
+                ))
+        }));
     let mut rows = vec![this_computer_row(palette, devices, state, cx)];
     rows.extend(
         state
@@ -822,7 +830,7 @@ fn device_row(
             ui::button(
                 palette,
                 hook::id("devices", &key),
-                "Share…",
+                "Share",
                 Kind::Plain,
                 Some(&state.focus.get(&key, cx)),
                 state.settings.enabled && !state.busy,
@@ -959,6 +967,7 @@ pub(super) fn device_status(
         .rounded(px(theme::radius::BUTTON))
         .focus_visible(move |style| style.bg(palette.focus()))
         .cursor_pointer()
+        .group(ADD_GROUP)
         .on_click({
             let (devices, id, focus) = (devices.clone(), id.to_owned(), focus.clone());
             move |_, window, cx| {
@@ -983,13 +992,21 @@ pub(super) fn device_status(
         })
         .child(
             div()
+                .id(hook::id("devices", &format!("{key}.face")))
+                .relative()
+                .child(ui::hover_fill(
+                    &hook::id("devices", &key),
+                    palette.hover(),
+                    theme::radius::BUTTON,
+                ))
                 .flex()
                 .items_center()
                 .h(px(size::BUTTON_HEIGHT))
                 .px(px(size::BUTTON_PADDING))
                 .rounded(px(theme::radius::BUTTON))
                 .bg(palette.control)
-                .hover(move |style| style.bg(palette.selection))
+                // The cell is wider than the button, so the press shows on the button.
+                .group_active(ADD_GROUP, move |style| style.bg(palette.focus()))
                 .child("+ Add"),
         );
     if !open {
@@ -1100,16 +1117,16 @@ fn row_menu(
             Action::Top(_) => ("top", "Move to top"),
             Action::Up(_) => ("up", "Move up"),
             Action::Down(_) => ("down", "Move down"),
-            Action::Add(ModelKind::Speech) => ("addSpeech", "Add to Speech to Text"),
+            Action::Add(ModelKind::Speech) => ("addSpeech", "Add to Speech to text"),
             Action::Add(ModelKind::Cleanup) => ("addCleanup", "Add to Text cleanup"),
-            Action::Remove(ModelKind::Speech) => ("removeSpeech", "Remove from Speech to Text"),
+            Action::Remove(ModelKind::Speech) => ("removeSpeech", "Remove from Speech to text"),
             Action::Remove(ModelKind::Cleanup) => ("removeCleanup", "Remove from Text cleanup"),
             Action::Both => ("both", "Add to both"),
             Action::SetNoLocal(true) => ("disableLocal", "Disable models on this computer"),
             Action::SetNoLocal(false) => ("allowLocal", "Allow models on this computer"),
-            Action::Details => ("details", "Details…"),
-            Action::Share => ("share", "Share…"),
-            Action::Forget => ("forget", "Forget…"),
+            Action::Details => ("details", "Details"),
+            Action::Share => ("share", "Share"),
+            Action::Forget => ("forget", "Forget"),
             Action::Separator => {
                 menu = menu.separator();
                 continue;

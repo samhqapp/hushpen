@@ -246,6 +246,7 @@ fn device() -> InputDevice {
         id: "default".into(),
         name: "Built-in microphone".into(),
         is_default: true,
+        ..InputDevice::default()
     }
 }
 
@@ -1811,14 +1812,10 @@ mod window {
         .unwrap();
         frame(cx, handle);
         assert!(present(cx, handle, "settings.permissions.notice"));
-        assert!(
-            !present(cx, handle, "settings.permissions.heading"),
-            "the toolbar names the page"
-        );
 
-        // Only the Permissions page has the rows; a search finds them with a link to it.
+        // Only the Permissions page has the rows; a search on another page leads to it.
         shell.update(cx, |shell, cx| {
-            shell.open_settings(crate::settings::SettingsPage::General, cx)
+            shell.open_settings(crate::settings::SettingsPage::App, cx)
         });
         frame(cx, handle);
         assert!(!present(cx, handle, "settings.permissions.open.microphone"));
@@ -1827,9 +1824,9 @@ mod window {
         })
         .unwrap();
         frame(cx, handle);
-        assert!(present(cx, handle, "settings.permissions.heading"));
+        assert!(!present(cx, handle, "settings.permissions.open.microphone"));
         cx.update_window(handle, |_, window, cx| {
-            window.click("settings.permissions.open", cx)
+            window.click("settings.hit.permissions.microphone", cx)
         })
         .unwrap();
         frame(cx, handle);
@@ -2310,9 +2307,10 @@ mod window {
         let download = rect(cx, handle, "onboarding.model.download.2".into());
         let select = rect(cx, handle, "onboarding.model.select.0".into());
         let delete = rect(cx, handle, "onboarding.model.delete.0".into());
-        assert_eq!((download.2, download.3), (22.0, 22.0), "an icon button");
+        let side = crate::theme::size::BUTTON_HEIGHT;
+        assert_eq!((download.2, download.3), (side, side), "an icon button");
         assert!(select.0 < delete.0);
-        let step = 22.0 + crate::theme::size::MODEL_ICON_GAP;
+        let step = side + crate::theme::size::MODEL_ICON_GAP;
         let details = rect(cx, handle, "onboarding.model.info.0".into());
         assert_eq!(select.0, details.0 + step, "no hole after Details");
         assert_eq!(delete.0, select.0 + step);

@@ -853,7 +853,7 @@
       "url": "https://huggingface.co/FeanorLabs/Kirinki-110M/resolve/8ac5740cafdc1a3b3dbb1d7af26cead32ed9e716/pytorch_edit/model.safetensors",
       "license": "Apache-2.0",
       "languages": "english",
-      "description": "A 54 MB download. Removes fillers and fixes capitals and punctuation in English. It cannot edit by voice.",
+      "description": "A 54 MB download. Removes repeated words and fixes some spoken corrections in English. It cannot edit by voice.",
       "speed": 5,
       "accuracy": 4,
       "quantization": "F32",
