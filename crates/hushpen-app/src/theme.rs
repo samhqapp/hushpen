@@ -7,8 +7,8 @@
 
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{
-    App, FontWeight, Global, Rgba, Styled, Subscription, Window, WindowAppearance, px, relative,
-    rgba,
+    App, FontWeight, Global, Rgba, SharedString, Styled, Subscription, Window, WindowAppearance,
+    px, relative, rgba,
 };
 use std::cell::Cell;
 
@@ -437,6 +437,11 @@ pub const FONT_FAMILY: &str =
     } else {
         "Inter"
     };
+
+/// The font of code, such as a request on the Agents page: the one the system brings.
+pub fn code_font(cx: &App) -> SharedString {
+    Theme::global(cx).mono_font_family.clone()
+}
 
 /// One row of the `typography` block.
 #[derive(Debug, Clone, Copy)]

@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Where a token may be used: a file under `src`, the function that holds the use, the token.
-const ALLOWED: [(&str, &str, &str); 52] = [
+const ALLOWED: [(&str, &str, &str); 53] = [
     // A drop target and the files on it, while files are dragged over the window.
     ("files/drop.rs", "target", "accent"),
     ("files/drop.rs", "fan", "accent"),
@@ -24,6 +24,7 @@ const ALLOWED: [(&str, &str, &str); 52] = [
     ("ui/controls.rs", "slider_frame", "accent"),
     // Status words: Ready, Failed. The warning token also colors the attention icon.
     ("ui/rows.rs", "notice_row", "error"),
+    ("agents_page/panel.rs", "talk", "error"),
     ("dictation/panel.rs", "status_tone", "success"),
     ("dictation/panel.rs", "status_tone", "error"),
     ("import/panel.rs", "status_of", "success"),

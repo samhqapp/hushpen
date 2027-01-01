@@ -102,7 +102,9 @@ pub(crate) mod slots {
     pub const LIST: usize = 55;
     /// The button of the line under the path that fixes a step.
     pub const PATH_FIX: usize = 65;
-    pub const COUNT: usize = 66;
+    /// The switch of Agents in the list.
+    pub const AGENTS: usize = 66;
+    pub const COUNT: usize = 67;
     /// The options of the open picker. One picker is open at a time, so they share a pool.
     pub const OPTIONS: usize = 12;
 }
@@ -264,6 +266,11 @@ impl Settings {
     pub fn toggle_auto_install(&mut self, cx: &mut Context<Self>) {
         self.flip("updates.autoInstall", cx);
         self.updates_changed(cx);
+    }
+
+    /// Opens or closes the address for the other tools on this computer.
+    pub fn toggle_agents(&mut self, cx: &mut Context<Self>) {
+        self.flip(crate::agents_page::ENABLED, cx);
     }
 
     pub fn toggle_share_usage(&mut self, cx: &mut Context<Self>) {

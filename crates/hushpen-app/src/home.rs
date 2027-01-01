@@ -256,7 +256,8 @@ fn saved(minutes: f64) -> (String, String) {
     }
 }
 
-fn tabular() -> FontFeatures {
+/// Digits of one width, so times and counts line up.
+pub(crate) fn tabular() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
