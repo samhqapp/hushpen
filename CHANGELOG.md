@@ -7,6 +7,8 @@
 - **All TinyASR languages in one card on phones and tablets.** In Models, tap
   "More language packs" under TinyASR. A sheet lists every pack with its
   languages and its size, and there you download, use, or delete one.
+- **Download up to three models at the same time on phones and tablets.** Each one
+  shows its own progress and can be stopped alone. You can dictate while they load.
 - **Models shows what your phone is too small for.** Those models are gray, at the
   end of the list, and say how much memory they need.
 - **Talk back, a page that reads to you.** It is in the sidebar, under History. Write
