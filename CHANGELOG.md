@@ -51,6 +51,10 @@
   gray page, dark cards in Dark, more room in each row, and one color behind the
   title with no line under it. The app icon and the version are at the top of the
   sidebar.
+- **A calmer sidebar.** Settings is at the bottom, and the line that said "Ready to
+  dictate" is gone.
+- **Home no longer repeats your newest dictation on top.** It is the first row of
+  your last dictations.
 - **The pill answers in the wave.** Working, done, undo and errors now show in the
   same place as your voice, and one state fades into the next. When the text is
   only copied, the pill says "Copied" beside the green tick.
@@ -117,6 +121,12 @@
 
 ### Fixed
 
+- **What you say in the practice step of the first steps is kept.** It is in your
+  last dictations and in History, as your history setting says. Before, Home
+  showed it once and it was in neither list.
+- **The app icon is sharp in the sidebar and in About.** Its thin lines were broken
+  and its corners looked square, because one large picture was shrunk for every
+  size. Each size now has its own picture.
 - **Cleanup on your phone still works after an update when you only have
   S1-mini.** The app could keep a model as its choice that was never downloaded.
 - **Cleanup keeps a name beside the same word at the start of a sentence,** as in

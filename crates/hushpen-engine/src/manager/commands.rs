@@ -40,6 +40,9 @@ impl Manager {
         }
         match command {
             Cmd::Load { spec, reply } => {
+                if self.should_move_to_gpu(Some(&spec)) && crate::gpu_pick::can_move() {
+                    self.down("the GPU is measured", super::Restart::Now);
+                }
                 let entry = LoadEntry {
                     spec,
                     sent: Instant::now(),

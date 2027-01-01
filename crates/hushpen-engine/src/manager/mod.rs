@@ -139,6 +139,21 @@ struct Manager {
 }
 
 impl Manager {
+    // A late device result only justifies restarting an idle worker if the model
+    // can use it. Check again before a new load so switching packs never pins
+    // the next model to the early worker's CPU.
+    fn should_move_to_gpu(&self, next: Option<&LoadSpec>) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|r| r.ready && r.start == crate::gpu_pick::Start::Early)
+            && self.sent_loads.is_empty()
+            && self.inflight.is_empty()
+            && self.pending.is_empty()
+            && next
+                .or(self.current.as_ref())
+                .is_none_or(|spec| spec.gpu && !crate::tiny_asr::is_tiny_asr(&spec.path))
+    }
+
     fn new(setup: Setup) -> Self {
         let backoff = Backoff::new(setup.timing.backoff.clone(), setup.timing.healthy_after);
         Self {

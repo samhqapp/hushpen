@@ -30,7 +30,7 @@ use hushpen_app::flow_bar::view::{
 use hushpen_app::flow_bar::working::{LONG_WAIT_MS, Mix, Stage};
 use hushpen_app::mic::{MicBackend, MicSession};
 use hushpen_app::settings::SettingsPage;
-use hushpen_app::shell::TWO_COLUMNS;
+use hushpen_app::shell::{Shell, TWO_COLUMNS};
 use hushpen_app::theme::{self, Appearance, chrome, size, space};
 use hushpen_app::views::View;
 use hushpen_audio::{CaptureError, EventSink, InputDevice};
@@ -94,10 +94,15 @@ fn hex_at(image: &RgbaImage, x: u32, y: u32) -> String {
 /// Where the rows of the sidebar start: under the title bar strip and the icon with the name.
 const NAV_TOP: f32 = space::SIDEBAR_TOP + size::SIDEBAR_BADGE + space::MD;
 
-/// A point inside a sidebar row's fill, right of its label. Rows are 2 px apart.
-fn nav_fill_point(index: u32) -> (u32, u32) {
+/// A point inside a sidebar row's fill, right of its label, in a window `height` points high.
+/// Rows are 2 px apart, and Settings is at the bottom.
+fn nav_fill_point(index: u32, view: View, height: u32) -> (u32, u32) {
     let row = size::NAV_ITEM_HEIGHT;
-    let y = NAV_TOP + (row + space::XXS) * index as f32 + row / 2.0;
+    let y = if view == View::Settings {
+        height as f32 - space::SM - row / 2.0
+    } else {
+        NAV_TOP + (row + space::XXS) * index as f32 + row / 2.0
+    };
     (200, y as u32)
 }
 
@@ -220,7 +225,7 @@ fn assert_shell_tokens(
         view => view,
     });
     for (index, view) in View::SIDEBAR.into_iter().enumerate() {
-        let (x, y) = nav_fill_point(index as u32);
+        let (x, y) = nav_fill_point(index as u32, view, image.height() / SCALE);
         let want = if Some(view) == selected {
             selection.clone()
         } else {
@@ -881,6 +886,57 @@ fn flow_bar_states() -> Vec<(&'static str, Props)> {
             ),
         ),
     ]
+}
+
+/// The sidebar draws its icon at 1x and at 2x with the picture made for it, pixel for pixel: a
+/// larger picture shrunk by the window has broken lines and a jagged edge.
+#[test]
+fn the_sidebar_icon_is_its_own_picture_at_one_and_two() {
+    for (scale, png) in [
+        (
+            1,
+            &include_bytes!("../../../../assets/app-icons/32.png")[..],
+        ),
+        (
+            2,
+            &include_bytes!("../../../../assets/app-icons/64.png")[..],
+        ),
+    ] {
+        let mut cx = headless_in(Appearance::Light);
+        let handle = cx
+            .open_window(
+                size(px(space::WINDOW_WIDTH), px(space::WINDOW_HEIGHT)),
+                |window, cx| {
+                    window.set_scale_factor(scale as f32);
+                    let shell = cx.new(|cx| Shell::new(window, cx));
+                    cx.new(|cx| gpui_kit::base::Root::new(shell, window, cx))
+                },
+            )
+            .expect("open the headless window");
+        cx.run_until_parked();
+        let image = cx
+            .capture_screenshot(handle.into())
+            .expect("capture the window");
+        std::fs::create_dir_all(out_dir()).expect("create the output folder");
+        image
+            .save(out_dir().join(format!("shell-at-{scale}x.png")))
+            .expect("write the capture");
+        let icon = image::load_from_memory(png).expect("a PNG").to_rgba8();
+        let left = (space::SM + size::NAV_ITEM_PADDING) as u32 * scale;
+        let top = space::SIDEBAR_TOP as u32 * scale;
+        let base = channels(&format!("#{:06X}", chrome::SIDEBAR_SOLID_LIGHT));
+        for (x, y, pixel) in icon.enumerate_pixels() {
+            let drawn = image.get_pixel(left + x, top + y).0;
+            let alpha = f32::from(pixel[3]) / 255.0;
+            for channel in 0..3 {
+                let want = f32::from(pixel[channel]) * alpha + base[channel] as f32 * (1.0 - alpha);
+                assert!(
+                    (f32::from(drawn[channel]) - want).abs() <= 3.0,
+                    "{scale}x: pixel ({x}, {y}) is {drawn:?}, the picture has {pixel:?}"
+                );
+            }
+        }
+    }
 }
 
 fn capture_flow_bar(props: Props) -> RgbaImage {

@@ -30,7 +30,6 @@ pub(super) struct AccessibilityWait {
     /// The click reset a stale record of a lost grant before its request.
     repair: bool,
     waited: bool,
-    returned: bool,
 }
 
 impl Onboarding {
@@ -139,9 +138,6 @@ impl Onboarding {
     /// The user came back to Hushpen, often from System Settings: the rows show the state now.
     pub fn app_activated(&mut self, cx: &mut Context<Self>) {
         self.refresh(cx);
-        if let Some(wait) = self.accessibility_wait.as_mut() {
-            wait.returned = true;
-        }
         self.settle_accessibility_wait(cx);
     }
 
@@ -179,9 +175,8 @@ impl Onboarding {
     ///
     /// macOS shows no prompt to a client it already decided on. Input Monitoring then still
     /// reads Denied right after the request, so the Privacy pane opens, where the denied row
-    /// waits for the user's switch. Accessibility always shows its alert, so it waits for the
-    /// answer instead. Both checks run once the request is over, which can be after the click
-    /// returned.
+    /// waits for the user's switch. Give the Accessibility alert time to take focus. If no
+    /// alert appears, the app stays active and the timer opens the pane on its own.
     ///
     /// A grant that was held and is gone is a stale record from an older build. Its first Allow
     /// click resets Hushpen's record before the request, and the row shows [`STALE_HINT`] if the
@@ -280,7 +275,6 @@ impl Onboarding {
             click,
             repair,
             waited: false,
-            returned: false,
         });
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -304,7 +298,7 @@ impl Onboarding {
         let Some(wait) = &self.accessibility_wait else {
             return;
         };
-        if !(wait.waited && wait.returned) {
+        if !wait.waited || !self.guide.app_is_active() {
             return;
         }
         let repair = wait.repair;
