@@ -10,6 +10,8 @@ use gpui_kit::{
     ScrollDelta, SharedString, point, px, size,
 };
 use hushpen_app::about::{About, Build, SystemOpener};
+use hushpen_app::agents::{Recent, SkillState, TestResult};
+use hushpen_app::agents_page::{self, AgentsPage, Part};
 use hushpen_app::controller::{Controller, Engine, KeysStatus, monotonic_clock, monotonic_ms};
 use hushpen_app::devices::{AddMethod, Devices};
 use hushpen_app::dictation::Dictation;
@@ -150,6 +152,7 @@ pub enum Scene {
     MeetingDetail,
     Files(FilesShot),
     Talk(TalkShot),
+    Agents(AgentsShot),
     /// The speech models, with the default one and Whisper Base downloaded.
     Models,
     /// Models scrolled to the end: the cleanup and voice sections.
@@ -338,6 +341,113 @@ impl FilesShot {
     }
 }
 
+/// What a baseline of Agents shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentsShot {
+    /// Three agents, a test that got its answer, and four requests.
+    Found,
+    /// No agent on this computer and no request yet, with a part that is off.
+    Quiet,
+    /// Read text aloud without a voice model.
+    NoVoice,
+    /// The sheet of all requests.
+    All,
+}
+
+impl AgentsShot {
+    pub const ALL: [AgentsShot; 4] = [
+        AgentsShot::Found,
+        AgentsShot::Quiet,
+        AgentsShot::NoVoice,
+        AgentsShot::All,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            AgentsShot::Found => "agents",
+            AgentsShot::Quiet => "agents-quiet",
+            AgentsShot::NoVoice => "agents-no-voice",
+            AgentsShot::All => "agents-all",
+        }
+    }
+}
+
+/// The server of the Agents page: a fixed address, its agents, and the requests of a day.
+struct Desk(AgentsShot);
+
+impl agents_page::Server for Desk {
+    fn address(&self) -> Result<String, String> {
+        Ok("http://127.0.0.1:52814/v1".to_owned())
+    }
+    fn key(&self) -> Result<String, String> {
+        Ok("made-up".to_owned())
+    }
+    fn new_key(&self) -> Result<(), String> {
+        Ok(())
+    }
+    fn test(&self, _: Part) -> Result<TestResult, String> {
+        Ok(TestResult {
+            answer: "Oat milk, sourdough, two avocados.".to_owned(),
+            ms: 420,
+        })
+    }
+    fn recent(&self, count: usize) -> Vec<Recent> {
+        if self.0 == AgentsShot::Quiet {
+            return Vec::new();
+        }
+        // The times are of today, so the page shows them without a day.
+        let now = history::now_ms().div_euclid(1000);
+        let offset = hushpen_platform::local_time::utc_offset_seconds(now);
+        let midnight = (now + offset).div_euclid(86_400) * 86_400 - offset;
+        [
+            ("Claude Code", "transcribe", 11 * 60 + 42, 420, 200),
+            ("Codex", "speak", 11 * 60 + 20, 1_300, 200),
+            ("LM Studio", "clean", 10 * 60 + 58, 900, 200),
+            ("Claude Code", "history", 10 * 60 + 31, 2, 403),
+            ("Cursor", "ask", 9 * 60 + 5, 14_200, 200),
+            ("Codex", "transcribe", 8 * 60 + 47, 60, 429),
+            ("Hushpen test", "clean", 8 * 60 + 12, 700, 200),
+        ]
+        .into_iter()
+        .take(count)
+        .map(|(agent, part, minute, ms, code)| Recent {
+            agent: agent.to_owned(),
+            part,
+            unix_ms: u64::try_from((midnight + minute * 60) * 1000).expect("a time after 1970"),
+            ms,
+            code,
+            done: code == 200,
+        })
+        .collect()
+    }
+    fn clear(&self) -> Result<(), String> {
+        Ok(())
+    }
+    fn skills(&self) -> Vec<(&'static str, SkillState)> {
+        let mut skills = vec![("Shared", SkillState::Missing)];
+        if self.0 != AgentsShot::Quiet {
+            skills.extend([
+                ("Claude Code", SkillState::Outdated),
+                ("Codex", SkillState::Current),
+                ("Cursor", SkillState::Missing),
+            ]);
+        }
+        skills
+    }
+    fn install(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn remove(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn moved(&self) -> bool {
+        false
+    }
+    fn ask_paused(&self) -> bool {
+        false
+    }
+}
+
 /// What a baseline of Talk back shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TalkShot {
@@ -448,6 +558,7 @@ impl Scene {
             Scene::MeetingDetail => "notes-meeting".into(),
             Scene::Files(shot) => shot.name().into(),
             Scene::Talk(shot) => shot.name().into(),
+            Scene::Agents(shot) => shot.name().into(),
             Scene::Models => "models".into(),
             Scene::ModelsBottom => "models-bottom".into(),
             Scene::ModelsDetails => "models-details".into(),
@@ -619,6 +730,7 @@ impl Scene {
                 | Scene::DevicesDetail
                 | Scene::DevicesKeep
                 | Scene::DevicesShare
+                | Scene::Agents(AgentsShot::All)
         )
     }
 }
@@ -1179,7 +1291,7 @@ enum Speaks {
 impl Speaks {
     fn of(scene: Scene) -> Self {
         match scene {
-            Scene::Talk(TalkShot::NoModel) => Speaks::No,
+            Scene::Talk(TalkShot::NoModel) | Scene::Agents(AgentsShot::NoVoice) => Speaks::No,
             Scene::Talk(TalkShot::Reading) => Speaks::AtOnce,
             _ => Speaks::Never,
         }
@@ -1518,6 +1630,10 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
             seed_suggestions(&storage);
         }
         Scene::Dictionary => seed_dictionary(&storage),
+        Scene::Agents(_) => storage
+            .settings
+            .set(agents_page::ENABLED, json!(true))
+            .expect("turn Agents on"),
         Scene::Notes | Scene::NoteDetail | Scene::MeetingDetail => seed_notes(&storage),
         Scene::ShortcutRecorder => {
             let settings = &storage.settings;
@@ -1862,8 +1978,10 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                             cx,
                         )
                     });
-                    let manual =
-                        matches!(scene, Scene::Files(_) | Scene::Talk(_) | Scene::Voices(_));
+                    let manual = matches!(
+                        scene,
+                        Scene::Files(_) | Scene::Talk(_) | Scene::Voices(_) | Scene::Agents(_)
+                    );
                     let reads = manual
                         || matches!(
                             scene,
@@ -1963,6 +2081,12 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                         shell.attach_about(about, cx);
                         shell.attach_history(history, cx);
                         shell.attach_dictionary(dictionary, cx);
+                        if let Scene::Agents(shot) = scene {
+                            let server = Arc::new(Desk(shot));
+                            let page =
+                                cx.new(|cx| AgentsPage::new(Rc::clone(&storage), server, cx));
+                            shell.attach_agents(page, cx);
+                        }
                         shell.attach_notes(notes, cx);
                         // Retain coverage of saved data without exposing a Notes tab.
                         if matches!(scene, Scene::Notes | Scene::NotesEmpty | Scene::NoteDetail) {
@@ -2268,6 +2392,16 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             drag_over(cx, handle, "/Talks/Keynote.mp4");
         }
         Scene::Talk(shot) => talk(cx, handle, shot),
+        Scene::Agents(shot) => {
+            click(cx, handle, "sidebar.agents");
+            match shot {
+                AgentsShot::Found => click(cx, handle, "agents.test"),
+                AgentsShot::Quiet => click(cx, handle, "agents.part.history"),
+                AgentsShot::NoVoice => click(cx, handle, "agents.part.speak"),
+                AgentsShot::All => click(cx, handle, "agents.recent.all"),
+            }
+            cx.run_until_parked();
+        }
         Scene::Files(FilesShot::Queue) => {
             click(cx, handle, "files.mode.transcribe");
             // The jobs run on threads and report through a channel: wait for the third file

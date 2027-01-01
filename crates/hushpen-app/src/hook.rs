@@ -8,6 +8,8 @@ use gpui_kit::SharedString;
 #[cfg(feature = "test-automation")]
 mod about;
 #[cfg(feature = "test-automation")]
+mod agents;
+#[cfg(feature = "test-automation")]
 mod automation;
 #[cfg(feature = "test-automation")]
 mod devices;
@@ -55,6 +57,8 @@ mod updates;
 mod voices;
 #[cfg(feature = "test-automation")]
 pub use about::attach as attach_about;
+#[cfg(feature = "test-automation")]
+pub use agents::attach as attach_agents;
 #[cfg(feature = "test-automation")]
 pub use automation::{
     ExtraWindow, Hooks, Job, Surface, attach, mark_disabled, register_action, register_window,

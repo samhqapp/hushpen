@@ -39,7 +39,7 @@ use hushpen_core::meeting;
 use hushpen_core::onboarding::Step;
 use hushpen_core::permission::{Access, Preflight};
 use image::RgbaImage;
-use scenes::{FilesShot, Scene, SettingsShot, Shot, TalkShot};
+use scenes::{AgentsShot, FilesShot, Scene, SettingsShot, Shot, TalkShot};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -224,7 +224,11 @@ fn assert_shell_tokens(
         view if view.in_settings() => View::Settings,
         view => view,
     });
-    for (index, view) in View::SIDEBAR.into_iter().enumerate() {
+    // Agents is a row only while its switch is on.
+    let agents = selected == Some(View::Agents);
+    let rows = View::SIDEBAR.into_iter();
+    let rows = rows.filter(|view| *view != View::Agents || agents);
+    for (index, view) in rows.enumerate() {
         let (x, y) = nav_fill_point(index as u32, view, image.height() / SCALE);
         let want = if Some(view) == selected {
             selection.clone()
@@ -324,6 +328,8 @@ fn selected_view(scene: Scene) -> Option<View> {
         Scene::Files(FilesShot::DragOver) | Scene::Talk(TalkShot::Drop) => None,
         Scene::Files(_) => Some(View::Manual),
         Scene::Talk(_) => Some(View::TalkBack),
+        Scene::Agents(AgentsShot::All) => None,
+        Scene::Agents(_) => Some(View::Agents),
         Scene::Models
         | Scene::ModelsBottom
         | Scene::ModelsHead
@@ -434,6 +440,7 @@ fn least_scenes() -> Vec<Scene> {
         Scene::Talk(TalkShot::Empty),
         Scene::Talk(TalkShot::Reading),
         Scene::Talk(TalkShot::NoModel),
+        Scene::Agents(AgentsShot::Found),
     ]
 }
 
@@ -523,6 +530,21 @@ fn talk_back_and_transcribe_match_their_approved_baselines() {
                 Scene::Talk(TalkShot::Empty),
                 Scene::Talk(TalkShot::Reading),
                 Scene::Talk(TalkShot::NoModel),
+            ],
+        );
+    }
+}
+
+#[test]
+fn agents_match_their_approved_baselines() {
+    let scenes: Vec<Scene> = AgentsShot::ALL.into_iter().map(Scene::Agents).collect();
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        check_scenes(&scenes, appearance);
+        check_least(
+            appearance,
+            vec![
+                Scene::Agents(AgentsShot::Found),
+                Scene::Agents(AgentsShot::NoVoice),
             ],
         );
     }
