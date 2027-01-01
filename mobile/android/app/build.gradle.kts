@@ -60,6 +60,7 @@ android {
             if (signingPath.isPresent) signingConfig = signingConfigs.getByName("release")
         }
     }
+    sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("../../crates/hushpen-engine/tests/fixtures"))
     sourceSets.getByName("main") {
         java.srcDir("${coreOutput.get()}/bindings/kotlin")
         jniLibs.srcDir("${coreOutput.get()}/android/jniLibs")
