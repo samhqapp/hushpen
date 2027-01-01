@@ -10,6 +10,9 @@ final class PasteUITests: XCTestCase {
         try await super.setUp()
         editor.launchArguments = ["paste"]
         editor.launch()
+        // Low Battery stands over every app and takes all the taps.
+        let battery = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts["Low Battery"]
+        if battery.exists { battery.buttons["Close"].tap() }
         // The page first keeps the text that is on the clipboard.
         allowPaste()
     }
@@ -25,6 +28,7 @@ final class PasteUITests: XCTestCase {
         for look in ["white", "black", "color", "white dark", "black dark", "color dark"] {
             if look != "white" { editor.buttons["Next page"].tap() }
             XCTAssertTrue(shows(look))
+            if look == "white" { editor.pickHushpenKeyboard() }
             XCTAssertTrue(pasteIs(enabled: true), "there is text to paste, \(look)")
             picture("Paste, \(look)")
             nothingBehindTheIcons(look)
@@ -102,5 +106,21 @@ final class PasteUITests: XCTestCase {
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
+    }
+}
+
+extension XCUIApplication {
+    /// Picks the Hushpen keyboard with the key for the next keyboard, when another one is open.
+    func pickHushpenKeyboard() {
+        let ours = descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "keyboard.key.")).firstMatch
+        guard !ours.waitForExistence(timeout: 5) else { return }
+        // With two keyboards the key can be a smiley. Our own keys have names that begin with "keyboard.".
+        let next = buttons.matching(NSPredicate(format: "(label == %@ OR label BEGINSWITH[c] %@) AND NOT identifier BEGINSWITH %@", "Emoji", "Next keyboard", "keyboard.")).firstMatch
+        guard next.waitForExistence(timeout: 5) else { return XCTFail("no key for the next keyboard") }
+        next.press(forDuration: 1)
+        let row = descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Hushpen")).firstMatch
+        guard row.waitForExistence(timeout: 5) else { return XCTFail("Hushpen is not in the keyboard list of this phone") }
+        row.tap()
+        XCTAssertTrue(ours.waitForExistence(timeout: 15), "the Hushpen keyboard opens")
     }
 }
