@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### New
+
+- **Choose what moves while you speak to the phone keyboard.** Voice Picture in
+  the keyboard settings has Whole Row, Liquid, Thick Pulse and Running Bars, each
+  with a small moving preview.
+
+### Improved
+
+- **The icons over the phone keyboard are one even row.** They have one size and
+  one line weight, and the gaps are the same from the settings icon to the
+  microphone, with a few tools or with all of them.
+- **The microphone of the phone keyboard is a plain icon.** It is empty, with a
+  faint light that crosses it, until the speech model is loaded, and then it is
+  filled.
+
 ### Faster
 
 - **Hushpen N transcribes files faster on Apple silicon.** A 30 minute
