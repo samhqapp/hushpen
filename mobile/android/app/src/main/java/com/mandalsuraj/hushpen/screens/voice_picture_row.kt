@@ -67,7 +67,7 @@ private fun Tile(picture: VoicePicture, chosen: Boolean, moving: Boolean, modifi
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            Modifier.fillMaxWidth().height(56.dp).clip(TileShape).background(style.board).then(if (chosen) Modifier.border(2.dp, ios.tint, TileShape) else Modifier),
+            Modifier.fillMaxWidth().height(56.dp).clip(TileShape).background(style.board).border(if (chosen) 2.dp else 1.dp, if (chosen) ios.tint else ios.separator, TileShape),
             contentAlignment = Alignment.Center,
         ) {
             val room = if (picture == VoicePicture.Row) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(30.dp).padding(horizontal = 14.dp)

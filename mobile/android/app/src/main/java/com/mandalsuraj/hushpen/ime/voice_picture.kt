@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.abs
@@ -26,10 +27,10 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 /** What moves with the voice while the microphone listens. */
-enum class VoicePicture(val label: String) {
+enum class VoicePicture(val label: String, /** In the middle of the bar. */ val wide: Dp = 168.dp) {
     Row("Whole Row"),
     Liquid("Liquid"),
-    Pulse("Thick Pulse"),
+    Pulse("Thick Pulse", 94.dp),
     Bars("Running Bars"),
 }
 

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -126,7 +127,11 @@ internal fun BoardBar(
         AnimatedVisibility(
             prefs.voicePicture == VoicePicture.Row && state.phase == "listening", Modifier.matchParentSize(),
             enter = fadeIn(tween(220)), exit = fadeOut(tween(180)),
-        ) { VoiceCanvas(VoicePicture.Row, style.voice, Modifier.fillMaxSize()) { heard(model.level.value) } }
+        ) {
+            // It goes on behind the gap over the keys, so it ends at them and not in a line above.
+            val room = Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).height(metrics.barRoom + metrics.rowGap / 2)
+            VoiceCanvas(VoicePicture.Row, style.voice, room) { heard(model.level.value) }
+        }
         Pages(
             opening, strip, fadeIn(tween(180, 100)), fadeOut(tween(150)),
             Modifier.fillMaxSize().padding(start = metrics.edge, top = metrics.barTop, end = metrics.edge, bottom = metrics.barFoot),
@@ -312,7 +317,7 @@ private fun RowScope.Listening(model: KeyboardViewModel, style: KeyboardStyle, p
         Elapsed(model.since, style.hint, Modifier.rise(1))
         // The whole row lies behind all of this. The others share the middle with the words that are heard so far.
         if (!silent && picture != VoicePicture.Row) {
-            val room = if (partial.isBlank()) 168.dp else 56.dp
+            val room = if (partial.isBlank()) picture.wide else 56.dp
             VoiceCanvas(picture, style.voice, Modifier.rise(2).weight(1f, fill = false).width(room).height(30.dp)) { heard(model.level.value) }
         }
         if (silent) BarText(Silence.NOTICE, style.label, Modifier.weight(1f, fill = false))

@@ -31,7 +31,7 @@ internal val ToolbarItem.icon: Int
         ToolbarItem.Redo -> R.drawable.f7_arrow_uturn_right
         ToolbarItem.Presets -> R.drawable.bar_wand
         ToolbarItem.Language -> R.drawable.f7_globe
-        ToolbarItem.PasteLast -> R.drawable.f7_text_insert
+        ToolbarItem.PasteLast -> R.drawable.bar_insert
         ToolbarItem.ReadAloud -> R.drawable.bar_speaker
         ToolbarItem.Edit -> R.drawable.bar_edit
         ToolbarItem.KeyboardPicker -> R.drawable.bar_keyboard
