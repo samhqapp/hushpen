@@ -374,6 +374,9 @@ pub(super) fn remove(data: &DataDir, entry: &ModelEntry) -> std::io::Result<()> 
     for (_, path) in paths(data, entry) {
         model_files::remove(&path)?;
     }
+    if entry.id == hushpen_core::catalog::SPEECH_DEFAULT {
+        hushpen_store::parakeet_encoder::delete(data)?;
+    }
     if entry.id == hushpen_core::neutts::MODEL_ID {
         // What the worker wrote beside the model goes with it. The extras have gone before.
         for name in hushpen_core::neutts::WORKER_FOLDERS {

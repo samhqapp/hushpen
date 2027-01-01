@@ -2019,8 +2019,7 @@ static struct ggml_cgraph * parakeet_build_graph_encode(parakeet_context & pctx,
 }
 
 #ifdef HUSHPEN_ANE
-extern "C" parakeet_state * hushpen_ane_start(parakeet_context * ctx) {
-    const char * path = std::getenv("HUSHPEN_PARAKEET_COREML");
+extern "C" parakeet_state * hushpen_ane_start(parakeet_context * ctx, const char * path) {
     if (!path || !*path || !ctx->model.cpu_decoder || ctx->wtype != GGML_TYPE_Q4_K ||
         ctx->path_model.substr(ctx->path_model.find_last_of('/') + 1) != "ggml-parakeet-tdt-0.6b-v3-q4_k.bin" ||
         ctx->model.hparams.n_audio_state != 1024 || ctx->model.hparams.n_pred_dim != 640 ||

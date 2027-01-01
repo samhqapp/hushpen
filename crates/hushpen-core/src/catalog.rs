@@ -743,6 +743,17 @@ fn parse_entry(item: &Value, kind: ModelKind, schema: u64) -> Result<ModelEntry,
     })
 }
 
+/// Optional Mac companion. Keep it out of the speech list and automatic model installs.
+pub fn parakeet_encoder() -> &'static [ModelFile] {
+    static FILES: OnceLock<Vec<ModelFile>> = OnceLock::new();
+    FILES.get_or_init(|| {
+        let root: Value = serde_json::from_str(EMBEDDED).expect("embedded model catalog");
+        let extra = &root["parakeet_encoder"];
+        assert_eq!(extra["parent"], SPEECH_DEFAULT);
+        parse_files(extra, SPEECH_DEFAULT).expect("pinned Parakeet encoder")
+    })
+}
+
 /// The `files` list of a model that is a folder of files.
 fn parse_files(item: &Value, id: &str) -> Result<Vec<ModelFile>, String> {
     let mut files: Vec<ModelFile> = Vec::new();
