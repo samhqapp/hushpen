@@ -1,7 +1,7 @@
 //! Scans of a capture against the hook tree the same frame gave: where color may appear, which
 //! lines may appear, and how tall each row of a group is.
 
-use hushpen_app::theme::{BODY, HELP, SECONDARY, TOOLBAR_TITLE, TextToken, size};
+use hushpen_app::theme::{BODY, HELP, TOOLBAR_TITLE, TextToken, size};
 use image::RgbaImage;
 use std::fmt::Write as _;
 
@@ -98,6 +98,8 @@ fn color_owners(nodes: &[Node]) -> Vec<(String, Rect)> {
             || node.id.starts_with("settings.flowbar.position")
             || node.id.starts_with("settings.path.")
             || node.id.starts_with("settings.cleanup.example.")
+            // The menu of AI models fills its chosen option in a soft accent (owner pick).
+            || node.id.starts_with("settings.cleanup.aiModel.option.")
             || node.id.contains("status")
             || node.id.contains(".state.");
         if allowed {
@@ -456,7 +458,6 @@ const TITLE_MIN: f32 = line_of(BODY) - 0.4;
 const TITLE_MAX: f32 = line_of(BODY) + 1.0;
 /// The title of a page or a sheet has the larger type.
 const PAGE_TITLE_MAX: f32 = line_of(TOOLBAR_TITLE) + 1.0;
-const SECONDARY_MAX: f32 = line_of(SECONDARY) + 1.0;
 /// Rows that hold more by design: the text areas of Read aloud, of the words of a new voice and of
 /// the cleanup prompt, the lines to read for Find best settings, the pairing code and number, and
 /// the note on what an online service gets.
@@ -470,8 +471,14 @@ const TALL_ROWS: [&str; 8] = [
     "devices.add.number.row",
     "devices.online.note.text",
 ];
-/// The privacy text of Settings that stays word for word, so it may take more lines.
-const LONG_HELP: [&str; 1] = ["settings.meetings.mode.row.detail"];
+/// The lines that may take more than one line. Two are privacy texts that stay word for word:
+/// what Record calls keeps, and where the access token goes. One is no help: the name and the
+/// size of a model on a device, or what the device says when it cannot load it.
+const LONG_HELP: [&str; 3] = [
+    "settings.meetings.mode.row.detail",
+    "models.access.token.row.detail",
+    "devices.memory.speech.detail",
+];
 
 /// The list inside a card that scrolls by itself, the day over its rows, and the line of help at
 /// the end of a card: not rows.
@@ -596,8 +603,10 @@ pub fn row_report(nodes: &[Node]) -> (String, Vec<String>) {
             PAGE_TITLE_MAX
         } else if node.id.ends_with(".title") {
             TITLE_MAX
+        } else if LONG_HELP.contains(&node.id.as_str()) {
+            2.0 * HELP_MAX
         } else if node.id.ends_with(".detail") || node.id.ends_with(".help") {
-            SECONDARY_MAX
+            HELP_MAX
         } else {
             continue;
         };

@@ -219,7 +219,7 @@ fn tune_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
     let bass = slider(
         "bass",
         "Bass",
-        "Lower it if you sound muffled.",
+        "Lower it if muffled.",
         (values.bass_db + 12.0) / 18.0,
         db_text(values.bass_db),
         &focus.bass,
@@ -229,7 +229,7 @@ fn tune_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
     let treble = slider(
         "treble",
         "Treble",
-        "Raise it for clearer consonants.",
+        "Raise it if unclear.",
         (values.treble_db + 6.0) / 18.0,
         db_text(values.treble_db),
         &focus.treble,
@@ -243,7 +243,7 @@ fn tune_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
             palette,
             id("noiseReduction"),
             "Noise reduction",
-            "Can make the text worse. For noisy rooms only. Skips a quiet voice.",
+            "For noisy rooms only. Can make the text worse.",
             on,
             &focus.noise,
             move |cx| tuning.update(cx, |me, cx| me.set_noise_reduction(!on, cx)),
@@ -318,7 +318,7 @@ fn find_page(palette: Palette, tuning: &Entity<Tuning>, me: &Tuning, cx: &App) -
                 } => {
                     format!("Recording, {seconds} s. Press Stop when you are done.")
                 }
-                _ => "Press Record, then read the lines in your normal voice.".to_owned(),
+                _ => "Press Record, then read in your normal voice.".to_owned(),
             };
             let button = ui::button(
                 palette,

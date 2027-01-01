@@ -255,7 +255,7 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
             step(
                 "terms.row",
                 "1. Accept the terms",
-                "Sign in to Hugging Face and accept there",
+                "Sign in on Hugging Face first",
                 ui::button(
                     palette,
                     id("terms"),
@@ -270,7 +270,7 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
             step(
                 "create.row",
                 "2. Create an access token",
-                "With the same account. Read access is enough",
+                "Same account, read access only",
                 ui::button(
                     palette,
                     id("create"),

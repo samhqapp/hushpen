@@ -538,7 +538,7 @@ fn take_rows(
         palette,
         id("file.row"),
         "Audio file",
-        Some("Or use the first seconds of a recording you have".to_owned()),
+        Some("Or use the first seconds of a file".to_owned()),
         ui::button(
             palette,
             id("file"),
