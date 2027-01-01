@@ -27,10 +27,43 @@ pub struct Desktop {
     pub(crate) host: SharedHost,
 }
 type Job = Box<dyn FnOnce() -> Answer + Send>;
+fn upload_dir(root: &Path) -> io::Result<PathBuf> {
+    let dir = root.join("cache/agents");
+    if dir.is_symlink() || root.join("cache").is_symlink() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    }
+    for item in fs::read_dir(&dir)? {
+        let item = item?;
+        if item.file_type()?.is_file() {
+            fs::remove_file(item.path())?;
+        }
+    }
+    Ok(dir)
+}
+#[cfg(test)]
+#[test]
+fn agents_upload_sweep_is_scoped() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = upload_dir(t.path()).unwrap();
+    fs::write(dir.join("upload_previous.wav"), b"test").unwrap();
+    fs::write(t.path().join("cache/keep"), b"keep").unwrap();
+    upload_dir(t.path()).unwrap();
+    assert!(dir.read_dir().unwrap().next().is_none());
+    assert!(t.path().join("cache/keep").exists());
+}
 impl Desktop {
     pub(crate) fn attach(self, cx: &mut App) {
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
         let file = self.storage.data.config_dir().join("agents.access");
+        if self.storage.data.root().join("cache/agents").exists() {
+            let _ = upload_dir(self.storage.data.root());
+        }
         let dir = self.storage.data.history_dir();
         *lock(&LOG_DIR) = Some(dir.clone());
         let timer = cx.background_executor().clone();
@@ -167,20 +200,23 @@ impl Desktop {
         match request {
             Request::Audio(bytes, ext, language) => {
                 let engine = self.engine.clone();
-                let folder = self.storage.data.root().join("cache");
+                let root = self.storage.data.root().to_owned();
                 Ok(Box::new(move || {
-                    fs::create_dir_all(&folder).map_err(|_| UNAVAILABLE)?;
-                    let mut file = tempfile::Builder::new()
+                    let folder = upload_dir(&root).map_err(|_| UNAVAILABLE)?;
+                    let file = tempfile::Builder::new()
+                        .prefix("upload_")
                         .suffix(&format!(".{ext}"))
                         .tempfile_in(folder)
+                        .map_err(|_| UNAVAILABLE)?
+                        .into_temp_path();
+                    hushpen_store::atomic::write_private(&file, &bytes, 0o600)
                         .map_err(|_| UNAVAILABLE)?;
-                    file.write_all(&bytes).map_err(|_| UNAVAILABLE)?;
                     if token.is_cancelled() {
                         return Err(CANCEL);
                     }
                     let handle = engine.import(
                         ImportSpec {
-                            path: file.path().into(),
+                            path: file.to_path_buf(),
                             language,
                             prompt: None,
                             translate: false,
@@ -192,19 +228,24 @@ impl Desktop {
                     match handle.wait_timeout(Duration::from_secs(300)) {
                         Some(JobOutcome::Done(done)) => text_answer(done.text.trim().into()),
                         Some(JobOutcome::Cancelled) => Err(CANCEL),
-                        _ => Err(UNAVAILABLE),
+                        Some(JobOutcome::Failed(f)) if f.code == "IMPORT_AGENT_LIMIT" => {
+                            Err((413, "Agent audio is limited to ten minutes."))
+                        }
+                        Some(JobOutcome::Failed(_)) => Err(UNAVAILABLE),
+                        None => {
+                            handle.cancel();
+                            Err((503, "Transcription timed out."))
+                        }
                     }
                 }))
             }
             Request::History(query) => {
-                let db = &self.storage.database;
-                let value = if let Some(query) = query {
-                    let page = history::page(db, &query, None, 20).map_err(|_| UNAVAILABLE)?;
-                    json!({"data":page.rows.into_iter().filter_map(|r|r.final_text.map(|text|json!({"text":text.chars().take(4096).collect::<String>(),"created_at":r.created_at}))).collect::<Vec<_>>()})
-                } else {
-                    json!({"count":history::count(db).map_err(|_|UNAVAILABLE)?})
-                };
-                Ok(Box::new(move || json_answer(value)))
+                let path = self.storage.data.database_path();
+                Ok(Box::new(move || {
+                    let value = history::agent_results(&path, query.as_deref())
+                        .map_err(|_| (503, "History is unavailable."))?;
+                    json_answer(value)
+                }))
             }
             Request::Clean(input) => {
                 let text = controller.rule_cleanup(&input);

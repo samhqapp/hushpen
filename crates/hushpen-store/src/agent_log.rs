@@ -99,6 +99,15 @@ fn agents_metadata_survives_restart_expires_and_clears_with_history() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let history = crate::db::Database::open(&dir.join("history.db")).unwrap();
+    let path = dir.join("history.db");
+    assert_eq!(
+        crate::history::agent_results(&path, None).unwrap()["count"],
+        0
+    );
+    assert_eq!(
+        crate::history::agent_results(&path, Some("hello")).unwrap()["data"],
+        serde_json::json!([])
+    );
     let row = Recent {
         agent: "test".into(),
         part: "clean",

@@ -22,19 +22,44 @@ pub struct Skill {
 }
 
 fn folders() -> impl Iterator<Item = (&'static str, PathBuf)> {
-    std::env::home_dir().into_iter().flat_map(|home| {
-        [
-            ("Shared", ".agents"),
-            ("Claude Code", ".claude"),
-            ("Codex", ".codex"),
-            ("Cursor", ".cursor"),
-        ]
-        .into_iter()
-        .filter_map(move |(name, dir)| {
-            let root = home.join(dir);
-            (name == "Shared" || root.is_dir()).then(|| (name, root.join("skills/hushpen")))
-        })
+    std::env::home_dir().into_iter().flat_map(folders_in)
+}
+fn folders_in(home: PathBuf) -> impl Iterator<Item = (&'static str, PathBuf)> {
+    let mut seen = std::collections::HashSet::new();
+    [
+        ("Shared", ".agents"),
+        ("Claude Code", ".claude"),
+        ("Codex", ".codex"),
+        ("Cursor", ".cursor"),
+    ]
+    .into_iter()
+    .filter_map(move |(name, dir)| {
+        let root = home.join(dir);
+        if name != "Shared" && !root.is_dir() {
+            return None;
+        }
+        let skills = root.join("skills");
+        let actual = skills
+            .canonicalize()
+            .unwrap_or_else(|_| root.canonicalize().unwrap_or(root).join("skills"));
+        seen.insert(actual.clone())
+            .then(|| (name, actual.join("hushpen")))
     })
+}
+#[cfg(all(test, unix))]
+#[test]
+fn agents_linked_parents_show_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join(".agents/skills")).unwrap();
+    fs::create_dir_all(root.join(".claude")).unwrap();
+    std::os::unix::fs::symlink(root.join(".agents/skills"), root.join(".claude/skills")).unwrap();
+    assert_eq!(
+        folders_in(root.into())
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>(),
+        ["Shared"]
+    );
 }
 fn state(dir: &Path) -> SkillState {
     use SkillState::*;

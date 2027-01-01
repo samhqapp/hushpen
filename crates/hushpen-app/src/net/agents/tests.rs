@@ -88,6 +88,8 @@ fn agents_inputs_are_bounded_and_never_paths() {
         assert!(check(part, json!({"input":"a","path":"a"})).is_err())
     }
     assert!(check("ask", json!({"input":"x".repeat(513)})).is_err());
+    assert!(check("history", json!({"query":"xx"})).is_err());
+    assert!(check("history", json!({"query":"abc"})).is_ok());
     assert!(check("clean", json!({"input":"x".repeat(MAX_TEXT+1)})).is_err());
     assert!(matches!(
         check(
@@ -141,7 +143,7 @@ fn agents_listener_permissions_rotation_and_shutdown() {
     }
     let closed = AtomicBool::new(false);
     let req = head("POST /v1/clean HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n");
-    let run = |part| process(&req, part, &mut &b""[..], &tx, &closed, &old);
+    let run = |part| process(&req, part, &mut &b""[..], &tx, &closed, &old, None);
     assert_eq!(run("ask").unwrap_err().0, 403);
     assert_eq!(run("history").unwrap_err().0, 403);
     for part in PARTS {
@@ -174,4 +176,83 @@ fn agents_listener_permissions_rotation_and_shutdown() {
     set("enabled", true);
     assert_eq!(Access::read(&file).unwrap().port, old.port);
     set("enabled", false);
+    let busy = TcpListener::bind((Ipv4Addr::LOCALHOST, old.port)).unwrap();
+    let prior = Access::read(&file).unwrap();
+    set("enabled", true);
+    let next = Access::read(&file).unwrap();
+    assert!(port_changed() && prior.port != next.port && prior.key != next.key);
+    let mut socket = TcpStream::connect((Ipv4Addr::LOCALHOST, next.port)).unwrap();
+    write!(
+        socket,
+        "GET /health HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+        next.port
+    )
+    .unwrap();
+    let mut response = String::new();
+    socket.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 401"));
+    assert!(recent().is_empty());
+    assert_eq!(refused_count(), 1);
+    set("ask", true);
+    {
+        let mut guard = lock(&SERVER);
+        let s = guard.as_mut().unwrap();
+        s.limits.unanswered = 3;
+        s.save_ask_pause();
+    }
+    set("enabled", false);
+    set("enabled", true);
+    assert!(ask_paused());
+    set("ask", false);
+    set("ask", true);
+    assert!(!ask_paused());
+    set("enabled", false);
+    drop(busy);
+}
+
+#[test]
+fn agents_ask_pause_and_history_rate_limit() {
+    let mut l = Limits::default();
+    let t = Instant::now();
+    l.admit("history", t).unwrap();
+    assert_eq!(l.admit("history", t).unwrap_err().0, 429);
+    l.admit("history", t + Duration::from_secs(2)).unwrap();
+    l.admit("ask", t).unwrap();
+    assert_eq!(l.admit("ask", t).unwrap_err().0, 429);
+    l.admit("ask", t + Duration::from_secs(15)).unwrap();
+    l.admit("ask", t + Duration::from_secs(30)).unwrap();
+    assert_eq!(
+        l.admit("ask", t + Duration::from_secs(60)).unwrap_err().0,
+        403
+    );
+}
+#[test]
+fn agents_deadlines_and_client_disconnect_cancel_work() {
+    let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut peer = TcpStream::connect(socket.local_addr().unwrap()).unwrap();
+    let (server, _) = socket.accept().unwrap();
+    peer.write_all(b"x").unwrap();
+    let mut reader = Timed {
+        socket: &server,
+        end: Instant::now() - Duration::from_secs(1),
+    };
+    assert_eq!(
+        reader.read(&mut [0]).unwrap_err().kind(),
+        io::ErrorKind::TimedOut
+    );
+    reader.end = Instant::now() + Duration::from_secs(1);
+    reader.read_exact(&mut [0]).unwrap();
+    drop(peer);
+    let (_sender, rx) = mpsc::channel();
+    for timeout in [Duration::ZERO, Duration::from_secs(2)] {
+        let token = CancelToken::default();
+        let called = Arc::new(AtomicBool::new(false));
+        let stopped = called.clone();
+        token.on_cancel(move || stopped.store(true, Ordering::Release));
+        assert_eq!(
+            wait_for_reply(&rx, Some(&server), &token, timeout),
+            Err(CANCEL)
+        );
+        assert!(called.load(Ordering::Acquire));
+    }
 }

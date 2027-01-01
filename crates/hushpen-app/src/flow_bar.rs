@@ -359,7 +359,11 @@ impl FlowBar {
             self.dismissed = None;
         }
         let state = shown.state;
-        let live = if state == BarState::Listening {
+        let agent = self.agent_prompt && self.controller.read(cx).agent_listening();
+        let live = if agent && state == BarState::Listening {
+            shown.message = view::AGENT_LISTENING.into();
+            false
+        } else if state == BarState::Listening {
             *self
                 .live
                 .get_or_insert_with(|| self.controller.read(cx).live_words())
@@ -368,6 +372,7 @@ impl FlowBar {
             false
         };
         if state == BarState::Listening
+            && !agent
             && let Some(text) = self.controller.read(cx).partial_text()
         {
             // Only the newest words fit. Bound the text shaped on every animation frame.

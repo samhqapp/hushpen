@@ -886,6 +886,22 @@ impl Controller {
             return Ok(());
         }
         let now = at.unwrap_or_else(|| (self.clock)());
+        // Only the pill's stop button submits an answer. A personal shortcut
+        // cancels it before entering the normal shortcut path.
+        if self.agent_listening()
+            && self.phase().busy()
+            && matches!(
+                event,
+                AppEvent::HoldArm
+                    | AppEvent::HoldDown
+                    | AppEvent::CommandDown
+                    | AppEvent::HandsFreeToggle
+                    | AppEvent::HomeToggle
+            )
+        {
+            self.dispatch_at(AppEvent::Esc, Some(now), cx)?;
+            self.agent_answer = None;
+        }
         if self.while_selecting(&event, now, cx) {
             return Ok(());
         }

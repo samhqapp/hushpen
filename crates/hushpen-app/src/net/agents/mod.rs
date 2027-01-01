@@ -52,6 +52,8 @@ struct Access {
     key: String,
 }
 struct Server {
+    limits: Limits,
+    moved: bool,
     _live: fs::File,
     access: Access,
     file: PathBuf,
@@ -61,6 +63,42 @@ struct Server {
     active: Option<Arc<CancelToken>>,
 }
 static SERVER: Mutex<Result<Server, String>> = Mutex::new(Err(String::new()));
+static REFUSED: AtomicUsize = AtomicUsize::new(0);
+pub fn refused_count() -> usize {
+    REFUSED.load(Ordering::Relaxed)
+}
+pub fn port_changed() -> bool {
+    current(|s| s.moved).unwrap_or(false)
+}
+pub fn ask_paused() -> bool {
+    current(|s| s.limits.unanswered >= 3).unwrap_or(false)
+}
+#[derive(Default)]
+struct Limits {
+    last_search: Option<Instant>,
+    last_ask: Option<Instant>,
+    unanswered: u8,
+}
+impl Limits {
+    fn admit(&mut self, part: &str, now: Instant) -> Result<(), Error> {
+        let (last, delay) = match part {
+            "history" => (&mut self.last_search, 2),
+            "ask" if self.unanswered >= 3 => {
+                return Err((403, "Turn Ask off and on again to allow more questions."));
+            }
+            "ask" => (&mut self.last_ask, 15),
+            _ => return Ok(()),
+        };
+        if last.is_some_and(|t| now.duration_since(t) < Duration::from_secs(delay)) {
+            return Err((429, "Wait before trying again."));
+        }
+        *last = Some(now);
+        if part == "ask" {
+            self.unanswered += 1
+        }
+        Ok(())
+    }
+}
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -86,6 +124,7 @@ pub fn recent_page(offset: usize, limit: usize) -> Vec<Recent> {
     agent_log::page(&dir, now(), offset, limit).unwrap_or_default()
 }
 pub fn clear_recent() -> Result<(), String> {
+    REFUSED.store(0, Ordering::Relaxed);
     let Some(dir) = lock(&LOG_DIR).clone() else {
         return Ok(());
     };
@@ -148,6 +187,14 @@ impl Drop for Server {
     }
 }
 impl Server {
+    fn save_ask_pause(&self) {
+        let file = self.file.with_extension("ask_paused");
+        if self.limits.unanswered >= 3 {
+            let _ = hushpen_store::atomic::write_private(&file, b"1", 0o600);
+        } else if file.is_file() {
+            let _ = fs::remove_file(file);
+        }
+    }
     fn cancel(&mut self) {
         if let Some(job) = self.active.take() {
             job.cancel()
@@ -157,11 +204,13 @@ impl Server {
         let saved = Access::read(&file);
         let port = saved.as_ref().map_or(0, |a| a.port);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-            .map_err(|_| "The Agents port is in use.")?;
+            .or_else(|_| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
+            .map_err(|_| "Could not open a local Agents port.")?;
         let port = listener.local_addr().map_err(|_| OFF)?.port();
+        let moved = saved.as_ref().is_some_and(|a| a.port != port);
         let access = match saved {
-            Some(a) => a,
-            None => Access {
+            Some(a) if !moved => a,
+            _ => Access {
                 port,
                 key: random()?,
             },
@@ -200,6 +249,15 @@ impl Server {
             })
             .map_err(|_| OFF)?;
         Ok(Self {
+            limits: Limits {
+                unanswered: if file.with_extension("ask_paused").exists() {
+                    3
+                } else {
+                    0
+                },
+                ..Default::default()
+            },
+            moved,
             _live: live,
             access,
             file,
@@ -221,6 +279,10 @@ fn configure(values: &Map<String, Value>, file: &Path, tx: &Sender) {
     }
     if let Ok(s) = guard.as_mut() {
         s.cancel();
+        if values.get("agents.ask") != Some(&Value::Bool(true)) {
+            s.limits.unanswered = 0;
+            s.save_ask_pause();
+        }
         s.enabled = PARTS
             .into_iter()
             .filter(|p| values.get(&format!("agents.{p}")) == Some(&Value::Bool(true)))
@@ -280,18 +342,48 @@ fn route(h: &Head) -> Result<&'static str, Error> {
         _ => Err((404, "Unknown Hushpen route.")),
     }
 }
+struct Timed<'a> {
+    socket: &'a TcpStream,
+    end: Instant,
+}
+impl Read for Timed<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self
+            .end
+            .checked_duration_since(Instant::now())
+            .ok_or(io::ErrorKind::TimedOut)?;
+        self.socket.set_read_timeout(Some(left))?;
+        self.socket.read(buf)
+    }
+}
 fn serve(socket: &mut TcpStream, tx: &Sender, closed: &AtomicBool) -> Answer {
-    let mut input = BufReader::new(socket);
     let start = Instant::now();
+    let mut input = BufReader::new(Timed {
+        socket,
+        end: start + Duration::from_secs(5),
+    });
     let access = current(|s| s.access.clone()).map_err(|_| CANCEL)?;
     let head = read_head(&mut input).ok().map(|(h, _)| h);
+    input.get_mut().end = Instant::now() + Duration::from_secs(20);
+    if head
+        .as_ref()
+        .and_then(|h| h.header("authorization"))
+        .and_then(|s| s.strip_prefix("Bearer "))
+        != Some(access.key.as_str())
+    {
+        REFUSED.fetch_add(1, Ordering::Relaxed);
+        return Err(head
+            .as_ref()
+            .and_then(|h| authorize(h, &access).err())
+            .unwrap_or(BAD));
+    }
     let part = head
         .as_ref()
         .and_then(|h| route(h).ok())
         .unwrap_or("unknown");
     let result = head.as_ref().ok_or(BAD).and_then(|h| {
         authorize(h, &access)?;
-        process(h, part, &mut input, tx, closed, &access)
+        process(h, part, &mut input, tx, closed, &access, Some(socket))
     });
     let agent = head
         .as_ref()
@@ -325,6 +417,7 @@ fn process(
     tx: &Sender,
     closed: &AtomicBool,
     access: &Access,
+    peer: Option<&TcpStream>,
 ) -> Answer {
     let check = |s: &Server| {
         if closed.load(Ordering::Acquire) || s.access.key != access.key {
@@ -375,6 +468,10 @@ fn process(
         if s.active.is_some() {
             return Err(WAIT);
         }
+        s.limits.admit(part, Instant::now())?;
+        if part == "ask" {
+            s.save_ask_pause();
+        }
         s.active = Some(token.clone());
     }
     let (reply, rx) = mpsc::channel();
@@ -383,14 +480,16 @@ fn process(
         reply,
         token: token.clone(),
     });
-    let result = rx
-        .recv_timeout(Duration::from_secs(310))
-        .unwrap_or(Err(CANCEL));
+    let result = wait_for_reply(&rx, peer, &token, Duration::from_secs(310));
     let mut guard = lock(&SERVER);
     if let Ok(s) = guard.as_mut()
         && s.active.as_ref().is_some_and(|a| Arc::ptr_eq(a, &token))
     {
         s.active = None;
+        if part == "ask" && result.is_ok() {
+            s.limits.unanswered = 0;
+            s.save_ask_pause();
+        }
     }
     if token.is_cancelled() {
         return Err(CANCEL);
@@ -399,6 +498,40 @@ fn process(
         token.cancel();
     }
     result
+}
+fn wait_for_reply(
+    rx: &mpsc::Receiver<Answer>,
+    peer: Option<&TcpStream>,
+    token: &CancelToken,
+    timeout: Duration,
+) -> Answer {
+    let until = Instant::now() + timeout;
+    if let Some(socket) = peer {
+        socket
+            .set_read_timeout(Some(Duration::from_millis(5)))
+            .map_err(|_| CANCEL)?;
+    }
+    while Instant::now() < until && !token.is_cancelled() {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(answer) => return answer,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if let Some(socket) = peer {
+            match socket.peek(&mut [0]) {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::Interrupted
+                    ) => {}
+                _ => break,
+            }
+        }
+    }
+    token.cancel();
+    Err(CANCEL)
 }
 fn json_answer(value: Value) -> Answer {
     Ok(value.to_string().into_bytes())
@@ -475,6 +608,9 @@ fn parse(part: &str, kind: &str, body: &[u8]) -> Result<Request, Error> {
         return Err(TOO_BIG);
     }
     match part {
+        "history" if input.trim().chars().count() < 3 => {
+            Err((400, "Enter at least three search characters."))
+        }
         "history" => Ok(Request::History(Some(input.into()))),
         "clean" => Ok(Request::Clean(input.into())),
         "speak" | "ask" => {

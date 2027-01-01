@@ -214,7 +214,7 @@ fn execute(name: &str, args: Vec<String>) -> Result<Value, String> {
         return upload(&access, &bytes, ext, agent, Some(&live));
     }
     let mut input = args.join(" ");
-    if input.is_empty() && matches!(name, "clean" | "ask") {
+    if input.is_empty() && matches!(name, "clean" | "ask" | "speak" | "history") {
         io::stdin()
             .take(MAX_TEXT as u64 + 1)
             .read_to_string(&mut input)
