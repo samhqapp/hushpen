@@ -454,7 +454,8 @@ fn check_least(appearance: Appearance, scenes: Vec<Scene>) {
         check_image(&name, &shot.image, &mut failures);
         scan_shot(scene, &name, &shot, &mut failures);
         if let Some(view) = selected_view(scene) {
-            assert_shell_tokens(&shot.image, appearance, Some(view), false, &name);
+            let scrolled = matches!(scene, Scene::Agents(AgentsShot::Low));
+            assert_shell_tokens(&shot.image, appearance, Some(view), scrolled, &name);
         }
     }
     assert!(

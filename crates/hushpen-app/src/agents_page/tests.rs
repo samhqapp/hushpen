@@ -266,7 +266,7 @@ fn the_list_says_who_what_and_how_it_ended_and_the_sheet_has_all(cx: &mut TestAp
     click(cx, &window, "agents.recent.all");
     assert_eq!(
         label(cx, &window, "agents.all.row.4.detail").as_deref(),
-        Some("Asked you by voice. It did not work.")
+        Some("Asked to talk to you. It did not work.")
     );
     click(cx, &window, "agents.all.clear");
     assert!(label(cx, &window, "agents.all.none").is_some());
