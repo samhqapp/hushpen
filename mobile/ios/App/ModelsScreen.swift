@@ -156,7 +156,7 @@ private struct PacksCard: View {
 
     private var line: String {
         if let loading { return "\(loading.packName): \(model.download.text)" }
-        return others.prefix(3).map(\.packName).joined(separator: ", ") + " and more"
+        return others.prefix(3).map(\.packName).joined(separator: ", ") + (others.count > 3 ? " and more" : "")
     }
 }
 
