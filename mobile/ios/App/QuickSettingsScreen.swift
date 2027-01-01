@@ -115,9 +115,21 @@ struct ReadyPicker: View {
     @State private var explains = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                RowTitle(title: "Keep microphone ready", symbol: "mic.badge.plus")
+                RowTitle(title: "Keep microphone ready", symbol: "mic.badge.plus").fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Picker("Keep microphone ready", selection: $minutes) {
+                    ForEach(KeyboardSetting.readyChoices, id: \.self) { Text(KeyboardSetting.readyName($0)).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityIdentifier("settings.ready")
+            }
+            HStack(spacing: 4) {
+                Text("Start the next dictation from the keyboard without opening Hushpen. Nothing is recorded while it waits.")
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Button("About Keep microphone ready", systemImage: "info.circle") { explains = true }
                     .labelStyle(.iconOnly)
@@ -135,14 +147,6 @@ struct ReadyPicker: View {
                             .presentationCompactAdaptation(.popover)
                     }
             }
-            Picker("Keep microphone ready", selection: $minutes) {
-                ForEach(KeyboardSetting.readyChoices, id: \.self) { Text($0 == 0 ? "Off" : $0 == 60 ? "1 hour" : "\($0) min").tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityIdentifier("settings.ready")
-            Text("Start the next dictation from the keyboard without opening Hushpen. Nothing is recorded while it waits.")
-                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

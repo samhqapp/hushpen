@@ -200,10 +200,7 @@ private struct Strip: View {
             HStack(spacing: 0) {
                 even { tool("gearshape", label: "Keyboard settings", id: "keyboard.settings") { model.open(.settings) } }
                 if model.fullAccess && !model.hasSelection {
-                    even {
-                        PasteTool { model.controller?.insertVerbatim($0) }
-                            .frame(width: 44, height: model.metrics.tool)
-                    }
+                    even { tool("doc.on.clipboard", label: "Paste", id: "keyboard.paste", enabled: model.clipboard.hasText) { model.controller?.paste() } }
                 }
                 even { tool("arrow.uturn.backward", label: "Undo typing", id: "keyboard.edit.undo", enabled: model.canUndoEdit, action: model.undoEdit) }
                 even { tool("arrow.uturn.forward", label: "Redo typing", id: "keyboard.edit.redo", enabled: model.canRedoEdit, action: model.redoEdit) }
@@ -488,6 +485,7 @@ private struct Shine: View {
 private struct QuickSettings: View {
     let model: KeyboardModel
     @AppStorage(KeyboardSetting.presetKey, store: KeyboardSetting.defaults) private var preset = ""
+    @AppStorage(KeyboardSetting.readyMinutesKey, store: KeyboardSetting.defaults) private var ready = KeyboardSetting.readyDefault
     @State private var snippets: [KeyboardSnippet] = []
     @State private var presets: [[String: String]] = []
 
@@ -540,6 +538,14 @@ private struct QuickSettings: View {
                         .accessibilityLabel("Insert snippet \(snippet.name)")
                         .accessibilityIdentifier("keyboard.snippet.\(snippet.id)")
                     }
+                    choice("Keep microphone ready", "mic.badge.plus", shows: KeyboardSetting.readyName(ready), id: "ready") {
+                        Picker("Keep microphone ready", selection: $ready) {
+                            ForEach(KeyboardSetting.readyChoices, id: \.self) { Text(KeyboardSetting.readyName($0)).tag($0) }
+                        }
+                    }
+                    .overlay(alignment: .top) { Divider().padding(.leading, 38) }
+                    // The app holds the microphone: Off closes it now, and another time starts from now.
+                    .onChange(of: ready) { FlowTouch.post() }
                 }
                 allSettings
             }

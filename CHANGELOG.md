@@ -33,10 +33,12 @@
   buttons at the top of a panel do too.
 - **"Open all settings" is the last row in the settings of the phone keyboard.**
   It scrolls with the list and opens Settings in the app.
-- **Paste on the iPhone keyboard is no longer gray while there is text to
-  paste.** It could stay gray after the keyboard opened for the first time.
-- **A shorter text under "Keep microphone ready" on iPhone.** The full
-  explanation is behind the info button beside the title.
+- **Paste on the iPhone keyboard is a plain icon without a shape behind it,** and
+  it is gray only when there is no text to paste. iOS asks before it pastes, until
+  you set Paste from Other Apps to Allow in Settings > Apps > Hushpen.
+- **More times for "Keep microphone ready" on iPhone.** Choose Off, 5, 10, 15, 30,
+  or 45 minutes, or 1 hour, in the app or in the settings of the keyboard. The text
+  is shorter, and the full explanation is behind the info button.
 - **A long name stays on one line in the settings of the phone keyboard.** What
   you chose for Spelling or Language and for Cleanup Preset takes the free room of
   its row, and ends in three dots when it is still too long.
