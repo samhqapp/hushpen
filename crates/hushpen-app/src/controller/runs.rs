@@ -56,8 +56,8 @@ pub(super) struct Run {
     pub cleanup_progress: Option<Arc<ai_cleanup::Progress>>,
     /// The session audio: the live file while listening, the finished file after.
     pub wav: Option<PathBuf>,
-    /// The microphone session that still has to finish the WAV. The transcription does that
-    /// on its worker thread before it reads the file.
+    /// The microphone session whose WAV a worker finishes. The transcription waits for it before
+    /// it reads the file.
     pub stopping: Option<Detached>,
     pub live: Option<Live>,
     pub draft: Option<super::live::Draft>,
