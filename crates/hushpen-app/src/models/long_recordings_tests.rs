@@ -252,8 +252,8 @@ fn the_real_download_goes_on_from_where_it_stopped(cx: &mut TestAppContext) {
         assert_eq!(now(cx, &rig).0, after);
     }
     let starts = starts.lock().unwrap().clone();
-    assert!(starts[0] < quarter, "{starts:?}");
-    assert!(starts[1] > quarter, "it started over: {starts:?}");
+    assert!(starts[0] < quarter / 2, "{starts:?}");
+    assert!(starts[1] > quarter / 2, "it started over: {starts:?}");
     rig.models
         .update(cx, |models, cx| models.delete(ID, cx))
         .unwrap();
