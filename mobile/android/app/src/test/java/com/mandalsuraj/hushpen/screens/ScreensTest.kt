@@ -31,6 +31,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -56,10 +57,14 @@ import com.mandalsuraj.hushpen.data.HistoryItem
 import com.mandalsuraj.hushpen.data.StorageUsage
 import com.mandalsuraj.hushpen.download.DownloadFailure
 import com.mandalsuraj.hushpen.download.DownloadStatus
+import com.mandalsuraj.hushpen.ui.AppFrame
 import com.mandalsuraj.hushpen.ui.HushpenTheme
 import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.ListScreen
 import com.mandalsuraj.hushpen.ui.LocalIos
+import com.mandalsuraj.hushpen.ui.MainButton
+import com.mandalsuraj.hushpen.ui.TabItem
+import com.mandalsuraj.hushpen.ui.WithActions
 import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -465,6 +470,15 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         val line = compose.onNode(hasText(long) and hasClickAction()).getBoundsInRoot()
         assertTrue("$line in $screen", line.left >= 7.5.dp && line.right <= screen.right - 7.5.dp)
         picture("long-menu", compose.onAllNodes(isRoot()).onLast())
+    }
+
+    @Test fun besideAListTheTabsStayUnderTheButtonsOfAPage() {
+        val tabs = Tab.entries.map { TabItem(it.root.title, it.icon, it == Tab.History) { } }
+        show { AppFrame(tabs, tabBar = false) { WithActions(true, { MainButton("Copy", Modifier.testTag("copy")) { } }) { ListScreen("Dictation", {}) { } } } }
+        // A phone goes back from the page, and its tabs give the buttons their place.
+        compose.onAllNodesWithText("Stats").assertCountEquals(if (room.startsWith("tablet")) 1 else 0)
+        if (room.startsWith("tablet")) assertTrue(compose.onNodeWithTag("copy").getBoundsInRoot().bottom < compose.onNodeWithText("Stats").getBoundsInRoot().top)
+        picture("actions")
     }
 
     companion object {

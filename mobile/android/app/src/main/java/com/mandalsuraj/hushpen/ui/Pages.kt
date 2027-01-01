@@ -247,17 +247,19 @@ fun PlainScreen(title: String, onBack: (() -> Unit)?, content: @Composable BoxSc
 /** The height of the buttons over a page's end. */
 val ActionSize = 58.dp
 
-/** A page with buttons that float over its end. The phone's tab bar gives them its place, as in Apple's apps. */
+/** A page with buttons that float over its end. The phone's tab bar gives them its place, as in Apple's apps. Beside a list the tabs are the only way out, so they stay under the buttons. */
 @Composable
 fun WithActions(shown: Boolean, actions: @Composable RowScope.() -> Unit, page: @Composable () -> Unit) {
     val frame = LocalPageFrame.current
     val cover = LocalTabCover.current
-    DisposableEffect(shown) {
-        if (shown) cover.pages++
-        onDispose { if (shown) cover.pages-- }
+    val split = LocalRoom.current == Room.Split
+    val covers = shown && !split
+    DisposableEffect(covers) {
+        if (covers) cover.pages++
+        onDispose { if (covers) cover.pages-- }
     }
     // They end 42 above the edge as Apple's do, and clear of Android's own buttons.
-    val lift = (42.dp - WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()).coerceAtLeast(8.dp)
+    val lift = if (split) frame.bottom + 12.dp else (42.dp - WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()).coerceAtLeast(8.dp)
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalPageFrame provides if (shown) frame.copy(bottom = ActionSize + lift) else frame, page)
         AnimatedVisibility(shown, Modifier.align(Alignment.BottomCenter), slideInVertically { it } + fadeIn(), slideOutVertically { it } + fadeOut()) {
