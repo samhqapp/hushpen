@@ -56,6 +56,7 @@ data class KeyboardPrefs(
     val inputGain: Int = 100,
     /** The GIF search asks a service on the internet, so it waits for the user's yes. */
     val gifs: Boolean = false,
+    val voicePicture: VoicePicture = VoicePicture.Row,
 ) {
     fun togglePin(item: ToolbarItem) = copy(pins = if (item in pins) pins - item else pins + item)
 
@@ -108,6 +109,7 @@ data class KeyboardPrefs(
         .putBoolean("kb.echoCanceler", echoCanceler)
         .putInt("kb.inputGain", inputGain)
         .putBoolean("kb.gifs", gifs)
+        .putString("kb.voicePicture", voicePicture.name)
 
     companion object {
         const val HeightSteps = 5
@@ -169,6 +171,7 @@ data class KeyboardPrefs(
                 echoCanceler = flag("kb.echoCanceler", d.echoCanceler),
                 inputGain = preferences.getInt("kb.inputGain", d.inputGain).coerceIn(25, 400),
                 gifs = flag("kb.gifs", d.gifs),
+                voicePicture = enumOr(preferences.getString("kb.voicePicture", null), d.voicePicture),
             )
         }
 

@@ -60,7 +60,7 @@ class KeyboardPrefsTest {
             soundVolume = 80, symbolHints = true, layout = KeyLayout.Azerty, pins = listOf(ToolbarItem.Edit, ToolbarItem.ReadAloud),
             cue = true, maxMinutes = 15, muteOthers = true, livePreview = false, clipboard = false, clipImages = false,
             clipMaxItems = 500, clipMaxAgeDays = 0, noiseSuppressor = true, autoGain = true, echoCanceler = true, inputGain = 200,
-            gifs = true,
+            gifs = true, voicePicture = VoicePicture.Pulse,
         )
         val store = FakePreferences()
         prefs.write(store.edit()).commit()
@@ -70,8 +70,9 @@ class KeyboardPrefsTest {
 
     @Test fun badSavedValuesFallBackToDefaults() {
         val store = FakePreferences()
-        store.edit().putInt("kb.heightStep", 40).putInt("kb.maxMinutes", 7).putString("kb.layout", "Dvorak").putInt("kb.clipMaxItems", 3).commit()
+        store.edit().putInt("kb.heightStep", 40).putInt("kb.maxMinutes", 7).putString("kb.layout", "Dvorak").putInt("kb.clipMaxItems", 3).putString("kb.voicePicture", "Fireworks").commit()
         val prefs = KeyboardPrefs.read(store)
+        assertEquals(VoicePicture.Row, prefs.voicePicture)
         assertEquals(4, prefs.heightStep)
         assertEquals(6, prefs.maxMinutes)
         assertEquals(KeyLayout.Qwerty, prefs.layout)
