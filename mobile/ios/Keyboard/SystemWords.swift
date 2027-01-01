@@ -13,6 +13,8 @@ final class SystemWords: WordSource {
     /// The await matters: iOS answers a completion closure on a queue of its own, and one written here would trap there.
     func readReplacements(from controller: UIInputViewController) {
         Task {
+            let lexicon = PhoneTrace.points.beginInterval("Supplementary lexicon")
+            defer { PhoneTrace.points.endInterval("Supplementary lexicon", lexicon) }
             for entry in await controller.requestSupplementaryLexicon().entries {
                 let input = entry.userInput.lowercased()
                 if input == entry.documentText.lowercased() { names.insert(input) } else { replacements[input] = entry.documentText }

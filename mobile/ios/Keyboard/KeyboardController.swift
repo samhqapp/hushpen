@@ -68,12 +68,15 @@ final class KeyboardController: UIInputViewController {
     }
 
     override func viewDidLoad() {
+        let load = PhoneTrace.points.beginInterval("Keyboard load")
+        defer { PhoneTrace.points.endInterval("Keyboard load", load) }
         super.viewDidLoad()
         model.controller = self
         shareStatus()
         NotificationCenter.default.addObserver(self, selector: #selector(pauseHost), name: .NSExtensionHostWillResignActive, object: extensionContext)
         NotificationCenter.default.addObserver(self, selector: #selector(pauseHost), name: .NSExtensionHostDidEnterBackground, object: extensionContext)
         NotificationCenter.default.addObserver(self, selector: #selector(resumeHost), name: .NSExtensionHostDidBecomeActive, object: extensionContext)
+        let hosting = PhoneTrace.points.beginInterval("Create keyboard host")
         let host = UIHostingController(rootView: KeyboardView(model: model))
         host.view.backgroundColor = .clear
         host.safeAreaRegions = []
@@ -91,6 +94,7 @@ final class KeyboardController: UIInputViewController {
             host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
         host.didMove(toParent: self)
+        PhoneTrace.points.endInterval("Create keyboard host", hosting)
         dictionary.readReplacements(from: self)
         dictionary.language = model.language
     }
@@ -156,6 +160,8 @@ final class KeyboardController: UIInputViewController {
     isolated deinit { viewIfLoaded?.subviews.forEach { $0.removeFromSuperview() } }
 
     override func viewWillAppear(_ animated: Bool) {
+        let appearance = PhoneTrace.points.beginInterval("Keyboard will appear")
+        defer { PhoneTrace.points.endInterval("Keyboard will appear", appearance) }
         super.viewWillAppear(animated)
         visible = true
         // A keyboard shows only in an app that is in front, also when iOS did not say that it came back.
@@ -201,6 +207,7 @@ final class KeyboardController: UIInputViewController {
     }
 
     override func viewDidAppear(_ animated: Bool) {
+        PhoneTrace.points.emitEvent("Keyboard did appear")
         super.viewDidAppear(animated)
         // The strip's mic hint is our dictation control, so iOS must not draw its own below the keyboard. The flag
         // only reaches the system once the keyboard is attached to the field, so viewDidLoad is too early.
@@ -209,7 +216,11 @@ final class KeyboardController: UIInputViewController {
         view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
         // UIKit promises the window here, not in viewWillAppear.
         refresh()
-        if model.haptics != .off { motor.start() }
+        if model.haptics != .off {
+            let haptics = PhoneTrace.points.beginInterval("Start haptics")
+            motor.start()
+            PhoneTrace.points.endInterval("Start haptics", haptics)
+        }
         touch()
     }
 
@@ -328,6 +339,8 @@ final class KeyboardController: UIInputViewController {
     private func refresh() {
         // iOS does not tell a keyboard that its app died. Without a window it leaves the text to the next keyboard.
         guard hostActive, visible, viewIfLoaded?.window != nil else { return }
+        let refreshInterval = PhoneTrace.points.beginInterval("Keyboard refresh")
+        defer { PhoneTrace.points.endInterval("Keyboard refresh", refreshInterval) }
         shareStatus()
         model.fullAccess = hasFullAccess
         model.readSettings()
@@ -428,6 +441,8 @@ final class KeyboardController: UIInputViewController {
     }
 
     private func shareStatus() {
+        let status = PhoneTrace.points.beginInterval("Share keyboard status")
+        defer { PhoneTrace.points.endInterval("Share keyboard status", status) }
         let value = KeyboardHeartbeat(seenAt: Date(), hasFullAccess: hasFullAccess)
         if let heartbeat, heartbeat.hasFullAccess == value.hasFullAccess,
            value.seenAt.timeIntervalSince(heartbeat.seenAt) < 5 { return }

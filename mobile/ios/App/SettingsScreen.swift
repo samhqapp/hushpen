@@ -86,7 +86,13 @@ struct SettingsScreen: View {
         .background { LargeTitleFirst() }
         .navigationTitle("Settings")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
-        .task { onboarding.refresh(); await model.refresh(); await models.refresh() }
+        .task {
+            let refresh = PhoneTrace.points.beginInterval("Settings refresh", id: PhoneTrace.points.makeSignpostID())
+            defer { PhoneTrace.points.endInterval("Settings refresh", refresh) }
+            onboarding.refresh()
+            await model.refresh()
+            await models.refresh()
+        }
         .onChange(of: keepDays) { _, days in Task { await history.prune(keepingDays: days) } }
     }
 

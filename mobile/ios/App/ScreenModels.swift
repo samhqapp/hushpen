@@ -13,6 +13,8 @@ final class OnboardingModel {
     var setupDone: Bool { microphoneGranted && keyboardReady }
 
     func refresh() {
+        let status = PhoneTrace.points.beginInterval("Onboarding status")
+        defer { PhoneTrace.points.endInterval("Onboarding status", status) }
         switch AVAudioApplication.shared.recordPermission {
         case .granted: microphone = "Allowed"
         case .denied: microphone = "Denied"
@@ -68,6 +70,8 @@ final class ModelsModel {
     private var speechElsewhere = false
 
     func refresh() async {
+        let snapshot = PhoneTrace.points.beginInterval("Model snapshot", id: PhoneTrace.points.makeSignpostID())
+        defer { PhoneTrace.points.endInterval("Model snapshot", snapshot) }
         let value = await repository.snapshot()
         speechElsewhere = repository.speechElsewhere
         models = value.models
