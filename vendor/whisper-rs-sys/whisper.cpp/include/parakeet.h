@@ -87,6 +87,7 @@ extern "C" {
     struct parakeet_context_params {
         bool  use_gpu;
         int   gpu_device;  // CUDA device
+        bool  decode_on_cpu; // the encoder on the GPU, the predictor and the joint on the CPU
     };
 
     typedef struct parakeet_token_data {

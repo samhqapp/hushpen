@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 11,
+  "schemaVersion": 12,
   "mac": {
     "remote.enabled": false,
     "remote.noLocalModels": false,
@@ -274,7 +274,7 @@
     "readAloud.voice.kokoroWeight": 50,
     "readAloud.speed": 1.0,
     "readAloud.format": "wav",
-    "engine.useGpu": false,
+    "engine.useGpu": true,
     "engine.threads": "auto",
     "engine.idlePolicy": "keep",
     "engine.idleMinutes": 15,

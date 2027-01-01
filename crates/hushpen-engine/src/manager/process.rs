@@ -3,6 +3,7 @@
 use super::{ChildEvent, Manager, Msg, Restart, Running};
 use crate::client::{Failure, JobOutcome};
 use crate::engine_log::{EngineLog, Level};
+use crate::gpu_pick::Start;
 use hushpen_core::error;
 use hushpen_core::protocol::{Event, PROTOCOL_VERSION, Request, read_frame, write_json};
 use std::io::{BufRead, BufReader, Read};
@@ -19,7 +20,7 @@ impl Manager {
 
     pub(super) fn start_child(&mut self) {
         self.next_start = None;
-        let connection = match self.spec.open() {
+        let connection = match self.spec.open(self.cpu_only) {
             Ok(connection) => connection,
             Err(failure) => {
                 let delay = self.backoff.next_delay(Duration::ZERO);
@@ -39,6 +40,7 @@ impl Manager {
             mut stdin,
             stdout,
             stderr,
+            start,
         } = connection;
         let now = Instant::now();
         self.log.write(
@@ -58,6 +60,7 @@ impl Manager {
             child,
             stdin,
             spawned: now,
+            start,
             ready: false,
             last_pong: now,
             next_ping: now,
@@ -102,6 +105,9 @@ impl Manager {
         // A caller released below must not read the dead child's pid as the live engine.
         self.publish();
         self.generation += 1;
+        // A driver that passed the probe but fails a real model costs speed, not dictation.
+        let fallback = restart == Restart::Backoff && running.start == Start::Picked;
+        self.cpu_only |= fallback;
         let pid = running.child.as_ref().map_or(0, std::process::Child::id);
         let uptime = running.spawned.elapsed();
         if let Some(child) = running.child.as_mut() {
@@ -109,12 +115,35 @@ impl Manager {
         }
 
         let failure = Failure::new(error::ENGINE_CRASHED, reason);
-        let jobs: Vec<u64> = self.inflight.keys().copied().collect();
+        // A crash during warm-up precedes Loaded, so self.gpu can still be false.
+        let retry = fallback
+            && (self.gpu
+                || self
+                    .sent_loads
+                    .iter()
+                    .any(|load| load.spec.gpu && !load.discarded));
+        let mut jobs: Vec<u64> = self.inflight.keys().copied().collect();
+        jobs.sort_by_key(|job| self.inflight[job].sent);
         for job in jobs {
             let cancelled = self
                 .inflight
                 .get(&job)
                 .is_some_and(|inflight| inflight.cancel_deadline.is_some());
+            // The CPU child starts as Fixed, so even a second crash cannot loop.
+            if retry
+                && !cancelled
+                && let Some(active) = self.inflight.remove(&job)
+            {
+                self.pending.push_back(super::Pending {
+                    job,
+                    retry_sent: Some(active.sent),
+                    work: active.work,
+                    progress: active.progress,
+                    reply: active.reply,
+                    deadline: Instant::now() + self.timing.submit_wait,
+                });
+                continue;
+            }
             let outcome = if cancelled {
                 JobOutcome::Cancelled
             } else {
@@ -123,7 +152,9 @@ impl Manager {
             self.finish(job, outcome, None);
         }
         for entry in self.sent_loads.drain(..) {
-            if let Some(reply) = entry.reply {
+            if retry && !entry.discarded {
+                self.unsent_loads.push_back(entry);
+            } else if let Some(reply) = entry.reply {
                 let _ = reply.send(Err(failure.clone()));
             }
         }
@@ -138,6 +169,7 @@ impl Manager {
             },
         );
         let delay = match restart {
+            Restart::Backoff if fallback => Duration::ZERO,
             Restart::Backoff => self.backoff.next_delay(uptime),
             Restart::Now => Duration::ZERO,
         };

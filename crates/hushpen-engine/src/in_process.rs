@@ -60,6 +60,7 @@ impl InProcess {
             stdin: Box::new(stdin),
             stdout: Box::new(stdout),
             stderr: None,
+            start: crate::gpu_pick::Start::Fixed,
         })
     }
 }

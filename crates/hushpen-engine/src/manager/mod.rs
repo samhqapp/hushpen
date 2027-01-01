@@ -7,6 +7,9 @@ mod deadlines;
 mod events;
 mod process;
 
+#[cfg(test)]
+mod tests;
+
 use crate::backoff::Backoff;
 use crate::client::{
     Cmd, EngineState, Failure, JobOutcome, LoadSpec, Loaded, ProgressSink, Shared, Timing, Work,
@@ -51,7 +54,7 @@ pub(crate) fn spawn(setup: Setup) -> JoinHandle<()> {
 }
 
 /// How the next start is timed after the child went down.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Restart {
     /// After the backoff delay: the child crashed or hung.
     Backoff,
@@ -63,6 +66,7 @@ struct Running {
     child: Option<Child>,
     stdin: Box<dyn Write + Send>,
     spawned: Instant,
+    start: crate::gpu_pick::Start,
     ready: bool,
     last_pong: Instant,
     next_ping: Instant,
@@ -70,6 +74,7 @@ struct Running {
 
 struct LoadEntry {
     spec: LoadSpec,
+    sent: Instant,
     discarded: bool,
     /// `None` for the reload after a restart, which nobody waits for.
     reply: Option<Sender<Result<Loaded, Failure>>>,
@@ -77,6 +82,8 @@ struct LoadEntry {
 
 struct Pending {
     job: u64,
+    /// Preserve the order of jobs and model changes across a GPU failure.
+    retry_sent: Option<Instant>,
     work: Work,
     progress: Option<ProgressSink>,
     reply: Sender<JobOutcome>,
@@ -84,10 +91,12 @@ struct Pending {
 }
 
 struct Inflight {
-    partial: Option<crate::client::PartialSink>,
+    /// Keep the path and options so a failed GPU job can restart from the beginning.
+    work: Work,
     reply: Sender<JobOutcome>,
     progress: Option<ProgressSink>,
     sent: Instant,
+    gpu_budget: Option<std::time::Duration>,
     cancel_deadline: Option<Instant>,
     model: String,
     threads: usize,
@@ -119,6 +128,10 @@ struct Manager {
     model: Option<String>,
     gpu: bool,
     restarts: u32,
+    /// A picked GPU failed. Stay on the CPU until the device changes.
+    cpu_only: bool,
+    /// The model thread is serial. Pongs come from a different thread.
+    model_progress: Instant,
     /// Why the restart reload of `current` waits, until a load or an unload.
     held_back: Option<String>,
     stopped: bool,
@@ -149,6 +162,8 @@ impl Manager {
             model: None,
             gpu: false,
             restarts: 0,
+            cpu_only: false,
+            model_progress: Instant::now(),
             held_back: None,
             stopped: setup.parked,
             parked: setup.parked,
