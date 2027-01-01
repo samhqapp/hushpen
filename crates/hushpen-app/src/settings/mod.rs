@@ -32,7 +32,11 @@ pub use data_folder::{MoveState, move_sheet};
 use login::LoginCache;
 pub use login::LoginToggle;
 pub use pages::{Place, Section, SettingsPage};
-pub(crate) use panel::{Around, attention, hits, model_controls, quick, render, search_field};
+#[cfg(test)]
+pub(crate) use panel::reading_rows;
+pub(crate) use panel::{
+    Around, attention, hits, model_controls, quick, reading, render, search_field,
+};
 
 impl gpui_kit::EventEmitter<crate::views::View> for Settings {}
 pub(crate) use prompt::render as prompt_sheet;
@@ -96,7 +100,9 @@ pub(crate) mod slots {
     /// The five steps of the path, then the ten rows of All other settings.
     pub const PATH: usize = 50;
     pub const LIST: usize = 55;
-    pub const COUNT: usize = 65;
+    /// The switch of Agents in the list.
+    pub const AGENTS: usize = 65;
+    pub const COUNT: usize = 66;
     /// The options of the open picker. One picker is open at a time, so they share a pool.
     pub const OPTIONS: usize = 12;
 }
@@ -260,6 +266,11 @@ impl Settings {
         self.updates_changed(cx);
     }
 
+    /// Opens or closes the address for the other tools on this computer.
+    pub fn toggle_agents(&mut self, cx: &mut Context<Self>) {
+        self.flip(crate::agents_page::ENABLED, cx);
+    }
+
     pub fn toggle_share_usage(&mut self, cx: &mut Context<Self>) {
         self.flip(crate::updater::SHARE_USAGE, cx);
     }
@@ -280,7 +291,7 @@ impl Settings {
         self.tuning = Some(tuning);
     }
 
-    /// Connects the Read aloud page to the voice the Manual view reads with.
+    /// Connects the Read aloud page to the voice Talk back reads with.
     pub fn attach_read_aloud(&mut self, read: Entity<ReadAloud>, cx: &mut Context<Self>) {
         cx.observe(&read, |_, _, cx| cx.notify()).detach();
         self.read_aloud = Some(read);

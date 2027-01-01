@@ -39,7 +39,7 @@ use hushpen_core::meeting;
 use hushpen_core::onboarding::Step;
 use hushpen_core::permission::{Access, Preflight};
 use image::RgbaImage;
-use scenes::{FilesShot, Scene, SettingsShot, Shot};
+use scenes::{AgentsShot, FilesShot, Scene, SettingsShot, Shot, TalkShot};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -224,7 +224,11 @@ fn assert_shell_tokens(
         view if view.in_settings() => View::Settings,
         view => view,
     });
-    for (index, view) in View::SIDEBAR.into_iter().enumerate() {
+    // Agents is a row only while its switch is on.
+    let agents = selected == Some(View::Agents);
+    let rows = View::SIDEBAR.into_iter();
+    let rows = rows.filter(|view| *view != View::Agents || agents);
+    for (index, view) in rows.enumerate() {
         let (x, y) = nav_fill_point(index as u32, view, image.height() / SCALE);
         let want = if Some(view) == selected {
             selection.clone()
@@ -321,7 +325,11 @@ fn selected_view(scene: Scene) -> Option<View> {
             Some(View::History)
         }
         Scene::CleanupProfile => Some(View::Settings),
+        Scene::Files(FilesShot::DragOver) | Scene::Talk(TalkShot::Drop) => None,
         Scene::Files(_) => Some(View::Manual),
+        Scene::Talk(_) => Some(View::TalkBack),
+        Scene::Agents(AgentsShot::All) => None,
+        Scene::Agents(_) => Some(View::Agents),
         Scene::Models
         | Scene::ModelsBottom
         | Scene::ModelsHead
@@ -429,6 +437,11 @@ fn least_scenes() -> Vec<Scene> {
         Scene::Settings(SettingsShot::Page(SettingsPage::General)),
         Scene::Models,
         Scene::History,
+        Scene::Talk(TalkShot::Empty),
+        Scene::Talk(TalkShot::Recent),
+        Scene::Talk(TalkShot::Reading),
+        Scene::Talk(TalkShot::NoModel),
+        Scene::Agents(AgentsShot::Found),
     ]
 }
 
@@ -441,7 +454,8 @@ fn check_least(appearance: Appearance, scenes: Vec<Scene>) {
         check_image(&name, &shot.image, &mut failures);
         scan_shot(scene, &name, &shot, &mut failures);
         if let Some(view) = selected_view(scene) {
-            assert_shell_tokens(&shot.image, appearance, Some(view), false, &name);
+            let scrolled = matches!(scene, Scene::Agents(AgentsShot::Low));
+            assert_shell_tokens(&shot.image, appearance, Some(view), scrolled, &name);
         }
     }
     assert!(
@@ -504,6 +518,55 @@ fn every_view_and_dialog_matches_its_approved_dark_baseline() {
 #[test]
 fn every_view_and_dialog_matches_its_approved_light_baseline() {
     check_scenes(&Scene::views(), Appearance::Light);
+}
+
+/// Talk back and Transcribe, in the normal and in the least window. Each appearance and each page is
+/// a test of its own, so they run side by side.
+fn check_talk_back(appearance: Appearance) {
+    check_scenes(&Scene::talk(), appearance);
+    check_least(
+        appearance,
+        vec![
+            Scene::Talk(TalkShot::Empty),
+            Scene::Talk(TalkShot::Recent),
+            Scene::Talk(TalkShot::Reading),
+            Scene::Talk(TalkShot::NoModel),
+        ],
+    );
+}
+
+#[test]
+fn talk_back_matches_its_approved_baselines_in_light() {
+    check_talk_back(Appearance::Light);
+}
+
+#[test]
+fn talk_back_matches_its_approved_baselines_in_dark() {
+    check_talk_back(Appearance::Dark);
+}
+
+#[test]
+fn transcribe_matches_its_approved_baselines() {
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        check_scenes(&FilesShot::ALL.map(Scene::Files), appearance);
+    }
+}
+
+#[test]
+fn agents_match_their_approved_baselines() {
+    let scenes: Vec<Scene> = AgentsShot::ALL.into_iter().map(Scene::Agents).collect();
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        check_scenes(&scenes, appearance);
+        check_least(
+            appearance,
+            vec![
+                Scene::Agents(AgentsShot::Found),
+                Scene::Agents(AgentsShot::NoVoice),
+                Scene::Agents(AgentsShot::Low),
+                Scene::Agents(AgentsShot::All),
+            ],
+        );
+    }
 }
 
 #[test]

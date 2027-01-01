@@ -1,4 +1,4 @@
-//! The import queue of the Manual view: audio files go into a queue, the speech engine reads
+//! The import queue of the Manual view: audio and video files go into a queue, the speech engine reads
 //! them one at a time, and each result becomes a History row of type Import.
 //!
 //! The engine child decodes the file, so a damaged file can only fail its own item. The
@@ -41,12 +41,29 @@ use std::sync::Arc;
 
 /// What the picker offers. The engine reads these; a file that is none of them still gets a
 /// try, because the decoder looks at the bytes and not at the name.
-pub const SUPPORTED: &str = "WAV, MP3, FLAC, M4A, AIFF, MP4, and MOV";
+pub const SUPPORTED: &str = "WAV, MP3, FLAC, M4A, AIFF, MP4, MOV, MKV, and WebM";
 
 /// What a dropped folder gives the queue: the files in it with these endings, at any depth.
-const MEDIA: [&str; 12] = [
-    "wav", "mp3", "flac", "ogg", "oga", "m4a", "aac", "aif", "aiff", "caf", "mp4", "mov",
+const MEDIA: [&str; 11] = [
+    "wav", "mp3", "flac", "ogg", "oga", "opus", "m4a", "aac", "aif", "aiff", "caf",
 ];
+
+/// The videos among them. Only their sound is read.
+const VIDEO: [&str; 5] = ["mp4", "m4v", "mov", "mkv", "webm"];
+
+fn ends_with(path: &Path, endings: &[&str]) -> bool {
+    path.extension()
+        .is_some_and(|ext| endings.iter().any(|media| ext.eq_ignore_ascii_case(media)))
+}
+
+pub fn is_video(path: &Path) -> bool {
+    ends_with(path, &VIDEO)
+}
+
+/// An audio or a video file by its name.
+pub fn is_media(path: &Path) -> bool {
+    ends_with(path, &MEDIA) || is_video(path)
+}
 
 /// The settings the transcribe options keep.
 pub const LANGUAGE_SETTING: &str = "files.language";
@@ -118,8 +135,6 @@ pub struct Import {
     exporting: bool,
     /// The row that Space opens in Quick Look.
     selected: Option<u64>,
-    /// How many files the drag over the window holds, for the file stack in the drop card.
-    dragging: usize,
     pub(crate) queue_focus: FocusHandle,
     pub(crate) choose_focus: FocusHandle,
     pub(crate) clear_focus: FocusHandle,
@@ -163,7 +178,6 @@ impl Import {
             choosing: false,
             exporting: false,
             selected: None,
-            dragging: 0,
             queue_focus: cx.focus_handle(),
             choose_focus: cx.focus_handle().tab_stop(true),
             clear_focus: cx.focus_handle().tab_stop(true),
@@ -348,7 +362,6 @@ impl Import {
     /// a name that is gone) is refused here, before anything opens it, and the rest still go in.
     /// Returns how many were queued.
     pub fn add_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) -> usize {
-        self.dragging = 0;
         let asked = !paths.is_empty();
         let paths = expand_folders(paths);
         if paths.is_empty() {
@@ -382,10 +395,10 @@ impl Import {
         self.notice = match refused.as_slice() {
             [] => None,
             [only] => Some(format!(
-                "\u{201c}{only}\u{201d} cannot be opened. Only audio files can be transcribed."
+                "\u{201c}{only}\u{201d} cannot be opened. Only audio and video files can be transcribed."
             )),
             [first, rest @ ..] => Some(format!(
-                "\u{201c}{first}\u{201d} and {} more cannot be opened. Only audio files can be transcribed.",
+                "\u{201c}{first}\u{201d} and {} more cannot be opened. Only audio and video files can be transcribed.",
                 rest.len()
             )),
         };
@@ -559,18 +572,6 @@ impl Import {
     pub fn select(&mut self, id: u64, cx: &mut Context<Self>) {
         if self.selected != Some(id) {
             self.selected = Some(id);
-            cx.notify();
-        }
-    }
-
-    pub fn dragging(&self) -> usize {
-        self.dragging
-    }
-
-    /// Counts the files of a drag over the window; the drop card shows the count.
-    pub fn drag_moved(&mut self, count: usize, cx: &mut Context<Self>) {
-        if self.dragging != count {
-            self.dragging = count;
             cx.notify();
         }
     }
@@ -912,10 +913,7 @@ fn expand_folders(paths: Vec<PathBuf>) -> Vec<PathBuf> {
             };
             if meta.is_dir() {
                 walk(&path, out);
-            } else if path
-                .extension()
-                .is_some_and(|ext| MEDIA.iter().any(|media| ext.eq_ignore_ascii_case(media)))
-            {
+            } else if is_media(&path) {
                 out.push(path);
             }
         }

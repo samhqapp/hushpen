@@ -5,7 +5,7 @@
 //! They are read on this computer and never sent anywhere.
 
 use crate::dictation::Dictation;
-use crate::files::{Files, Mode};
+use crate::files::Files;
 use crate::history::{History, day, panel};
 use crate::hook;
 use crate::motion;
@@ -256,7 +256,8 @@ fn saved(minutes: f64) -> (String, String) {
     }
 }
 
-fn tabular() -> FontFeatures {
+/// Digits of one width, so times and counts line up.
+pub(crate) fn tabular() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
@@ -267,9 +268,8 @@ fn faded(color: Rgba, alpha: f32) -> Rgba {
     }
 }
 
-/// The Home | Transcribe | Read aloud tabs at the right of the title bar, on Home and on the
-/// Manual view behind the two other tabs. The control keeps the hook id of the old mode
-/// control, so `files.mode.transcribe` and `files.mode.readAloud` still name the same tabs.
+/// The Home | Transcribe tabs at the right of the title bar, on Home and on the Manual view behind
+/// the other tab.
 pub fn tabs(
     shell: &Entity<Shell>,
     files: Option<&Entity<Files>>,
@@ -277,15 +277,12 @@ pub fn tabs(
     focus: &FocusHandle,
     cx: &App,
 ) -> Option<impl IntoElement + use<>> {
-    let files = files?.read(cx);
-    let mut choices = vec![("home", "Home"), (Mode::Transcribe.key(), "Transcribe")];
-    if files.read_aloud().is_some() {
-        choices.push((Mode::ReadAloud.key(), "Read aloud"));
-    }
+    files?;
+    let choices = [("home", "Home"), ("transcribe", "Transcribe")];
     let chosen = if active == View::Home {
         "home"
     } else {
-        files.mode().key()
+        "transcribe"
     };
     let shell = shell.clone();
     Some(ui::segmented(
@@ -686,7 +683,7 @@ impl Home {
             .cursor_pointer()
             .child(ui::swap_icon(
                 &hook::indexed("home", "copy", index),
-                [IconName::Copy, IconName::Check],
+                [IconName::Copy, IconName::Check].map(|icon| icon.path()),
                 [palette.label, palette.success],
                 size::QUIET_ICON,
                 copied,

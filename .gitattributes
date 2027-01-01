@@ -7,3 +7,5 @@ assets/THIRD-PARTY-NOTICES.html -text
 # The 3.6 MB unknown-word model is built into the voice worker with include_bytes!, so it stays a
 # plain file: CI checks out without LFS.
 crates/hushpen-tts/src/g2p/oov/g2p.onnx -filter -diff -merge binary
+# Short test videos.
+crates/hushpen-audio/tests/videos/* binary

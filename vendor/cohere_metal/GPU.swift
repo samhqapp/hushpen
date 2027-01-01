@@ -67,7 +67,7 @@ public final class GPU {
     public init() throws {
         // The kernels use Metal 4's tensor ops (MetalPerformancePrimitives).
         guard #available(macOS 26, iOS 26, *) else { throw EngineError.needsMacOS26 }
-        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(maxCommandBufferCount: 3) else {
             throw EngineError.noGPU
         }
         self.device = device

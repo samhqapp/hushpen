@@ -10,6 +10,8 @@ use gpui_kit::{
     ScrollDelta, SharedString, point, px, size,
 };
 use hushpen_app::about::{About, Build, SystemOpener};
+use hushpen_app::agents::{Recent, SkillState, TestResult};
+use hushpen_app::agents_page::{self, AgentsPage, Part};
 use hushpen_app::controller::{Controller, Engine, KeysStatus, monotonic_clock, monotonic_ms};
 use hushpen_app::devices::{AddMethod, Devices};
 use hushpen_app::dictation::Dictation;
@@ -149,6 +151,8 @@ pub enum Scene {
     /// A call with a named speaker and one that has only a number.
     MeetingDetail,
     Files(FilesShot),
+    Talk(TalkShot),
+    Agents(AgentsShot),
     /// The speech models, with the default one and Whisper Base downloaded.
     Models,
     /// Models scrolled to the end: the cleanup and voice sections.
@@ -169,7 +173,7 @@ pub enum Scene {
     ModelsLongRecordings,
     /// The Hugging Face token sheet, opened by the download of NeuTTS.
     ModelsAccess,
-    /// The sheet of the voices made from a recording, over Read aloud.
+    /// The sheet of the voices made from a recording, over Talk back.
     Voices(VoicesShot),
     /// The Home language pop-up, which has a hundred options, so it has a search field.
     Menu(MenuShot),
@@ -314,81 +318,195 @@ impl MenuShot {
     }
 }
 
-/// What a Manual baseline shows.
+/// What a baseline of Transcribe shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FilesShot {
-    /// Transcribe with no files: the drop zone and the options.
+    /// No files: the drop zone and the options.
     Empty,
-    /// A file dragged over the window lights up the drop zone.
+    /// The drop area of the window while a file is dragged over it.
     DragOver,
     /// A queue with a finished, a failed, a cancelled, a running, and a waiting file.
     Queue,
-    /// Read aloud with text in the text area, opened in the mode the user last picked.
-    ReadAloud,
-    /// Read aloud after Play, before the first sound: the wave of the wait beside Starting.
-    ReadStarting,
-    /// Read aloud with Heart at 70 blended with Adam at 30: the weight, Blend with, and Add
-    /// Voice rows.
-    ReadKokoroMix,
-    /// The open Blend with pop-up: US then British voices, best grade first, with a search field
-    /// and its token hint.
-    ReadKokoroMixMenu,
-    /// The Blend with pop-up searched for `@female >=c+`: female voices of C+ and better.
-    ReadKokoroMenuFiltered,
-    /// Phonon as the voice model, with its list of voices open.
-    ReadPhonon,
-    /// NeuTTS as the voice model, with its list of voices open: the user's own ones lead.
-    ReadNeutts,
 }
 
 impl FilesShot {
-    pub const ALL: [FilesShot; 10] = [
-        FilesShot::Empty,
-        FilesShot::DragOver,
-        FilesShot::Queue,
-        FilesShot::ReadAloud,
-        FilesShot::ReadStarting,
-        FilesShot::ReadKokoroMix,
-        FilesShot::ReadKokoroMixMenu,
-        FilesShot::ReadKokoroMenuFiltered,
-        FilesShot::ReadPhonon,
-        FilesShot::ReadNeutts,
-    ];
-
-    fn reads_aloud(self) -> bool {
-        matches!(
-            self,
-            FilesShot::ReadAloud
-                | FilesShot::ReadStarting
-                | FilesShot::ReadKokoroMix
-                | FilesShot::ReadKokoroMixMenu
-                | FilesShot::ReadKokoroMenuFiltered
-                | FilesShot::ReadPhonon
-                | FilesShot::ReadNeutts
-        )
-    }
-
-    fn on_kokoro(self) -> bool {
-        matches!(
-            self,
-            FilesShot::ReadKokoroMix
-                | FilesShot::ReadKokoroMixMenu
-                | FilesShot::ReadKokoroMenuFiltered
-        )
-    }
+    pub const ALL: [FilesShot; 3] = [FilesShot::Empty, FilesShot::DragOver, FilesShot::Queue];
 
     fn name(self) -> &'static str {
         match self {
             FilesShot::Empty => "files",
             FilesShot::DragOver => "files-drag-over",
             FilesShot::Queue => "files-queue",
-            FilesShot::ReadAloud => "files-read-aloud",
-            FilesShot::ReadStarting => "files-read-aloud-starting",
-            FilesShot::ReadKokoroMix => "files-read-aloud-kokoro-mix",
-            FilesShot::ReadKokoroMixMenu => "files-read-aloud-kokoro-mix-menu",
-            FilesShot::ReadKokoroMenuFiltered => "files-read-aloud-kokoro-menu-filtered",
-            FilesShot::ReadPhonon => "files-read-aloud-phonon",
-            FilesShot::ReadNeutts => "files-read-aloud-neutts",
+        }
+    }
+}
+
+/// What a baseline of Agents shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentsShot {
+    /// Three agents, a test that got its answer, and four requests.
+    Found,
+    /// No agent on this computer and no request yet, with a part that is off.
+    Quiet,
+    /// Read text aloud without a voice model.
+    NoVoice,
+    /// The sheet of all requests.
+    All,
+    /// The two lists in the least window, where the page is scrolled to its end.
+    Low,
+}
+
+impl AgentsShot {
+    /// Those of the normal window.
+    pub const ALL: [AgentsShot; 4] = [
+        AgentsShot::Found,
+        AgentsShot::Quiet,
+        AgentsShot::NoVoice,
+        AgentsShot::All,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            AgentsShot::Found => "agents",
+            AgentsShot::Quiet => "agents-quiet",
+            AgentsShot::NoVoice => "agents-no-voice",
+            AgentsShot::All => "agents-all",
+            AgentsShot::Low => "agents-low",
+        }
+    }
+}
+
+/// The server of the Agents page: a fixed address, its agents, and the requests of a day.
+struct Desk(AgentsShot);
+
+impl agents_page::Server for Desk {
+    fn address(&self) -> Result<String, String> {
+        Ok("http://127.0.0.1:52814/v1".to_owned())
+    }
+    fn key(&self) -> Result<String, String> {
+        Ok("made-up".to_owned())
+    }
+    fn new_key(&self) -> Result<(), String> {
+        Ok(())
+    }
+    fn test(&self, _: Part) -> Result<TestResult, String> {
+        Ok(TestResult {
+            answer: "Oat milk, sourdough, two avocados.".to_owned(),
+            ms: 420,
+        })
+    }
+    fn recent(&self, count: usize) -> Vec<Recent> {
+        if self.0 == AgentsShot::Quiet {
+            return Vec::new();
+        }
+        // The times are of today, so the page shows them without a day.
+        let now = history::now_ms().div_euclid(1000);
+        let offset = hushpen_platform::local_time::utc_offset_seconds(now);
+        let midnight = (now + offset).div_euclid(86_400) * 86_400 - offset;
+        [
+            ("Claude Code", "transcribe", 11 * 60 + 42, 420, 200),
+            ("Codex", "speak", 11 * 60 + 20, 1_300, 200),
+            ("LM Studio", "clean", 10 * 60 + 58, 900, 200),
+            ("Claude Code", "history", 10 * 60 + 31, 2, 403),
+            ("Cursor", "ask", 9 * 60 + 5, 14_200, 200),
+            ("Codex", "transcribe", 8 * 60 + 47, 60, 429),
+            ("Hushpen test", "clean", 8 * 60 + 12, 700, 200),
+        ]
+        .into_iter()
+        .take(count)
+        .map(|(agent, part, minute, ms, code)| Recent {
+            agent: agent.to_owned(),
+            part,
+            unix_ms: u64::try_from((midnight + minute * 60) * 1000).expect("a time after 1970"),
+            ms,
+            code,
+            done: code == 200,
+        })
+        .collect()
+    }
+    fn clear(&self) -> Result<(), String> {
+        Ok(())
+    }
+    fn skills(&self) -> Vec<(&'static str, SkillState)> {
+        let mut skills = vec![("Shared", SkillState::Missing)];
+        if self.0 != AgentsShot::Quiet {
+            skills.extend([
+                ("Claude Code", SkillState::Outdated),
+                ("Codex", SkillState::Current),
+                ("Cursor", SkillState::Missing),
+            ]);
+        }
+        skills
+    }
+    fn install(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn remove(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn moved(&self) -> bool {
+        false
+    }
+    fn ask_paused(&self) -> bool {
+        false
+    }
+}
+
+/// What a baseline of Talk back shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TalkShot {
+    /// No text yet: the ways to get one.
+    Empty,
+    /// No text yet, with the texts that were read before.
+    Recent,
+    /// The text in the middle of its read, with the mark on the sentence that sounds.
+    Reading,
+    /// After Play, before the first sound.
+    Starting,
+    /// The list of the voice models.
+    Models,
+    /// Heart blended with Adam, and Advanced open at the blend.
+    Mix,
+    /// The open Blend with pop-up searched for `@female >=c+`: female voices of C+ and better.
+    MixMenu,
+    /// NeuTTS with the voices the user made first.
+    Neutts,
+    /// No voice model is downloaded yet.
+    NoModel,
+    /// A sound dragged over the page: text at the left, a voice at the right.
+    Drop,
+}
+
+impl TalkShot {
+    pub const ALL: [TalkShot; 10] = [
+        TalkShot::Empty,
+        TalkShot::Recent,
+        TalkShot::Reading,
+        TalkShot::Starting,
+        TalkShot::Models,
+        TalkShot::Mix,
+        TalkShot::MixMenu,
+        TalkShot::Neutts,
+        TalkShot::NoModel,
+        TalkShot::Drop,
+    ];
+
+    fn mixes(self) -> bool {
+        matches!(self, TalkShot::Mix | TalkShot::MixMenu)
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            TalkShot::Empty => "talk-back-empty",
+            TalkShot::Recent => "talk-back-recent",
+            TalkShot::Reading => "talk-back",
+            TalkShot::Starting => "talk-back-starting",
+            TalkShot::Models => "talk-back-models",
+            TalkShot::Mix => "talk-back-mix",
+            TalkShot::MixMenu => "talk-back-mix-menu",
+            TalkShot::Neutts => "talk-back-neutts",
+            TalkShot::NoModel => "talk-back-no-model",
+            TalkShot::Drop => "talk-back-drop",
         }
     }
 }
@@ -447,6 +565,8 @@ impl Scene {
             Scene::NoteDetail => "notes-detail".into(),
             Scene::MeetingDetail => "notes-meeting".into(),
             Scene::Files(shot) => shot.name().into(),
+            Scene::Talk(shot) => shot.name().into(),
+            Scene::Agents(shot) => shot.name().into(),
             Scene::Models => "models".into(),
             Scene::ModelsBottom => "models-bottom".into(),
             Scene::ModelsDetails => "models-details".into(),
@@ -525,6 +645,7 @@ impl Scene {
         scenes.extend(VoicesShot::ALL.into_iter().map(Scene::Voices));
         scenes.extend(MenuShot::ALL.into_iter().map(Scene::Menu));
         scenes.extend(FilesShot::ALL.into_iter().map(Scene::Files));
+        scenes.extend(Self::talk());
         scenes.extend(SettingsShot::ALL.into_iter().map(Scene::Settings));
         scenes.push(Scene::EndpointFailure);
         scenes.push(Scene::ShortcutRecorder);
@@ -538,6 +659,11 @@ impl Scene {
         scenes.push(Scene::DictionaryPreview);
         scenes.extend(Self::devices());
         scenes
+    }
+
+    /// Talk back in each of its states.
+    pub fn talk() -> Vec<Scene> {
+        TalkShot::ALL.into_iter().map(Scene::Talk).collect()
     }
 
     fn on_devices(self) -> bool {
@@ -592,6 +718,10 @@ impl Scene {
                 | Scene::CleanupProfile
                 | Scene::ShortcutRecorder
                 | Scene::FocusSwitch
+                // The two cards of Talk back hold a text, a player and a list of voices. The sheets
+                // of the voices open over them.
+                | Scene::Talk(_)
+                | Scene::Voices(_)
         )
     }
 
@@ -612,6 +742,7 @@ impl Scene {
                 | Scene::DevicesDetail
                 | Scene::DevicesKeep
                 | Scene::DevicesShare
+                | Scene::Agents(AgentsShot::All)
         )
     }
 }
@@ -1069,6 +1200,64 @@ fn seed_voices(storage: &Storage) {
     }
 }
 
+/// A file that was read for a minute, a text heard to its end, and one stopped in its middle.
+fn seed_reads(storage: &Storage) {
+    for (index, (name, text, voice, at_ms, total_ms)) in [
+        (
+            None,
+            "Chapter 4, notes on sleep and memory",
+            "Emma",
+            478_000,
+            1_138_000,
+        ),
+        (
+            None,
+            "Draft reply to the landlord about the lease",
+            "Heart",
+            95_000,
+            95_000,
+        ),
+        (
+            Some("rivers.md"),
+            "Rivers almost never run straight.",
+            "Heart",
+            30_000,
+            270_000,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let row = history::Row {
+            id: format!("read-{index}"),
+            created_at: FIRST_AT + index as i64 * 60_000,
+            kind: "read".into(),
+            status: "completed".into(),
+            duration_ms: total_ms as i64,
+            model_id: Some("kokoro".into()),
+            final_text: Some(text.into()),
+            source_name: Some(voice.into()),
+            audio_path: Some(format!("audio/read-{index}.wav")),
+            facts: Some(history::Facts {
+                read: Some(history::ReadPlace {
+                    at_ms,
+                    total_ms,
+                    name: name.map(str::to_owned),
+                    ..history::ReadPlace::default()
+                }),
+                ..history::Facts::default()
+            }),
+            ..history::Row::default()
+        };
+        // A start drops the sound of a row whose file is gone.
+        let folder = storage.data.audio_dir();
+        std::fs::create_dir_all(&folder).expect("make the audio folder");
+        let file = folder.join(format!("read-{index}.wav"));
+        hushpen_audio::write_wav(&file, 24_000, &[0.0; 2_400]).expect("write the sound");
+        history::save(&storage.database, &row, &[]).expect("save a read");
+    }
+}
+
 /// A call, then a to-do list with one thing done, a reminder, and a note, newest first.
 fn seed_notes(storage: &Storage) {
     let db = &storage.database;
@@ -1158,11 +1347,48 @@ fn length_report() -> ImportProgress {
 const READ_TEXT: &str = "Hushpen reads this text aloud with the voice you pick. Long texts are \
                          read in parts, and the first part plays while the rest is made.";
 
+/// What a voice of a scene does when it is asked to speak.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Speaks {
+    /// The model is not on this computer.
+    No,
+    /// The first sound never comes, so a capture shows the wait for it.
+    Never,
+    /// The sound of a text comes at once.
+    AtOnce,
+}
+
+impl Speaks {
+    fn of(scene: Scene) -> Self {
+        match scene {
+            Scene::Talk(TalkShot::NoModel) | Scene::Agents(AgentsShot::NoVoice) => Speaks::No,
+            Scene::Talk(TalkShot::Reading) => Speaks::AtOnce,
+            _ => Speaks::Never,
+        }
+    }
+
+    fn speak(self, text: &str) -> Result<Pcm, SpeechError> {
+        if self == Speaks::Never {
+            loop {
+                std::thread::park();
+            }
+        }
+        Ok(Pcm {
+            rate: hushpen_speech::SAMPLE_RATE,
+            samples: vec![0.0; text.len() * hushpen_speech::SAMPLE_RATE as usize / 15],
+        })
+    }
+}
+
 /// Kokoro as the app lists it: the English voices of the model.
-struct KokoroVoices;
+struct KokoroVoices(Speaks);
 
 impl SpeechEngine for KokoroVoices {
     fn voices(&self) -> Result<Vec<Voice>, SpeechError> {
+        if self.0 == Speaks::No {
+            let code = hushpen_core::error::SPEECH_UNAVAILABLE;
+            return Err(SpeechError::new(code, "no model"));
+        }
         Ok(hushpen_core::kokoro::VOICES
             .iter()
             .map(|voice| Voice {
@@ -1174,11 +1400,8 @@ impl SpeechEngine for KokoroVoices {
             .collect())
     }
 
-    /// The first sound never comes, so a capture shows the wait for it.
-    fn speak(&self, _: &str, _: Option<&str>, _: f32) -> Result<Pcm, SpeechError> {
-        loop {
-            std::thread::park();
-        }
+    fn speak(&self, text: &str, _: Option<&str>, _: f32) -> Result<Pcm, SpeechError> {
+        self.0.speak(text)
     }
 }
 
@@ -1198,11 +1421,8 @@ impl SpeechEngine for NeuttsVoices {
             .collect())
     }
 
-    /// The first sound never comes, so a capture shows the wait for it.
-    fn speak(&self, _: &str, _: Option<&str>, _: f32) -> Result<Pcm, SpeechError> {
-        loop {
-            std::thread::park();
-        }
+    fn speak(&self, text: &str, _: Option<&str>, _: f32) -> Result<Pcm, SpeechError> {
+        Speaks::Never.speak(text)
     }
 }
 
@@ -1332,12 +1552,18 @@ fn click(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, id: &st
 
 /// Turns the mouse wheel over the content pane; a negative `pixels` moves the page up.
 fn scroll_by(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, pixels: f32) {
+    scroll_in(cx, handle, "content.scroll", pixels);
+}
+
+/// Turns the mouse wheel over `area`.
+fn scroll_in(
+    cx: &mut HeadlessAppContext,
+    handle: gpui_kit::AnyWindowHandle,
+    area: &'static str,
+    pixels: f32,
+) {
     cx.update_window(handle, |_, window, cx| {
-        window.scroll(
-            "content.scroll",
-            ScrollDelta::Pixels(point(px(0.0), px(pixels))),
-            cx,
-        )
+        window.scroll(area, ScrollDelta::Pixels(point(px(0.0), px(pixels))), cx)
     })
     .expect("scroll the page");
     cx.run_until_parked();
@@ -1388,21 +1614,33 @@ fn tab_to(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, id: &s
 
 /// Clicks `id`, scrolling the page first like the mouse wheel does.
 fn click_scrolled(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, id: &str) {
-    scroll_by(cx, handle, 5_000.0);
+    click_in(cx, handle, "content.scroll", id);
+}
+
+/// Clicks `id` in the scroll area `area`, scrolling to it first.
+fn click_in(
+    cx: &mut HeadlessAppContext,
+    handle: gpui_kit::AnyWindowHandle,
+    area: &'static str,
+    id: &str,
+) {
+    scroll_in(cx, handle, area, 5_000.0);
     let id = SharedString::from(id.to_owned());
     for _ in 0..40 {
         let shown = cx
             .update_window(handle, |_, window, _| {
-                // A control cut by the bottom of the window has its middle outside.
-                window.try_find(id.clone()).is_some_and(|found| {
-                    found.visible() && found.bounds().bottom() <= window.viewport_size().height
-                })
+                // A control cut by the bottom of the area has its middle outside.
+                let end = window.find(area).bounds().bottom();
+                let end = end.min(window.viewport_size().height);
+                window
+                    .try_find(id.clone())
+                    .is_some_and(|found| found.visible() && found.bounds().bottom() <= end)
             })
             .expect("look for the control");
         if shown {
             break;
         }
-        scroll_by(cx, handle, -120.0);
+        scroll_in(cx, handle, area, -120.0);
     }
     click(cx, handle, &id);
 }
@@ -1462,6 +1700,10 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
             seed_suggestions(&storage);
         }
         Scene::Dictionary => seed_dictionary(&storage),
+        Scene::Agents(_) => storage
+            .settings
+            .set(agents_page::ENABLED, json!(true))
+            .expect("turn Agents on"),
         Scene::Notes | Scene::NoteDetail | Scene::MeetingDetail => seed_notes(&storage),
         Scene::ShortcutRecorder => {
             let settings = &storage.settings;
@@ -1472,18 +1714,21 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                 .set("shortcut.enabled", json!({"pasteLast": false}))
                 .expect("turn a shortcut off");
         }
-        Scene::Files(shot) => {
+        Scene::Files(_) => seed_model(&storage),
+        Scene::Talk(shot) => {
             seed_model(&storage);
-            if shot.reads_aloud() {
+            if shot == TalkShot::Recent {
+                // The fixed date of the rows is old, and the audio of an old row goes at a start.
                 storage
                     .settings
-                    .set("files.mode", json!("readAloud"))
-                    .expect("store the mode");
+                    .set("history.audioRetention", json!("forever"))
+                    .expect("keep the audio");
+                seed_reads(&storage);
             }
-            if shot.on_kokoro() {
+            if shot.mixes() {
                 seed_kokoro_mix(&storage);
             }
-            if shot == FilesShot::ReadNeutts {
+            if shot == TalkShot::Neutts {
                 seed_neutts(&storage);
                 seed_voices(&storage);
             }
@@ -1811,7 +2056,10 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                             cx,
                         )
                     });
-                    let manual = matches!(scene, Scene::Files(_) | Scene::Voices(_));
+                    let manual = matches!(
+                        scene,
+                        Scene::Files(_) | Scene::Talk(_) | Scene::Voices(_) | Scene::Agents(_)
+                    );
                     let reads = manual
                         || matches!(
                             scene,
@@ -1825,8 +2073,8 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                             ReadAloud::new(
                                 ReadParts {
                                     storage: Rc::clone(&storage),
-                                    kokoro: Arc::new(KokoroVoices),
-                                    phonon: Arc::new(KokoroVoices),
+                                    kokoro: Arc::new(KokoroVoices(Speaks::of(scene))),
+                                    phonon: Arc::new(KokoroVoices(Speaks::of(scene))),
                                     neutts: Arc::new(NeuttsVoices),
                                     spawn: models::thread_spawner(),
                                     silent: true,
@@ -1837,6 +2085,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                         })
                     });
                     if let Some(read) = &read {
+                        read.update(cx, |read, cx| read.follow_models(&models, cx));
                         settings.update(cx, |settings, cx| {
                             settings.attach_read_aloud(read.clone(), cx)
                         });
@@ -1871,9 +2120,9 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                                 .collect();
                             import.update(cx, |import, cx| import.add_paths(paths, cx));
                         }
-                        cx.new(|cx| Files::new(Rc::clone(&storage), import, read.clone(), cx))
+                        cx.new(|cx| Files::new(import, read.clone(), cx))
                     });
-                    if let (Scene::Voices(_), Some(read)) = (scene, &read) {
+                    if let (Scene::Voices(_) | Scene::Talk(_), Some(read)) = (scene, &read) {
                         let voices = cx.new(|cx| {
                             VoiceLibrary::new(
                                 VoiceParts {
@@ -1910,6 +2159,14 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                         shell.attach_about(about, cx);
                         shell.attach_history(history, cx);
                         shell.attach_dictionary(dictionary, cx);
+                        if let Scene::Agents(shot) = scene {
+                            let server = Arc::new(Desk(shot));
+                            let page =
+                                cx.new(|cx| AgentsPage::new(Rc::clone(&storage), server, cx));
+                            // The sidebar asks the setting whether the page has a row.
+                            shell.attach_storage(Rc::clone(&storage), cx);
+                            shell.attach_agents(page, cx);
+                        }
                         shell.attach_notes(notes, cx);
                         // Retain coverage of saved data without exposing a Notes tab.
                         if matches!(scene, Scene::Notes | Scene::NotesEmpty | Scene::NoteDetail) {
@@ -2088,6 +2345,73 @@ fn pick_neutts(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle) {
     click(cx, handle, "read.model.option.neutts");
 }
 
+/// Drags a file over the middle of the window and holds it there.
+fn drag_over(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, file: &str) {
+    let event = FileDropEvent::Entered {
+        position: point(
+            px(space::WINDOW_WIDTH / 2.0),
+            px(space::WINDOW_HEIGHT / 2.0),
+        ),
+        paths: ExternalPaths(vec![std::path::PathBuf::from(file)].into()),
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.dispatch_event(event.to_platform_input(), cx);
+        window.refresh();
+    })
+    .expect("drag a file over the window");
+    cx.run_until_parked();
+}
+
+/// Talk back in the state of `shot`.
+fn talk(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, shot: TalkShot) {
+    click(cx, handle, "sidebar.talkback");
+    if !matches!(shot, TalkShot::Empty | TalkShot::Recent | TalkShot::NoModel) {
+        click(cx, handle, "read.text");
+        // The text area lets go of the focus, so the baseline shows it at rest.
+        cx.update_window(handle, |_, window, cx| {
+            window.input(READ_TEXT, cx);
+            window.blur(cx);
+        })
+        .expect("type the text");
+        cx.run_until_parked();
+    }
+    match shot {
+        TalkShot::Empty | TalkShot::Recent | TalkShot::NoModel => {}
+        TalkShot::Reading => {
+            click(cx, handle, "read.play");
+            // The sound is made on a thread of its own.
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            cx.run_until_parked();
+            // A silent player stands where it is put: the middle of the read.
+            click(cx, handle, "read.seek");
+            cx.update_window(handle, |_, window, cx| window.hover("read.reader", cx))
+                .expect("move the pointer");
+            cx.run_until_parked();
+        }
+        TalkShot::Starting => click(cx, handle, "read.play"),
+        TalkShot::Models => click(cx, handle, "read.model"),
+        TalkShot::Mix => {
+            click_in(cx, handle, "read.voice.scroll", "read.advanced.toggle");
+            scroll_in(cx, handle, "read.voice.scroll", -5_000.0);
+        }
+        TalkShot::MixMenu => {
+            click_in(cx, handle, "read.voice.scroll", "read.advanced.toggle");
+            click_in(
+                cx,
+                handle,
+                "read.voice.scroll",
+                "settings.readAloud.blend.0",
+            );
+            // The menu focuses its search field as it opens.
+            cx.update_window(handle, |_, window, cx| window.input("@female >=c+", cx))
+                .expect("type the search");
+            cx.run_until_parked();
+        }
+        TalkShot::Neutts => pick_neutts(cx, handle),
+        TalkShot::Drop => drag_over(cx, handle, "/Talks/My voice.m4a"),
+    }
+}
+
 /// Opens the view of `scene` and does what it shows.
 fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: Scene) {
     match scene {
@@ -2141,67 +2465,23 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             click(cx, handle, "sidebar.history");
             click(cx, handle, "history.row.0");
         }
-        // Manual has no sidebar row: it opens from the Transcribe and Read aloud tabs.
+        // Manual has no sidebar row: it opens from the Transcribe tab.
         Scene::Files(FilesShot::Empty) => click(cx, handle, "files.mode.transcribe"),
         Scene::Files(FilesShot::DragOver) => {
             click(cx, handle, "files.mode.transcribe");
-            let event = FileDropEvent::Entered {
-                position: point(
-                    px(space::WINDOW_WIDTH / 2.0),
-                    px(space::WINDOW_HEIGHT / 2.0),
-                ),
-                paths: ExternalPaths(vec![std::path::PathBuf::from("/Talks/Keynote.m4a")].into()),
-            };
-            cx.update_window(handle, |_, window, cx| {
-                window.dispatch_event(event.to_platform_input(), cx);
-                window.refresh();
-            })
-            .expect("drag a file over the window");
-            cx.run_until_parked();
+            drag_over(cx, handle, "/Talks/Keynote.mp4");
         }
-        Scene::Files(
-            shot @ (FilesShot::ReadAloud
-            | FilesShot::ReadStarting
-            | FilesShot::ReadKokoroMix
-            | FilesShot::ReadKokoroMixMenu
-            | FilesShot::ReadKokoroMenuFiltered
-            | FilesShot::ReadPhonon
-            | FilesShot::ReadNeutts),
-        ) => {
-            click(cx, handle, "files.mode.readAloud");
-            click(cx, handle, "read.text");
-            // The text area lets go of the focus, so the baseline shows it at rest.
-            cx.update_window(handle, |_, window, cx| {
-                window.input(READ_TEXT, cx);
-                window.blur(cx);
-            })
-            .expect("type the text");
+        Scene::Talk(shot) => talk(cx, handle, shot),
+        Scene::Agents(shot) => {
+            click(cx, handle, "sidebar.agents");
+            match shot {
+                AgentsShot::Found => click(cx, handle, "agents.test"),
+                AgentsShot::Quiet => click(cx, handle, "agents.part.history"),
+                AgentsShot::NoVoice => click(cx, handle, "agents.part.speak"),
+                AgentsShot::All => click(cx, handle, "agents.recent.all"),
+                AgentsShot::Low => scroll_by(cx, handle, -5_000.0),
+            }
             cx.run_until_parked();
-            if shot == FilesShot::ReadStarting {
-                click(cx, handle, "read.play");
-            }
-            if matches!(
-                shot,
-                FilesShot::ReadKokoroMixMenu | FilesShot::ReadKokoroMenuFiltered
-            ) {
-                click(cx, handle, "read.advanced.toggle");
-                click(cx, handle, "read.blend.0");
-            }
-            if shot == FilesShot::ReadPhonon {
-                click(cx, handle, "read.model");
-                click(cx, handle, "read.model.option.phonon");
-                click(cx, handle, "read.voice");
-            }
-            if shot == FilesShot::ReadNeutts {
-                pick_neutts(cx, handle);
-                click(cx, handle, "read.voice");
-            }
-            if shot == FilesShot::ReadKokoroMenuFiltered {
-                // The menu focuses its search field as it opens.
-                cx.update_window(handle, |_, window, cx| window.input("@female >=c+", cx))
-                    .expect("type the search");
-                cx.run_until_parked();
-            }
         }
         Scene::Files(FilesShot::Queue) => {
             click(cx, handle, "files.mode.transcribe");
@@ -2227,9 +2507,9 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
             scroll_by(cx, handle, -5_000.0);
         }
         Scene::Voices(_) => {
-            click(cx, handle, "files.mode.readAloud");
+            click(cx, handle, "sidebar.talkback");
             pick_neutts(cx, handle);
-            click_scrolled(cx, handle, "read.own");
+            click_in(cx, handle, "read.voice.scroll", "read.own");
         }
         Scene::ModelsAccess => {
             open_place(cx, handle, "models");

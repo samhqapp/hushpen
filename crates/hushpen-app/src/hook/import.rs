@@ -1,9 +1,9 @@
-//! Test hook for the Manual view in Transcribe mode: the `files` and `import` state sections and
-//! the actions that drop files, switch the mode, and drive the queue like the view's controls do.
+//! Test hook for the Transcribe tab: the `import` state section and the actions that drop files and
+//! drive the queue like the view's controls do.
 //! Compiled only with the `test-automation` feature.
 
 use super::{register_action, set_state_section};
-use crate::files::{Files, Mode};
+use crate::files::Files;
 use crate::import::{Import, panel};
 use gpui_kit::{App, Context, Entity};
 use hushpen_core::export::Format;
@@ -32,36 +32,15 @@ fn paths_of(args: &Value) -> Result<Vec<PathBuf>, String> {
 }
 
 pub fn attach(cx: &mut App, files: Entity<Files>, import: Entity<Import>) {
-    set_state_section(cx, "files", {
-        let files = files.clone();
-        move |cx| files.read(cx).state_json(cx)
-    });
     set_state_section(cx, "import", {
         let import = import.clone();
         move |cx| import.read(cx).state_json(cx)
     });
     let _ = register_action(
         cx,
-        "files-mode",
-        "Pick a mode in the Manual view. Args: {\"mode\": \"transcribe\" | \"readAloud\"}.",
-        {
-            let files = files.clone();
-            move |cx, args| {
-                let mode = args
-                    .get("mode")
-                    .and_then(Value::as_str)
-                    .and_then(Mode::from_key)
-                    .ok_or("needs args like {\"mode\": \"readAloud\"}")?;
-                files.update(cx, |files, cx| files.set_mode(mode, cx))?;
-                Ok(json!({"mode": mode.key()}))
-            }
-        },
-    );
-    let _ = register_action(
-        cx,
         "files-drop",
-        "Drop files on the window. Args: {\"paths\": [\"/path/a.mp3\"]}. Text files open in Read \
-         aloud; anything else goes in the queue.",
+        "Drop files on the window. Args: {\"paths\": [\"/path/a.mp3\"]}. Text files open in Talk \
+         back; anything else goes in the queue.",
         move |cx, args| {
             let paths = paths_of(&args)?;
             files.update(cx, |files, cx| files.drop_paths(paths, cx));
@@ -187,8 +166,8 @@ pub fn attach(cx: &mut App, files: Entity<Files>, import: Entity<Import>) {
     let _ = register_action(
         cx,
         "files-paste",
-        "Run Command V outside a text field: copied files go in the queue, copied text in Read \
-         aloud. Fill the clipboard first.",
+        "Run Command V outside a text field: copied files go in the queue, copied text in Talk \
+         back. Fill the clipboard first.",
         |cx, _| {
             cx.defer(|cx| cx.dispatch_action(&gpui_kit::component::input::Paste));
             Ok(Value::Null)

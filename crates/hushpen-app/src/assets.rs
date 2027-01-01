@@ -66,6 +66,13 @@ icon_assets!(
         NotebookPen,
         Users,
         Files,
+        Speech,
+        Bot,
+        PenLine,
+        MessageCircleQuestionMark,
+        Terminal,
+        FolderOpen,
+        RotateCw,
         Cpu,
         Smartphone,
         Settings,
@@ -204,7 +211,7 @@ const PROVIDERS: &[ProviderIcon] = &[
 
 macro_rules! pill {
     ($($name:ident = $file:literal),+) => {
-        /// The marks of the flow bar: the icons of the app, with a heavier line and their weight
+        /// The filled marks of the player on Talk back, and the marks of the flow bar: the icons of the app, with a heavier line and their weight
         /// in the middle of the box, because they are 11.5 px small in a circle.
         pub(crate) mod pill {
             $(pub const $name: &str = concat!("icons/pill/", $file, ".svg");)+
@@ -221,7 +228,9 @@ pill!(
     UNDO = "undo",
     CLOCK = "clock",
     STOP = "stop",
-    DOT = "dot"
+    DOT = "dot",
+    PLAY = "play",
+    PAUSE = "pause"
 );
 
 pub(crate) fn model_icon(name: &str) -> &'static str {

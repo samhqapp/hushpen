@@ -83,7 +83,7 @@ public final class Engine: ChunkModel {
     }
     var dec: DecoderRefs!
     var encRefs: EncoderRefs!
-    /// The word timestamp heads and their tokenizer, made the first time timestamps are asked for (Engine+Timestamps.swift).
+    /// The word timestamp heads and their tokenizer.
     var alignment: (heads: AlignmentHeads, tokenizer: AlignmentTokenizer)?
     /// Lazy research state for word-gated micro-beam search (--beam, OFF by default).
     var beamState: BeamState?
@@ -117,7 +117,6 @@ public final class Engine: ChunkModel {
         let D = cfg.encoder.dim, F = cfg.encoder.ffn, DD = cfg.decoder.dim, L = cfg.decoder.layers
         let device = gpu.device
         func b(_ n: Int) -> MTLBuffer { device.makeBuffer(length: max(n, 16), options: .storageModeShared)! }
-        func bp(_ n: Int) -> MTLBuffer { device.makeBuffer(length: max(n, 16), options: .storageModePrivate)! }
         audioBuf = b(Int(Engine.maxClipSeconds * 16000 + 16000) * 4)
         melBuf = b(maxFrames * 128 * 4)
         melStats = b(128 * 8)
@@ -164,15 +163,15 @@ public final class Engine: ChunkModel {
         let crossBytes = L * maxT3 * 2 * DD * 2
         let cacheBytes = L * cfg.decoder.kv_heads * maxLen * cfg.decoder.head_dim * 2
         let tileBytes = (Self.subTileRows * 2 + 1) * 64 * 256 * 2
-        sub0 = bp(max(tileBytes, sub1Bytes, crossBytes, cacheBytes))
-        sub1 = bp(max(sub1Bytes, sub2Bytes, maxT3 * D * 4, crossBytes))
+        sub0 = b(max(tileBytes, sub1Bytes, crossBytes, cacheBytes))
+        sub1 = b(max(sub1Bytes, sub2Bytes, maxT3 * D * 4, crossBytes))
         sub1p = sub0
         sub2 = sub1
-        sub2p = bp(max(sub2Bytes, maxT3 * max(F, 3 * D) * 2, cacheBytes))
+        sub2p = b(max(sub2Bytes, maxT3 * max(F, 3 * D) * 2, cacheBytes))
 
         // Each block keeps the residual in x and alternates its intermediates between xn and h.
         x = sub1
-        xn = bp(maxT3 * D * 2)
+        xn = b(maxT3 * D * 2)
         h = sub2p
         qkv = h
         ah = xn
@@ -191,12 +190,12 @@ public final class Engine: ChunkModel {
         }
         crossKNW = cknW
         let R = Engine.maxRows
-        xd = bp(R * DD * 4)
-        dqkv = bp(R * (cfg.decoder.heads + 2 * cfg.decoder.kv_heads) * cfg.decoder.head_dim * 2)
-        dah = bp(R * DD * 2)
-        dq = bp(R * DD * 2)
-        dh = bp(R * cfg.decoder.ffn * 2)
-        logits = bp(cfg.decoder.vocab * 4)
+        xd = b(R * DD * 4)
+        dqkv = b(R * (cfg.decoder.heads + 2 * cfg.decoder.kv_heads) * cfg.decoder.head_dim * 2)
+        dah = b(R * DD * 2)
+        dq = b(R * DD * 2)
+        dh = b(R * cfg.decoder.ffn * 2)
+        logits = b(cfg.decoder.vocab * 4)
         tokens = b(maxLen * 4)
         state = b(32)
         indirectArgs = b(16 * 12)
@@ -221,6 +220,7 @@ public final class Engine: ChunkModel {
         encCosSin = ropeTablePacked(maxT3 + 8, D / cfg.encoder.heads, cfg.encoder.rope_theta)
         decCosSin = ropeTablePacked(maxLen + 8, cfg.decoder.head_dim, cfg.decoder.rope_theta)
         try warmPipelines()
+        alignment = (try AlignmentHeads(gpu: gpu, model: model, scratch: (sub0, sub1)), try AlignmentTokenizer(folder: folder))
         gpu.finishArchive()
         guard cfg.decoder.dim == 1024 else { throw EngineError.badModel("dec_next expects a decoder width of 1024") }
         guard cfg.prompts.values.allSatisfy({ $0.values.allSatisfy { $0.count <= Engine.maxRows } }) else { throw EngineError.badModel("prompt longer than \(Engine.maxRows)") }
@@ -538,6 +538,15 @@ public final class Engine: ChunkModel {
     /// fast when they stop (README, "Latency after idle").
     public func keepWarm() throws {
         try transcribeSilence()
+    }
+
+    // Only between requests, when all command buffers have completed.
+    func retainWorkspace(_ active: Bool) {
+        let state: MTLPurgeableState = active ? .nonVolatile : .empty
+        for buffer in [audioBuf, melBuf, sub0, sub1, sub2p, xn] {
+            buffer.setPurgeableState(state)
+        }
+        alignment?.heads.retainWorkspace(state)
     }
 
     // MARK: - one chunk

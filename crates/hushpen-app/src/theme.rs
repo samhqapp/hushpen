@@ -7,8 +7,8 @@
 
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{
-    App, FontWeight, Global, Rgba, Styled, Subscription, Window, WindowAppearance, px, relative,
-    rgba,
+    App, FontWeight, Global, Rgba, SharedString, Styled, Subscription, Window, WindowAppearance,
+    px, relative, rgba,
 };
 use std::cell::Cell;
 
@@ -289,6 +289,8 @@ pub mod size {
     /// A slider at the end of a row, and the reading of its value left of it, wide enough for
     /// `200%`, `2.00×`, `120 Hz`, and `+12 dB`.
     pub const SLIDER_WIDTH: f32 = 160.0;
+    /// The slider of a narrow card.
+    pub const SLIDER_SHORT_WIDTH: f32 = 112.0;
     pub const SLIDER_VALUE_WIDTH: f32 = 48.0;
     /// The widest a pop-up button grows before its text is cut.
     pub const POP_UP_MAX_WIDTH: f32 = 240.0;
@@ -331,7 +333,7 @@ pub mod size {
     pub const MODEL_DOT_GAP: f32 = 5.0;
     pub const MODEL_SIZE_WIDTH: f32 = 56.0;
     pub const MODEL_ICON_GAP: f32 = 6.0;
-    /// One segment of a segmented control, such as Transcribe and Read aloud on Manual.
+    /// One segment of a segmented control, such as Home and Transcribe in the title bar.
     pub const SEGMENT_WIDTH: f32 = 120.0;
     /// One segment of a segmented control inside a row, such as Off, Auto, and Custom of
     /// Audio enhance, so the row keeps room for its title.
@@ -424,6 +426,11 @@ pub const FONT_FAMILY: &str =
     } else {
         "Inter"
     };
+
+/// The font of code, such as a request on the Agents page: the one the system brings.
+pub fn code_font(cx: &App) -> SharedString {
+    Theme::global(cx).mono_font_family.clone()
+}
 
 /// One row of the `typography` block.
 #[derive(Debug, Clone, Copy)]

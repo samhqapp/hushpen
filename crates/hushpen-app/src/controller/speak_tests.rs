@@ -227,7 +227,7 @@ fn a_shortcut_reading_shows_on_the_flow_bar_until_the_player_ends(cx: &mut TestA
 #[gpui_kit::test]
 fn a_shortcut_reading_that_fails_later_shows_why(cx: &mut TestAppContext) {
     let (rig, _, player) = setup(cx, Some(SELECTION));
-    // A read of the Manual view that fails is not the flow bar's to show.
+    // A read of Talk back that fails is not the flow bar's to show.
     rig.controller
         .update(cx, |controller, cx| controller.read_failed("early", cx));
     assert_eq!(flash(cx, &rig), None);

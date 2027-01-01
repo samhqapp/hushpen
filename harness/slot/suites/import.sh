@@ -57,7 +57,6 @@ open_view() {
   $HC click sidebar.home >/dev/null
   $HC click files.mode.transcribe >/dev/null
   wait_until 5 rendered files.view
-  $HC action files-mode '{"mode":"transcribe"}' >/dev/null
   sleep 0.3
 }
 row_of() { q "select id from transcript where source_name = '$1' order by created_at desc limit 1"; }
@@ -194,12 +193,12 @@ missed=$(word_recall_ok "$(words_of "$(grep -v -e '-->' -e '^[0-9]*$' "$OUT/impo
 cp "$OUT/import.srt" "$RUN_OUT/cross-003.srt"
 check_failures "VAL-CROSS-003 SRT export" "$(grep -c -- '-->' "$OUT/import.srt") cue(s) with the times of the segment rows, text complete" "$failures"
 
-echo "== VAL-IMP-006 Opus, WebM, and video"
+echo "== VAL-IMP-006 Opus sound and a video"
 failures=""
 ui=$(ui_pid)
 epid=$(engine .pid)
 detail=""
-for name in speech-short.opus speech-short.webm speech-short.mp4; do
+for name in speech-short.opus speech-short.webm; do
   started=$(now_ms)
   import_one "$FIX/$name" || failures+="$name did not end within 300 s; "
   took=$(($(now_ms) - started))
@@ -207,14 +206,18 @@ for name in speech-short.opus speech-short.webm speech-short.mp4; do
   [ "$(item "$name" .state)" = failed ] || failures+="$name ended '$(item "$name" .state)'; "
   [ "$(item "$name" .code)" = IMPORT_UNSUPPORTED_CODEC ] || failures+="$name code is $(item "$name" .code); "
   message=$(item "$name" .message)
-  case "$message" in *[Oo]pus* | *[Ww]eb[Mm]* | *[Vv]ideo* | *MP4* | *mp4*) ;; *) failures+="$name message names no format: $message; " ;; esac
+  case "$message" in *[Oo]pus* | *[Ww]eb[Mm]*) ;; *) failures+="$name message names no format: $message; " ;; esac
   [ "$(q "select count(*) from transcript where source_name = '$name'")" = 0 ] || failures+="a row exists for $name; "
   detail+="$name: $(item "$name" .code) '$message'; "
 done
+# Only the sound of a video is read.
+import_one "$FIX/speech-short.mp4" || failures+="speech-short.mp4 did not end within 300 s; "
+[ "$(item speech-short.mp4 .state)" = done ] || failures+="speech-short.mp4 ended '$(item speech-short.mp4 .state)' $(item speech-short.mp4 .message); "
+missed=$(word_recall_ok "$(words_of "$(text_of speech-short.mp4)")" "${SHORT_WORDS[@]}") || failures+="the text of the video misses: $missed; "
 shot imp-006-errors
 [ "$(ui_pid)" = "$ui" ] && kill -0 "$ui" 2>/dev/null || failures+="the UI pid changed; "
 [ "$(engine .state)" = ready ] && [ "$(engine .pid)" = "$epid" ] || failures+="the engine is $(engine .state) pid $(engine .pid), was $epid; "
-check_failures "VAL-IMP-006 unsupported formats" "$detail UI pid $ui unchanged, engine $epid ready" "$failures"
+check_failures "VAL-IMP-006 unsupported sound and a video" "$detail the MP4 became text, UI pid $ui unchanged, engine $epid ready" "$failures"
 
 echo "== VAL-IMP-007 corrupt and empty files"
 failures=""
@@ -378,15 +381,14 @@ cp "$OUT/es.json" "$RUN_OUT/cross-004-row.json"
 [ "$(jq -r '.rows[0].language_detected' "$OUT/es.json")" = es ] || failures+="the JSON language is $(jq -r '.rows[0].language_detected' "$OUT/es.json"); "
 check_failures "VAL-CROSS-004 language" "text '$text'; the row, the detail, and the JSON export say es" "$failures"
 
-echo "== the Manual view: a drop, the length, Copy, Export, Retry, Translate, and Read aloud"
+echo "== Transcribe: a drop, the length, Copy, Export, Retry, Translate, and Talk back"
 failures=""
-files() { $HC state | jq -r ".files$1"; }
 read_state() { $HC state | jq -r ".read$1"; }
 open_view
 $HC action import-clear >/dev/null
-$HC action files-mode '{"mode":"readAloud"}' >/dev/null
+$HC action open-view '{"view":"talkback"}' >/dev/null
 $HC action files-drop "{\"paths\":[\"$FIX/speech-short.wav\"]}" >/dev/null
-[ "$(files .mode)" = transcribe ] || failures+="a dropped WAV left the mode on $(files .mode); "
+wait_until 5 view_is files || failures+="a dropped WAV left the view on $($HC state | jq -r .view); "
 wait_until 120 item_final speech-short.wav || failures+="the dropped file did not end; "
 item_is speech-short.wav done || failures+="the dropped file ended '$(item speech-short.wav .state)'; "
 [ "$(item speech-short.wav .size_bytes)" = "$(stat -c %s "$FIX/speech-short.wav")" ] || failures+="the size reads $(item speech-short.wav .size_bytes); "
@@ -423,21 +425,21 @@ open_view
 $HC action import-translate '{"on":true}' >/dev/null 2>&1
 [ "$(imp .translate)" = false ] || failures+="translate was turned on for Parakeet; "
 use_model base-q5_1 || failures+="base-q5_1 did not load again; "
-open_view
-$HC action files-mode '{"mode":"readAloud"}' >/dev/null
+$HC action open-view '{"view":"talkback"}' >/dev/null
+wait_until 5 view_is talkback || failures+="Talk back did not open; "
 $HC action read-text '{"text":"The quick brown fox jumps over the lazy dog."}' >/dev/null
 wait_until 10 sh -c "[ \"\$($HC state | jq -r '.read.loading')\" = false ]"
 sleep 0.3
-shot files-read-aloud
+shot talk-back
 # Kokoro is the only voice, and this suite does not download its model.
 kokoro=$(read_state .needs_model)
-[ "$kokoro" = true ] || failures+="Read aloud does not ask for the Kokoro model: $kokoro; "
+[ "$kokoro" = true ] || failures+="Talk back does not ask for the Kokoro model: $kokoro; "
 rm -f "$OUT/read.wav"
-$HC action read-export >/dev/null 2>&1 && failures+="Export Audio ran without the Kokoro model; "
-[ -s "$OUT/read.wav" ] && failures+="Export Audio wrote a WAV without the Kokoro model; "
-check_failures "Manual view" "the drop queued and finished the WAV; Copy, an SRT export, Show in History, and Retry worked; translate is on offer for base-q5_1 and off for Parakeet; Read aloud asks for the Kokoro model ($kokoro) and refuses Export Audio without it" "$failures"
+$HC action read-export >/dev/null 2>&1 && failures+="Save Audio ran without the Kokoro model; "
+[ -s "$OUT/read.wav" ] && failures+="Save Audio wrote a WAV without the Kokoro model; "
+check_failures "Transcribe and Talk back" "the drop queued and finished the WAV; Copy, an SRT export, Show in History, and Retry worked; translate is on offer for base-q5_1 and off for Parakeet; Talk back asks for the Kokoro model ($kokoro) and refuses Save Audio without it" "$failures"
 
-echo "== a real XDND drop: a WAV from a GTK drag source lands in the queue, a .txt opens Read aloud"
+echo "== a real XDND drop: a WAV from a GTK drag source lands in the queue, a .txt opens Talk back"
 failures=""
 open_view
 $HC action import-clear >/dev/null
@@ -465,13 +467,12 @@ else
   read -r ox oy <<<"$(win_origin "$(app_window)")"
   reason=$(DRAG_SHOT=xdnd-txt-drag-over /harness/slot/xdnd-drag.sh $((ox + 600)) $((oy + 300)) "$note") ||
     failures+="the .txt drag failed: $reason; "
-  wait_until 5 view_is files || failures+="the .txt drop left the view on $($HC state | jq -r .view); "
-  [ "$(files .mode)" = readAloud ] || failures+="the .txt drop left the mode on $(files .mode); "
+  wait_until 5 view_is talkback || failures+="the .txt drop left the view on $($HC state | jq -r .view); "
   wait_until 5 sh -c "[ \"\$($HC state | jq -r .read.text_chars)\" = $chars ]" ||
     failures+="the text area holds $(read_state .text_chars) characters, not the $chars of the file; "
-  shot xdnd-txt-read-aloud
+  shot xdnd-txt-talk-back
   rm -f "$note"
-  check_failures "real XDND drop" "a WAV dragged from slot/drag-source.py onto the drop zone was queued and transcribed; a .txt dropped on History opened Manual in Read aloud with its $chars characters" "$failures"
+  check_failures "real XDND drop" "a WAV dragged from slot/drag-source.py onto the drop zone was queued and transcribed; a .txt dropped on History opened Talk back with its $chars characters" "$failures"
 fi
 
 echo "== the flow bar watcher thread does not leak over 20 hide and show cycles"
