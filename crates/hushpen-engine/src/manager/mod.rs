@@ -74,6 +74,7 @@ struct Running {
 
 struct LoadEntry {
     spec: LoadSpec,
+    auto_language: bool,
     sent: Instant,
     discarded: bool,
     /// `None` for the reload after a restart, which nobody waits for.
@@ -119,6 +120,7 @@ struct Manager {
     broken: Option<String>,
     /// The last model the engine confirmed. It is loaded again after a restart.
     current: Option<LoadSpec>,
+    current_auto_language: bool,
     /// Loads written to the child and not answered yet.
     sent_loads: VecDeque<LoadEntry>,
     /// Loads asked for while the child was down.
@@ -170,6 +172,7 @@ impl Manager {
             next_start: None,
             broken: None,
             current: None,
+            current_auto_language: false,
             sent_loads: VecDeque::new(),
             unsent_loads: VecDeque::new(),
             pending: VecDeque::new(),

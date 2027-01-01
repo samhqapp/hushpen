@@ -106,6 +106,7 @@ enum Work {
     Load {
         model: ModelSpec,
         idle: Idle,
+        auto_language: bool,
     },
     Transcribe {
         job: u64,
@@ -207,12 +208,14 @@ fn read_requests(
             }
             Request::LoadModel {
                 path,
+                auto_language,
                 gpu,
                 threads,
                 idle_secs,
                 idle_action,
             } => {
                 let _ = work.send(Work::Load {
+                    auto_language,
                     model: ModelSpec {
                         path: PathBuf::from(path),
                         gpu,
@@ -391,13 +394,33 @@ fn warm_file(file: File) -> std::io::Result<()> {
 impl Worker {
     fn run(&self, work: &Receiver<Work>) {
         let mut held = Held::default();
+        #[cfg(target_os = "macos")]
+        let mut scratch_pending = false;
         loop {
             let timer = (held.engine.is_some() && held.idle.secs > 0 && !held.idle_done)
                 .then(|| Duration::from_secs(held.idle.secs));
+            #[cfg(target_os = "macos")]
+            let timer = {
+                const BREAK: Duration = Duration::from_secs(2);
+                let elapsed = held.last_work.map_or(Duration::ZERO, |time| time.elapsed());
+                let remaining = timer.map(|limit| limit.saturating_sub(elapsed));
+                if scratch_pending {
+                    Some(remaining.unwrap_or(BREAK).min(BREAK))
+                } else {
+                    remaining
+                }
+            };
             let item = match timer {
                 Some(timer) => match work.recv_timeout(timer) {
                     Ok(item) => item,
                     Err(RecvTimeoutError::Timeout) => {
+                        #[cfg(target_os = "macos")]
+                        if std::mem::take(&mut scratch_pending)
+                            && let Some(engine) = held.engine.as_mut()
+                        {
+                            engine.release_scratch();
+                            continue;
+                        }
                         self.on_idle(&mut held);
                         continue;
                     }
@@ -421,6 +444,7 @@ impl Worker {
             #[cfg(target_os = "macos")]
             {
                 held.last_work = Some(Instant::now());
+                scratch_pending = held.engine.is_some() && (job.is_some() || scratch_pending);
             }
         }
     }
@@ -432,9 +456,18 @@ impl Worker {
                 held.model = None;
                 *lock(&self.held_model) = None;
             }
-            Work::Load { model, idle } => {
+            Work::Load {
+                model,
+                idle,
+                auto_language,
+            } => {
                 held.idle = idle;
-                self.load(held, model);
+                if self.load(held, model)
+                    && auto_language
+                    && let Some(engine) = held.engine.as_mut()
+                {
+                    engine.prepare_auto_language();
+                }
             }
             Work::Transcribe {
                 job,
@@ -605,7 +638,7 @@ impl Worker {
     /// The old model goes before the new one loads, so a switch or a reload with new threads
     /// never holds two models in memory. A failed load opens the old model again. The model
     /// already loaded only takes the new idle rule.
-    fn load(&self, held: &mut Held, spec: ModelSpec) {
+    fn load(&self, held: &mut Held, spec: ModelSpec) -> bool {
         let model = model_name(&spec.path);
         if let Some(engine) = held.engine.as_ref()
             && held.model.as_ref() == Some(&spec)
@@ -620,7 +653,7 @@ impl Worker {
                     gpu: engine.gpu_in_use(),
                 },
             );
-            return;
+            return true;
         }
         send(
             &self.output,
@@ -645,6 +678,7 @@ impl Worker {
                         gpu,
                     },
                 );
+                true
             }
             Err(failure) => {
                 let code = failure.code().unwrap_or(error::ENGINE_LOAD_FAILED);
@@ -662,6 +696,7 @@ impl Worker {
                     }
                 }
                 send(&self.output, &event);
+                false
             }
         }
     }
@@ -903,6 +938,8 @@ mod tests {
     /// models were alive at once.
     #[derive(Default)]
     struct Counts {
+        #[cfg(target_os = "macos")]
+        releases: AtomicUsize,
         ticks: AtomicUsize,
         loads: AtomicUsize,
         page_ins: AtomicUsize,
@@ -924,6 +961,11 @@ mod tests {
     }
 
     impl AsrEngine for Fake {
+        #[cfg(target_os = "macos")]
+        fn release_scratch(&mut self) {
+            self.counts.releases.fetch_add(1, Ordering::SeqCst);
+        }
+
         fn microphone_tick(&self) -> Option<Box<dyn FnMut()>> {
             let counts = Arc::clone(&self.counts);
             Some(Box::new(move || {
@@ -1088,6 +1130,7 @@ mod tests {
 
         fn send_load(&mut self, name: &str, idle: Idle) {
             self.send(&Request::LoadModel {
+                auto_language: false,
                 path: format!("/models/{name}"),
                 gpu: false,
                 threads: 2,
@@ -1706,6 +1749,21 @@ mod tests {
         secs: 1,
         action: IdleAction::PageOut,
     };
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_break_releases_scratch_without_reloading_the_model() {
+        let mut session = Session::start(0);
+        session.load("ggml-tiny.en.bin");
+        session.transcribe(1, None);
+        session.until_result(1);
+        let counts = &session.counts;
+        assert!(eventually(|| counts.releases.load(Ordering::SeqCst) == 1));
+        session.transcribe(2, None);
+        session.until_result(2);
+        assert_eq!(session.loads(), 1);
+        assert_eq!(session.finish(), 0);
+    }
 
     #[test]
     fn an_idle_model_pages_out_once_per_idle_stretch_and_keeps_working() {

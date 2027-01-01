@@ -142,7 +142,7 @@ pub(crate) fn gpu_backend_present() -> bool {
 /// One model held in memory. Keep it alive between jobs so dictation stays warm.
 pub struct WhisperEngine {
     // The state keeps its own `Arc` of the context in whisper-rs; `_context` only names the owner.
-    state: WhisperState,
+    state: Option<WhisperState>,
     _context: WhisperContext,
     threads: usize,
     gpu: bool,
@@ -192,7 +192,7 @@ impl WhisperEngine {
         };
         let multilingual = context.is_multilingual();
         Ok(Self {
-            state,
+            state: Some(state),
             multilingual,
             translates: multilingual && !crate::server::model_name(model).contains("turbo"),
             _context: context,
@@ -205,6 +205,11 @@ impl WhisperEngine {
 }
 
 impl AsrEngine for WhisperEngine {
+    #[cfg(target_os = "macos")]
+    fn release_scratch(&mut self) {
+        self.state = None;
+    }
+
     fn gpu_in_use(&self) -> bool {
         self.gpu
     }
@@ -260,6 +265,14 @@ impl AsrEngine for WhisperEngine {
             .filter_map(get_lang_id)
             .collect();
 
+        let primary = match &mut self.state {
+            Some(state) => state,
+            slot @ None => slot.insert(
+                self._context
+                    .create_state()
+                    .map_err(|err| EngineError::Failed(err.to_string()))?,
+            ),
+        };
         let mut segments = windows::Join::default();
         let mut detected = language.map(str::to_owned);
         let mut input = Windows::new(source);
@@ -297,7 +310,7 @@ impl AsrEngine for WhisperEngine {
                 };
                 let Some(state) = state else {
                     let (found, _) = Self::run_window(
-                        &mut self.state,
+                        primary,
                         (self.threads, &self.vad_model),
                         &first,
                         detected.as_deref(),
@@ -331,7 +344,7 @@ impl AsrEngine for WhisperEngine {
                     });
                     let a = paired(|| {
                         Self::run_window(
-                            &mut self.state,
+                            primary,
                             (threads, vad),
                             &first,
                             lang,
@@ -353,15 +366,7 @@ impl AsrEngine for WhisperEngine {
                         return result;
                     }
                     // Retry the same samples with the ordinary single-window graph.
-                    Self::run_window(
-                        &mut self.state,
-                        (threads, vad),
-                        audio,
-                        lang,
-                        pref,
-                        options,
-                        cancel,
-                    )
+                    Self::run_window(primary, (threads, vad), audio, lang, pref, options, cancel)
                 };
                 segments.add(&window, finish(a, &first)?.0);
                 segments.add(&next_window, finish(b, next_pcm)?.0);
@@ -375,7 +380,7 @@ impl AsrEngine for WhisperEngine {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             drop(second.take());
             let (found, language_used) = Self::run_window(
-                &mut self.state,
+                primary,
                 (self.threads, &self.vad_model),
                 pcm,
                 detected.as_deref(),

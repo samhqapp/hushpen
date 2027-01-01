@@ -171,6 +171,12 @@ fn transcript(json: &str, options: &TranscribeOptions) -> Result<Transcript, Eng
 }
 
 impl AsrEngine for Unified {
+    #[cfg(target_os = "macos")]
+    fn release_scratch(&mut self) {
+        // SAFETY: all sessions have finished and the model is exclusively held.
+        unsafe { ffi::hushpen_unified_release_scratch(self.model.as_ptr()) };
+    }
+
     fn transcribe_live(
         &mut self,
         source: &mut dyn PcmSource,

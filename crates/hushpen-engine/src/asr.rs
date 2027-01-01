@@ -252,6 +252,12 @@ impl std::error::Error for EngineError {}
 
 /// A speech recognizer that holds one loaded model.
 pub trait AsrEngine {
+    fn prepare_auto_language(&mut self) {}
+
+    /// Drop temporary workspaces between jobs, retaining the loaded model.
+    #[cfg(target_os = "macos")]
+    fn release_scratch(&mut self) {}
+
     /// Called only as new samples arrive from an open microphone.
     fn microphone_tick(&self) -> Option<Box<dyn FnMut()>> {
         None

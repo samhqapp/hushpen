@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The current and the highest footprint of `pid`, in bytes.
-fn footprint(pid: u32) -> (u64, u64) {
+pub(super) fn footprint(pid: u32) -> (u64, u64) {
     if cfg!(target_os = "macos") {
         let output = Command::new("footprint")
             .args(["-p", &pid.to_string(), "-f", "bytes", "--noCategories"])
@@ -66,13 +66,16 @@ fn tinyasr_peak() {
     let client = started.client;
     let pid = client.status().pid.expect("engine pid");
     let loaded = client
-        .load_model(LoadSpec {
-            path: model,
-            gpu: true,
-            threads: 4,
-            idle: Idle::KEEP,
-            keep: false,
-        })
+        .load_for_dictation(
+            LoadSpec {
+                path: model,
+                gpu: true,
+                threads: 4,
+                idle: Idle::KEEP,
+                keep: false,
+            },
+            true,
+        )
         .wait()
         .expect("load en-ru-uk.tzf.gz");
     assert_eq!(loaded.model, "tinyasr-en");

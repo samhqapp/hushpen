@@ -162,6 +162,18 @@ fn validate_samples(pcm: &[f32]) -> Result<(), EngineError> {
 }
 
 impl AsrEngine for Cohere {
+    #[cfg(target_os = "macos")]
+    fn release_scratch(&mut self) {
+        match self {
+            Self::Standard(engine) => {
+                // SAFETY: the last call has ended and this model has one owner.
+                unsafe { ffi::hushpen_cohere_release_scratch(engine.model.as_ptr()) };
+            }
+            #[cfg(target_arch = "aarch64")]
+            Self::Nano(_) => {}
+        }
+    }
+
     fn microphone_tick(&self) -> Option<Box<dyn FnMut()>> {
         match self {
             Self::Standard(_) => None,

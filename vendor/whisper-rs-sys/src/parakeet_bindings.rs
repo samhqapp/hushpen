@@ -85,6 +85,7 @@ unsafe extern "C" {
         params: parakeet_context_params,
     ) -> *mut parakeet_context;
     pub fn parakeet_free(ctx: *mut parakeet_context);
+    pub fn parakeet_release_scratch(state: *mut parakeet_state);
     pub fn parakeet_full(
         ctx: *mut parakeet_context,
         params: parakeet_full_params,
@@ -136,6 +137,7 @@ unsafe extern "C" {
         n_threads: ::std::os::raw::c_int,
     ) -> *mut hushpen_unified_model;
     pub fn hushpen_unified_free(model: *mut hushpen_unified_model);
+    pub fn hushpen_unified_release_scratch(model: *mut hushpen_unified_model);
     pub fn hushpen_unified_gpu(model: *const hushpen_unified_model) -> bool;
     pub fn hushpen_unified_error() -> *const ::std::os::raw::c_char;
     pub fn hushpen_unified_batch(
@@ -170,6 +172,7 @@ unsafe extern "C" {
         n_threads: ::std::os::raw::c_int,
     ) -> *mut hushpen_cohere_model;
     pub fn hushpen_cohere_free(model: *mut hushpen_cohere_model);
+    pub fn hushpen_cohere_release_scratch(model: *mut hushpen_cohere_model);
     pub fn hushpen_device_probe(
         use_gpu: bool,
         n_threads: ::std::os::raw::c_int,

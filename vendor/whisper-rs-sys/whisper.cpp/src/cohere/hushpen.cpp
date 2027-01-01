@@ -82,6 +82,10 @@ extern "C" hushpen_cohere_model* hushpen_cohere_load(const char* path, bool use_
     });
 }
 
+extern "C" void hushpen_cohere_release_scratch(hushpen_cohere_model* model) {
+    cohere_v2_release_scratch(model->ctx);
+}
+
 extern "C" void hushpen_cohere_free(hushpen_cohere_model* model) {
     if (!model) return;
     cohere_v2_free(model->ctx);

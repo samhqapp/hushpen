@@ -49,6 +49,7 @@ extern "C" {
     PARAKEET_API struct hushpen_unified_model * hushpen_unified_load(const char * path, bool use_gpu, int n_threads);
     PARAKEET_API bool hushpen_unified_gpu(const struct hushpen_unified_model * model);
     PARAKEET_API void hushpen_unified_free(struct hushpen_unified_model * model);
+    PARAKEET_API void hushpen_unified_release_scratch(struct hushpen_unified_model * model);
     PARAKEET_API const char * hushpen_unified_error(void);
     // Batch and finish return JSON with full text and timed words (seconds).
     // resume starts the decoder from the state the previous batch saved. save_at >= 0 saves the
@@ -68,6 +69,7 @@ extern "C" {
     PARAKEET_API struct hushpen_cohere_model * hushpen_cohere_load(const char * path, bool use_gpu, int n_threads);
     PARAKEET_API bool hushpen_cohere_gpu(const struct hushpen_cohere_model * model);
     PARAKEET_API void hushpen_cohere_free(struct hushpen_cohere_model * model);
+    PARAKEET_API void hushpen_cohere_release_scratch(struct hushpen_cohere_model * model);
     PARAKEET_API bool hushpen_cohere_supports(struct hushpen_cohere_model * model, const char * lang);
     PARAKEET_API const char * hushpen_cohere_error(void);
     PARAKEET_API const char * hushpen_cohere_transcribe(struct hushpen_cohere_model * model, const float * pcm, int n, const char * lang, ggml_abort_callback abort, void * abort_data);
@@ -134,6 +136,7 @@ extern "C" {
     // Frees all allocated memory
     PARAKEET_API void parakeet_free      (struct parakeet_context * ctx);
     PARAKEET_API void parakeet_free_state(struct parakeet_state * state);
+    PARAKEET_API void parakeet_release_scratch(struct parakeet_state * state);
     PARAKEET_API void parakeet_free_params(struct parakeet_full_params * params);
     PARAKEET_API void parakeet_free_context_params(struct parakeet_context_params * params);
 
