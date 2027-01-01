@@ -213,6 +213,13 @@ fn a_cancel_before_the_worker_starts_gets_nothing(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 #[ignore = "downloads 446 MB"]
 fn the_real_download_goes_on_from_where_it_stopped(cx: &mut TestAppContext) {
+    fn saved(data: &DataDir) -> u64 {
+        std::fs::read_dir(data.downloads_dir())
+            .unwrap()
+            .map(|file| file.unwrap().metadata().unwrap().len())
+            .max()
+            .unwrap_or_default()
+    }
     let quarter = entry().bytes() / 4;
     let starts = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&starts);
@@ -221,9 +228,10 @@ fn the_real_download_goes_on_from_where_it_stopped(cx: &mut TestAppContext) {
         let mut from = None;
         let result = encoder::start(data, &mut |step| {
             if let Progress::Bytes { done, .. } = step {
-                // The small files come first. The last one is almost the whole download.
+                // The small files come first. The last one is almost the whole download. Its
+                // saved part is read again before new bytes come, so its size is what counts.
                 if done > 2_000_000 {
-                    from.get_or_insert(done);
+                    from.get_or_insert_with(|| saved(data));
                 }
                 if first && done > quarter {
                     encoder::cancel(data);
