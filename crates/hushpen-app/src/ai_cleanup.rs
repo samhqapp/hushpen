@@ -621,6 +621,18 @@ pub fn cleaner_for(
     HostCleaner::of(host, profile(storage)).map(|cleaner| Box::new(cleaner) as Box<dyn Cleaner>)
 }
 
+/// What a paired computer's try counts as: an error moves on to the next try, an answer ends it. A
+/// reply that the computer stopped because it grew too long is an answer.
+fn device_answer(attempt: Attempt) -> Result<Attempt, String> {
+    match attempt {
+        Attempt::Failed(code) if code != LLM_GUARD_REJECTED => {
+            Err(format!("could not clean up: {code}"))
+        }
+        Attempt::TimedOut => Err("timed out during cleanup.".into()),
+        done => Ok(done),
+    }
+}
+
 /// The job of a cleanup on the model of `spec`: the prompt the Prompt sheet shows for it and
 /// this profile. Kirinki Edit takes the text alone.
 fn cleanup_job(spec: &LlmSpec, profile: &Tuned, text: &str, keep: &[String]) -> LlmWork {
@@ -640,6 +652,7 @@ fn cleanup_job(spec: &LlmSpec, profile: &Tuned, text: &str, keep: &[String]) -> 
         system,
         user: text.to_owned(),
         max_tokens: max_tokens(text),
+        limit_reply: true,
     }
 }
 
@@ -814,11 +827,7 @@ impl RoutedCleaner {
                 );
                 let attempt = match loaded {
                     Some(Ok(_)) if !token.is_cancelled() => {
-                        match cleaner.work(work.clone(), timeout, token, true) {
-                            Attempt::Failed(code) => Err(format!("could not clean up: {code}")),
-                            Attempt::TimedOut => Err("timed out during cleanup.".into()),
-                            done => Ok(done),
-                        }
+                        device_answer(cleaner.work(work.clone(), timeout, token, true))
                     }
                     Some(Err(failure)) => Err(crate::remote_jobs::load_failed("AI", &failure)),
                     _ => Err("did not load the AI model in time.".into()),
@@ -1253,6 +1262,14 @@ mod tests {
         assert_eq!(record.outcome, Outcome::Error);
         assert_eq!(record.code, "LLM_LOAD_FAILED");
         assert!(fake.seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_reply_a_paired_computer_stopped_for_its_length_is_its_answer() {
+        let stopped = Attempt::Failed(LLM_GUARD_REJECTED.into());
+        assert_eq!(device_answer(stopped.clone()), Ok(stopped));
+        assert!(device_answer(Attempt::Failed(LLM_CRASHED.into())).is_err());
+        assert!(device_answer(Attempt::TimedOut).is_err());
     }
 
     #[test]

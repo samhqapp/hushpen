@@ -38,6 +38,9 @@ pub enum LlmRequest {
         system: String,
         user: String,
         max_tokens: u32,
+        /// Stops the reply as soon as it is longer than a cleanup of `user` may be. A plain chat
+        /// turn that only uses the cleanup model leaves this off.
+        limit_reply: bool,
     },
     /// Edits a selection by an instruction (Command Mode).
     Command {
@@ -75,9 +78,10 @@ impl LlmRequest {
                 system,
                 user,
                 max_tokens,
+                limit_reply,
             } => json!({
                 "type": "cleanup", "job": job, "system": system, "user": user,
-                "max_tokens": max_tokens,
+                "max_tokens": max_tokens, "limit_reply": limit_reply,
             }),
             Self::Command {
                 job,
@@ -116,6 +120,7 @@ impl LlmRequest {
                 system: fields.string("system")?,
                 user: fields.string("user")?,
                 max_tokens: fields.u32("max_tokens")?,
+                limit_reply: fields.optional_bool("limit_reply")?.unwrap_or(false),
             }),
             "command" => Ok(Self::Command {
                 job: fields.u64("job")?,
@@ -357,6 +362,7 @@ mod tests {
                 system: "Fix it.".into(),
                 user: "um hello".into(),
                 max_tokens: 128,
+                limit_reply: true,
             },
             LlmRequest::Command {
                 job: 4,
@@ -389,6 +395,19 @@ mod tests {
             (idle_secs, idle_action),
             (DEFAULT_IDLE_SECS, IdleAction::Unload)
         );
+    }
+
+    #[test]
+    fn a_cleanup_without_a_reply_limit_has_none() {
+        let value =
+            json!({"type": "cleanup", "job": 1, "system": "", "user": "hi", "max_tokens": 8});
+        assert!(matches!(
+            LlmRequest::from_json(&value),
+            Ok(LlmRequest::Cleanup {
+                limit_reply: false,
+                ..
+            })
+        ));
     }
 
     #[test]

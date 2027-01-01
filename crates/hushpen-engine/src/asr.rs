@@ -119,6 +119,11 @@ pub struct TranscribeOptions {
 /// 16 kHz mono samples that arrive in pieces, such as a file that is decoded while it is
 /// transcribed.
 pub trait PcmSource {
+    /// Length of a closed recording, when known before the first read.
+    fn duration_ms(&self) -> Option<u64> {
+        None
+    }
+
     /// Appends the next samples to `out`; a call can add none. Returns `Ok(false)` once there
     /// are no more.
     fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, EngineError>;
@@ -148,6 +153,13 @@ impl<'a> SliceSource<'a> {
 }
 
 impl PcmSource for SliceSource<'_> {
+    fn duration_ms(&self) -> Option<u64> {
+        if self.rest.is_some() {
+            return None;
+        }
+        Some(self.pcm?.len() as u64 * 1000 / crate::windows::SAMPLE_RATE as u64)
+    }
+
     fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, EngineError> {
         if let Some(pcm) = self.pcm.take() {
             out.extend_from_slice(pcm);
@@ -234,6 +246,11 @@ impl std::error::Error for EngineError {}
 
 /// A speech recognizer that holds one loaded model.
 pub trait AsrEngine {
+    /// Called only as new samples arrive from an open microphone.
+    fn microphone_tick(&self) -> Option<Box<dyn FnMut()>> {
+        None
+    }
+
     /// True when the model runs on the GPU.
     fn gpu_in_use(&self) -> bool;
 
@@ -258,6 +275,7 @@ pub trait AsrEngine {
             partial,
             detector.as_mut(),
             &mut |part, options| self.transcribe_stream(part, options, cancel, &mut |_| {}),
+            &mut |_| {},
             min_part,
             &|| started.elapsed(),
         )
@@ -296,6 +314,13 @@ pub trait AsrEngine {
     /// dictation does not wait for the storage. An engine that holds them already does nothing.
     fn page_in(&self) {}
 
+    /// Runs a short sound through the whole model, so the driver compiles its shaders at the
+    /// load and not in the first dictation. An error means that this device cannot run it.
+    fn warm_up(&mut self) -> Result<(), EngineError> {
+        self.transcribe(&warm_up_sound(), &Default::default(), &CancelFlag::new())
+            .map(|_| ())
+    }
+
     /// [`AsrEngine::transcribe_stream`] over one buffer, such as a dictation.
     fn transcribe(
         &mut self,
@@ -305,6 +330,17 @@ pub trait AsrEngine {
     ) -> Result<Transcript, EngineError> {
         self.transcribe_stream(&mut SliceSource::new(pcm), options, cancel, &mut |_| {})
     }
+}
+
+/// Two seconds of quiet noise. Pure silence can skip parts of a model.
+pub(crate) fn warm_up_sound() -> Vec<f32> {
+    let mut seed = 1_u32;
+    (0..32_000)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as f32 / 65_536.0 * 0.02 - 0.01
+        })
+        .collect()
 }
 
 #[cfg(test)]

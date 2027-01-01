@@ -372,7 +372,15 @@ pub(super) fn remove(data: &DataDir, entry: &ModelEntry) -> std::io::Result<()> 
         return model_files::remove_all(&folder(data, entry), names);
     }
     for (_, path) in paths(data, entry) {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if entry.id == hushpen_core::catalog::SPEECH_NANO {
+            hushpen_store::nano_cache::remove(data.root(), &path)?;
+            continue;
+        }
         model_files::remove(&path)?;
+    }
+    if entry.id == hushpen_core::catalog::SPEECH_DEFAULT {
+        hushpen_store::parakeet_encoder::delete(data)?;
     }
     if entry.id == hushpen_core::neutts::MODEL_ID {
         // What the worker wrote beside the model goes with it. The extras have gone before.

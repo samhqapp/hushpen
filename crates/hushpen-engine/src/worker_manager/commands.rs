@@ -36,6 +36,7 @@ impl<P: Protocol> Manager<P> {
             Cmd::Cancel { job } => self.cancel(job),
             Cmd::Unload => {
                 if self.is_ready() {
+                    self.unloading += 1;
                     self.write(&P::unload());
                 } else if self.pending.is_empty() {
                     // Without a job that waits, a load from before would start with the worker and
@@ -68,6 +69,7 @@ impl<P: Protocol> Manager<P> {
             Cmd::Restart if !self.spec.is_remote() => {
                 self.model = None;
                 self.current = None;
+                self.cpu_only = false;
                 self.down("device changed", super::Restart::Now);
             }
             Cmd::Restart | Cmd::Shutdown => {}

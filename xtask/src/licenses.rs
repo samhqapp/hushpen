@@ -148,10 +148,11 @@ pub const SECTIONS: &[Section] = &[
     Section {
         id: "cohere-transcribe",
         title: "Cohere Transcribe 2 speech models",
-        note: "Hushpen downloads cstr's GGUF conversions of Cohere Transcribe 2 and Cohere Transcribe 2 Nano by Cohere Labs (https://huggingface.co/CohereLabs/cohere-transcribe-2.0) on request. The models are published under the Apache License 2.0. They run in the Cohere runtime of CrispASR by CrispStrobe (https://github.com/CrispStrobe/CrispASR), MIT license. The runtime license and the model license follow.",
+        note: "Hushpen downloads cstr's GGUF conversions of Cohere Transcribe 2 and Cohere Transcribe 2 Nano by Cohere Labs (https://huggingface.co/CohereLabs/cohere-transcribe-2.0) on request. The models are published under the Apache License 2.0. They run in the Cohere runtime of CrispASR by CrispStrobe (https://github.com/CrispStrobe/CrispASR), MIT license. On supported Macs, Nano runs in CohereMetal by Bradley Farquharson (https://github.com/BradleyFarquharson/cohere-metal), MIT license. The Nano configuration and tokenizers are from Cohere Labs (https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), Apache License 2.0.",
         texts: &[
             "vendor/whisper-rs-sys/whisper.cpp/src/cohere/LICENSE",
             APACHE,
+            "vendor/cohere_metal/LICENSE",
         ],
     },
     Section {

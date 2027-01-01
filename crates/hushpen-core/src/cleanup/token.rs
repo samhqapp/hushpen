@@ -10,6 +10,9 @@ const ABBREVIATIONS: [&str; 11] = [
     "e.g", "i.e", "mr", "mrs", "ms", "dr", "prof", "vs", "st", "jr", "sr",
 ];
 
+/// Ends a word the rule pass has marked. A noncharacter, so no dictation holds it.
+pub(super) const SPOKEN_INSIDE: char = '\u{FDD0}';
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Tok {
     /// A word with any quotes or brackets still attached.
@@ -65,7 +68,7 @@ fn is_ellipsis(mark: &str) -> bool {
 }
 
 pub(super) fn key(word: &str) -> String {
-    let word = word.trim_matches(|c| "\"'‘’“”()[]{}.,?!;:…".contains(c));
+    let word = word.trim_matches(|c| c == SPOKEN_INSIDE || "\"'‘’“”()[]{}.,?!;:…".contains(c));
     if word.is_ascii() {
         return word.to_ascii_lowercase();
     }

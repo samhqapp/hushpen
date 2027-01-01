@@ -767,12 +767,14 @@ fn cleanup(
             system,
             user,
             max_tokens,
+            limit_reply,
         } => (
             job,
             LlmWork::Cleanup {
                 system,
                 user,
                 max_tokens,
+                limit_reply,
             },
         ),
         LlmRequest::Command {

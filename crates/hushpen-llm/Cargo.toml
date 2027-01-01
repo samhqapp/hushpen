@@ -14,7 +14,7 @@ workspace = true
 [features]
 # Integration tests with a real model (tests/it.rs). Off by default.
 heavy = []
-vulkan = ["llama-cpp-2/vulkan"]
+vulkan = ["llama-cpp-2/vulkan", "dep:llama-cpp-sys-2"]
 # NVIDIA Jetson (JetPack 6, CUDA 12): needs nvcc at build time.
 cuda = ["llama-cpp-2/cuda"]
 
@@ -25,6 +25,9 @@ cc.workspace = true
 hushpen-core.workspace = true
 llama-cpp-2.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+llama-cpp-sys-2 = { workspace = true, optional = true }
 
 [target.'cfg(any(target_os = "macos", all(target_os = "ios", not(target_abi = "sim"))))'.dependencies]
 llama-cpp-2 = { workspace = true, features = ["metal"] }

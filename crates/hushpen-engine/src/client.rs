@@ -270,7 +270,7 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             status: Mutex::new(Status {
                 remote_live: false,

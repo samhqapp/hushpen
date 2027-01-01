@@ -1,4 +1,4 @@
-//! `madvise(MADV_PAGEOUT)` on the memory a model load mapped (see `hushpen_core::idle`).
+//! Native memory queries for model loading and `madvise(MADV_PAGEOUT)` on mapped weights.
 //!
 //! Only Linux has the call. Elsewhere [`track`] finds nothing and [`page_out`] advises nothing.
 //! `hushpen-engine` has the same module for whisper.cpp; this worker cannot link that crate.
@@ -6,6 +6,33 @@
 use hushpen_core::idle;
 use std::ops::Range;
 use std::path::Path;
+
+/// Free bytes and maximum buffer size on the Vulkan device selected for this worker.
+#[cfg(all(windows, feature = "vulkan"))]
+pub fn gpu_capacity() -> (usize, usize) {
+    use llama_cpp_sys_2 as sys;
+    let mut free = 0;
+    let mut total = 0;
+    // SAFETY: the process-wide llama backend is initialized and owns both
+    // the selected device and its default buffer type throughout this call.
+    let block = unsafe {
+        let mut device = sys::ggml_backend_dev_by_type(sys::GGML_BACKEND_DEVICE_TYPE_GPU);
+        if device.is_null() {
+            device = sys::ggml_backend_dev_by_type(sys::GGML_BACKEND_DEVICE_TYPE_IGPU);
+        }
+        if device.is_null() {
+            return (0, 0);
+        }
+        sys::ggml_backend_dev_memory(device, &mut free, &mut total);
+        let buffers = sys::ggml_backend_dev_buffer_type(device);
+        if buffers.is_null() {
+            return (0, 0);
+        }
+        sys::ggml_backend_buft_get_max_size(buffers)
+    };
+    // The driver budget can be below current use, making the unsigned difference wrap.
+    (if free <= total { free } else { 0 }, block)
+}
 
 fn mappings() -> Vec<idle::Mapping> {
     std::fs::read_to_string("/proc/self/maps")

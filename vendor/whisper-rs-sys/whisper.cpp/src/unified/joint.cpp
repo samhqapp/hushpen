@@ -66,8 +66,17 @@ void Joint::precompute_enc_proj(const std::vector<float>& enc, int T, int enc_hi
 void Joint::step_logits(const float* enc_proj_t,
                         const float* g, int pred_hidden,
                         std::vector<float>& logits) const {
-    assert(pred_hidden == pred_hidden_ && "pred_hidden mismatch");
     const int H = joint_hidden_;
+#ifdef HUSHPEN_CPU_DECODER
+    if (const hushpen_decoder_model* m = ml_.cpu_decoder()) {
+        std::vector<float> f(H);
+        for (int i = 0; i < H; ++i) f[i] = std::max(0.0f, enc_proj_t[i] + g[i]);
+        logits.assign(m->net_bias, m->net_bias + V_plus_);
+        m->net.add_product(f.data(), logits.data());
+        return;
+    }
+#endif
+    assert(pred_hidden == pred_hidden_ && "pred_hidden mismatch");
 
     // Per-step joint on the PERSISTENT backend (one reused graph; no per-call
     // ggml_init/gallocr churn — Backend::compute reuses the backend + gallocr).

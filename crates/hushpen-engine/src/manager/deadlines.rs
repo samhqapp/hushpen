@@ -2,14 +2,58 @@
 //! the wait of a queued job.
 
 use super::{Manager, Restart};
-use crate::client::{Failure, JobOutcome};
+use crate::client::{Failure, JobOutcome, Work};
 use crate::engine_log::Level;
+use crate::gpu_pick::Start;
 use hushpen_core::error;
 use hushpen_core::protocol::Request;
 use std::collections::VecDeque;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+// Allow two cold shader compilations (the probe allows 60 s). The RX 570 took
+// 0.31 s for 5 s and 6.81 s for ~240 s. Even twice the audio duration is over
+// 30 times the slower rate. Leave another minute for startup and contention.
+const LOAD_LIMIT: Duration = Duration::from_secs(120);
+
+pub(super) fn audio_budget(ms: u64) -> Duration {
+    Duration::from_secs(60) + Duration::from_millis(ms.saturating_mul(2))
+}
+
+pub(super) fn decode_budget(work: &Work) -> Option<Duration> {
+    let spec = match work {
+        Work::Live {
+            finished: false, ..
+        } => return None,
+        Work::Live { spec, .. } | Work::Wav(spec) => spec,
+        // The first progress event supplies the duration for media imports.
+        Work::Import(_) => return Some(LOAD_LIMIT),
+    };
+    // Session recordings are mono 16-bit PCM. Include the header and round up.
+    let bytes_per_second = u64::from(crate::wav::SAMPLE_RATE) * 2;
+    Some(spec.wav_path.metadata().map_or(LOAD_LIMIT, |file| {
+        audio_budget(file.len().saturating_mul(1000).div_ceil(bytes_per_second))
+    }))
+}
 
 impl Manager {
+    // Only time the operation at the front. A long import or an open microphone
+    // can legitimately hold up every load and recording behind it.
+    fn gpu_stalled(&self, now: Instant) -> bool {
+        let job = self.inflight.values().min_by_key(|job| job.sent);
+        if let Some(load) = self.sent_loads.front()
+            && job.is_none_or(|job| load.sent <= job.sent)
+        {
+            return load.spec.gpu
+                && now.duration_since(load.sent.max(self.model_progress)) >= LOAD_LIMIT;
+        }
+        self.gpu
+            && job.is_some_and(|job| {
+                job.gpu_budget.is_some_and(|budget| {
+                    now.duration_since(job.sent.max(self.model_progress)) >= budget
+                })
+            })
+    }
+
     /// `due` is when this thread wanted to wake up.
     pub(super) fn tick(&mut self, due: Option<Instant>) {
         let now = Instant::now();
@@ -19,6 +63,7 @@ impl Manager {
             && let Some(running) = self.running.as_mut()
         {
             running.last_pong = now;
+            self.model_progress = now;
             running.next_ping = now;
         }
         if let Some(reason) = self.broken.take() {
@@ -42,7 +87,7 @@ impl Manager {
         self.expire_pending(now);
     }
 
-    fn watch_child(&mut self, now: Instant) {
+    pub(super) fn watch_child(&mut self, now: Instant) {
         let Some(running) = self.running.as_ref() else {
             return;
         };
@@ -53,6 +98,17 @@ impl Manager {
             return;
         }
         if self.idle_without_ping() {
+            return;
+        }
+        if running.start == Start::Picked && self.gpu_stalled(now) {
+            self.down("GPU model stopped making progress", Restart::Backoff);
+            return;
+        }
+        let idle =
+            self.sent_loads.is_empty() && self.inflight.is_empty() && self.pending.is_empty();
+        if running.start == Start::Early && idle && crate::gpu_pick::can_move() {
+            // The new child loads the same model, now on the GPU.
+            self.down("the GPU is measured", Restart::Now);
             return;
         }
         if now.duration_since(running.last_pong) >= self.timing.pong_timeout {

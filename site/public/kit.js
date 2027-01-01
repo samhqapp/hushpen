@@ -73,5 +73,5 @@ document.addEventListener('DOMContentLoaded', () => {
     if (below(el)) { el.classList.add('hold'); see.observe(el); } else draw(el);
   });
   // The light on the path runs only while you can see it.
-  const live = new IntersectionObserver((es) => es.forEach((e) => e.target.classList.toggle('live', e.isIntersecting))); all('.pth').forEach((el) => live.observe(el));
+  const live = new IntersectionObserver((es) => es.forEach((e) => e.target.classList.toggle('live', e.isIntersecting))); all('.pth, .demo-pareto').forEach((el) => live.observe(el));
 });

@@ -4,6 +4,7 @@
 use super::{Manager, Restart};
 use crate::client::Failure;
 use crate::engine_log::Level;
+use crate::gpu_pick::Start;
 use crate::worker::{Outcome, Protocol, Reply};
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -43,6 +44,11 @@ impl<P: Protocol> Manager<P> {
         if self.idle_without_ping() {
             return;
         }
+        if running.start == Start::Early && self.idle_for_move() && crate::gpu_pick::can_move() {
+            // The new child loads the same model, now on the GPU.
+            self.down("the GPU is measured", Restart::Now);
+            return;
+        }
         if now.duration_since(running.last_pong) >= self.timing.pong_timeout {
             self.log
                 .write(Level::Warn, "WATCHDOG", "no pong, killing the worker");
@@ -72,6 +78,13 @@ impl<P: Protocol> Manager<P> {
             }
             self.write(&P::ping());
         }
+    }
+
+    fn idle_for_move(&self) -> bool {
+        self.unloading == 0
+            && self.sent_loads.is_empty()
+            && self.inflight.is_empty()
+            && self.pending.is_empty()
     }
 
     fn expire_pending(&mut self, now: Instant) {
@@ -128,5 +141,55 @@ impl<P: Protocol> Manager<P> {
             consider(Instant::now());
         }
         next
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::llm_client::LlmWorker;
+    use crate::worker::{Cmd, Shared, Signal};
+    use crate::worker_manager::{Running, Setup};
+    use hushpen_core::llm_protocol::UnloadReason;
+    use std::sync::{Arc, mpsc};
+
+    #[test]
+    fn migration_waits_for_requested_unload() {
+        let (sender, receiver) = mpsc::channel();
+        let mut manager = Manager::<LlmWorker>::new(Setup {
+            spec: crate::Link::Child(crate::ChildSpec {
+                program: "unused".into(),
+                args: vec![],
+            }),
+            timing: crate::Timing::default(),
+            log: crate::EngineLog::discard(),
+            shared: Arc::new(Shared::new()),
+            sender,
+            receiver,
+        });
+        let now = Instant::now();
+        manager.running = Some(Running {
+            child: None,
+            stdin: Box::new(std::io::sink()),
+            spawned: now,
+            start: Start::Early,
+            worked: false,
+            ready: true,
+            configured: true,
+            last_pong: now,
+            next_ping: now,
+        });
+        manager.model = Some("cleanup".into());
+        manager.command(Cmd::Unload);
+        manager.command(Cmd::Unload);
+        assert!(!manager.idle_for_move());
+        manager.event(Signal::Unloaded(UnloadReason::Idle));
+        assert!(!manager.idle_for_move());
+        manager.event(Signal::Unloaded(UnloadReason::Requested));
+        assert!(!manager.idle_for_move());
+        manager.event(Signal::Unloaded(UnloadReason::Requested));
+        assert!(manager.idle_for_move());
+        manager.down("move", Restart::Now);
+        assert!(!manager.warm);
     }
 }

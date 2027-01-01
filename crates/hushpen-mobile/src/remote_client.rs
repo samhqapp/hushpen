@@ -475,6 +475,7 @@ impl RemoteClient {
             system: cleanup_prompt(Target::Local(family), tuned, &[]).job_system(),
             user: rule.clone(),
             max_tokens: 512,
+            limit_reply: true,
         };
         let done = self.llm(id, file, family, work, watch);
         match done {
