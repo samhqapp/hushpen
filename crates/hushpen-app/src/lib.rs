@@ -9,6 +9,7 @@ compile_error!(
 pub mod about;
 pub mod actions;
 pub use net::agents;
+pub mod agents_page;
 pub mod ai_cleanup;
 pub mod app;
 pub mod app_menu;
