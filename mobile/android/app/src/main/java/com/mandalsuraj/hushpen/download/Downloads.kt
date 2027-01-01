@@ -1,7 +1,6 @@
 package com.mandalsuraj.hushpen.download
 
 import android.content.Context
-import android.content.Intent
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -18,24 +17,26 @@ data class DownloadFailure(val modelId: String, val message: String) {
 
 private const val ACCESS_NEEDED = "MODEL_ACCESS_NEEDED"
 
+enum class Attempt { Running, Retrying, Offline }
+
 @Immutable
 data class DownloadStatus(
-    val modelId: String? = null,
-    val queued: List<String> = emptyList(),
-    val attempt: Int = 0,
-    val retryInMs: Long = 0,
-    val waitingForNetwork: Boolean = false,
-    val failure: DownloadFailure? = null,
+    val active: Map<String, Attempt> = emptyMap(),
+    val failures: Map<String, DownloadFailure> = emptyMap(),
 ) {
-    val busy get() = modelId != null
-    fun failureFor(id: String) = failure?.takeIf { it.modelId == id }
+    val busy get() = active.isNotEmpty()
+    val modelId get() = active.keys.firstOrNull()
+    val failure get() = failures.values.lastOrNull()
+    fun failureFor(id: String) = failures[id]
+    fun clear(id: String) = copy(failures = failures - id)
+    fun failed(problem: DownloadFailure) = copy(failures = failures + (problem.modelId to problem))
 }
 
 interface DownloadControl {
     val status: StateFlow<DownloadStatus>
     fun start(id: String)
-    fun cancel()
-    fun dismiss()
+    fun cancel(id: String)
+    fun dismiss(id: String)
 }
 
 class Downloads(private val context: Context) : DownloadControl {
@@ -43,15 +44,15 @@ class Downloads(private val context: Context) : DownloadControl {
     override val status: StateFlow<DownloadStatus> = mutableStatus.asStateFlow()
 
     override fun start(id: String) {
-        mutableStatus.update { if (it.failure?.modelId == id) it.copy(failure = null) else it }
+        dismiss(id)
         context.startForegroundService(DownloadService.startIntent(context, id))
     }
 
-    override fun cancel() {
-        if (mutableStatus.value.busy) context.startService(Intent(context, DownloadService::class.java).setAction(DownloadService.CANCEL))
+    override fun cancel(id: String) {
+        if (id in mutableStatus.value.active) context.startService(DownloadService.startIntent(context, id).setAction(DownloadService.CANCEL))
     }
 
-    override fun dismiss() = mutableStatus.update { it.copy(failure = null) }
+    override fun dismiss(id: String) = mutableStatus.update { it.clear(id) }
 }
 
 object DownloadRetry {
@@ -69,32 +70,16 @@ class DownloadRunner(
     private val online: suspend () -> Boolean,
     private val sleep: suspend (Long) -> Unit = { delay(it) },
 ) {
-    private val queue = ArrayDeque<String>()
-
-    @Synchronized
-    fun enqueue(id: String): Boolean {
-        if (id == status.value.modelId || id in queue) return false
-        queue.addLast(id)
-        status.update { it.copy(queued = queue.toList()) }
-        return true
+    private fun mark(id: String, attempt: Attempt) {
+        status.update { it.clear(id).copy(active = it.active + (id to attempt)) }
     }
 
-    @Synchronized
-    fun clear() {
-        queue.clear()
-        status.update { it.copy(queued = emptyList()) }
-    }
-
-    @Synchronized
-    private fun next(): String? = queue.removeFirstOrNull()?.also { id ->
-        status.update { DownloadStatus(modelId = id, queued = queue.toList(), failure = it.failure?.takeIf { failure -> failure.modelId != id }) }
-    }
-
-    suspend fun drain() {
+    suspend fun download(id: String) {
+        mark(id, Attempt.Running)
         try {
-            while (true) run(next() ?: break)
+            run(id)
         } finally {
-            status.update { it.copy(modelId = null, queued = emptyList(), attempt = 0, retryInMs = 0, waitingForNetwork = false) }
+            status.update { it.copy(active = it.active - id) }
         }
     }
 
@@ -109,17 +94,17 @@ class DownloadRunner(
             } catch (problem: Exception) {
                 val message = problem.message
                 if (!DownloadRetry.retryable(message) || attempt >= DownloadRetry.ATTEMPTS) {
-                    status.update { it.copy(failure = DownloadFailure(id, message ?: "The download failed.")) }
+                    status.update { it.failed(DownloadFailure(id, message ?: "The download failed.")) }
                     return
                 }
                 val wait = DownloadRetry.delayMs(attempt)
-                status.update { it.copy(attempt = attempt, retryInMs = wait) }
+                mark(id, Attempt.Retrying)
                 sleep(wait)
                 if (!online()) {
-                    status.update { it.copy(waitingForNetwork = true) }
+                    mark(id, Attempt.Offline)
                     while (!online()) sleep(2_000)
                 }
-                status.update { it.copy(retryInMs = 0, waitingForNetwork = false) }
+                mark(id, Attempt.Running)
                 attempt += 1
             }
         }

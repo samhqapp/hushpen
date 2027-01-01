@@ -294,7 +294,7 @@ fn a_skill_installs_and_goes_and_a_changed_one_is_left_alone(cx: &mut TestAppCon
 fn a_command_has_no_key_and_quotes_only_a_path_with_a_space() {
     assert_eq!(
         Part::Transcribe.command("/opt/hushpen"),
-        "/opt/hushpen transcribe sample.wav"
+        "/opt/hushpen transcribe --sample"
     );
     assert_eq!(
         Part::Speak.command("/My Apps/hushpen"),

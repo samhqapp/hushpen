@@ -77,6 +77,7 @@ struct DownloadState: Equatable {
     var done: UInt64 = 0
     var total: UInt64 = 0
     var verifying = false
+    var queued = false
     /// Whether it goes on while another app is in front.
     var background = false
 
@@ -84,6 +85,7 @@ struct DownloadState: Equatable {
     var fraction: Double? { verifying || total == 0 ? nil : Double(done) / Double(total) }
 
     var text: String {
+        if queued { return "Queued" }
         if verifying { return "Checking the file" }
         return total == 0 ? "Connecting" : "Downloading \(sizeLabel(done)) of \(sizeLabel(total))"
     }

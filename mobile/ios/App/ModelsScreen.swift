@@ -122,7 +122,7 @@ private struct PacksCard: View {
     let open: () -> Void
 
     /// One of the other packs, while it arrives.
-    private var loading: Model? { others.first { $0.id == model.downloading } }
+    private var loading: Model? { others.first { model.downloads[$0.id] != nil } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -148,14 +148,14 @@ private struct PacksCard: View {
                 }
                 .buttonStyle(RowPress())
                 .accessibilityIdentifier("models.packs")
-                if loading != nil { CancelDownloadButton(download: model.download) { model.cancelDownload() }.padding(.trailing, 4) }
+                if let loading, let state = model.downloads[loading.id] { CancelDownloadButton(download: state) { model.cancelDownload(loading.id) }.padding(.trailing, 4) }
             }
         }
         .card(padding: RowPress.inset)
     }
 
     private var line: String {
-        if let loading { return "\(loading.packName): \(model.download.text)" }
+        if let loading, let state = model.downloads[loading.id] { return "\(loading.packName): \(state.text)" }
         return others.prefix(3).map(\.packName).joined(separator: ", ") + (others.count > 3 ? " and more" : "")
     }
 }
@@ -206,7 +206,7 @@ private struct PackRow: View {
 
     private var ready: Bool { entry.status == .ready }
     private var inUse: Bool { ready && entry.id == model.selectedModel }
-    private var idle: Bool { !model.busy && model.downloading == nil }
+    private var idle: Bool { !model.busy && model.downloads[entry.id] == nil }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -235,7 +235,8 @@ private struct PackRow: View {
     }
 
     private var line: String {
-        if model.downloading == entry.id { return model.download.text }
+        if let state = model.downloads[entry.id] { return state.text }
+        if let failure = model.failures[entry.id] { return failure }
         let size = sizeLabel(entry.bytes)
         switch entry.status {
         case .damaged: return "\(size) \u{B7} Damaged. Download it again."
@@ -251,11 +252,11 @@ private struct ModelButton: View {
     let inUse: Bool
     let model: ModelsModel
 
-    private var idle: Bool { !model.busy && model.downloading == nil }
+    private var idle: Bool { !model.busy && model.downloads[entry.id] == nil }
 
     var body: some View {
-        if model.downloading == entry.id {
-            CancelDownloadButton(download: model.download) { model.cancelDownload() }
+        if let state = model.downloads[entry.id] {
+            CancelDownloadButton(download: state) { model.cancelDownload(entry.id) }
         } else if entry.status == .ready {
             GlyphButton(symbol: "checkmark.circle.fill", label: inUse ? "In use" : "Use \(entry.name)", color: inUse ? .accentColor : Color(.tertiaryLabel)) {
                 if !inUse { Task { await model.select(entry.id) } }
@@ -268,7 +269,6 @@ private struct ModelButton: View {
                 .accessibilityIdentifier("models.verify.\(entry.id)")
         } else {
             GlyphButton(symbol: "arrow.down.circle", label: "Download \(entry.name)", color: entry.status == .damaged ? .red : .accentColor) { Task { await model.download(entry.id) } }
-                .disabled(model.downloading != nil)
                 .accessibilityIdentifier("models.download.\(entry.id)")
         }
     }
@@ -285,10 +285,9 @@ private struct ModelCard: View {
 
     private var info: ModelDetails? { model.details[entry.id] }
     private var system: Bool { entry.kind == .systemCleanup }
-    private var active: Bool { model.downloading == entry.id }
     private var ready: Bool { entry.status == .ready }
     private var inUse: Bool { ready && entry.id == (entry.kind == .cleanup ? model.selectedCleanupModel : model.selectedModel) }
-    private var idle: Bool { !model.busy && model.downloading == nil }
+    private var idle: Bool { !model.busy && model.downloads[entry.id] == nil }
     private var systemReady: Bool { settings.cleanupEnabled && settings.systemAvailable }
 
     var body: some View {
@@ -326,8 +325,10 @@ private struct ModelCard: View {
     }
 
     @ViewBuilder private var footer: some View {
-        if active {
-            DownloadLines(download: model.download)
+        if let state = model.downloads[entry.id] {
+            DownloadLines(download: state)
+        } else if let failure = model.failures[entry.id] {
+            Text(failure).font(.footnote).foregroundStyle(.red)
         } else if system {
             // Always there, so the switch above moves nothing.
             Text(systemModelProblem() ?? (settings.cleanupEnabled ? "On" : "Off. Turn on Use Text Cleanup above."))
