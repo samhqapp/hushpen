@@ -290,7 +290,8 @@ fn every_reading_setting_shows_on_talk_back_and_in_settings(cx: &mut TestAppCont
     let places = |row: RowId| match row {
         RowId::Voice => ("settings.readAloud.model", "read.voices"),
         RowId::ReadSpeed => ("settings.readAloud.speed", "read.speed"),
-        RowId::ReadPreview => ("settings.readAloud.preview", "settings.readAloud.preview"),
+        // Each voice on Talk back has a button that plays it.
+        RowId::ReadPreview => ("settings.readAloud.preview", "read.voice.listen.0"),
         RowId::Blend => ("settings.readAloud.add", "settings.readAloud.add"),
         RowId::ReadAloud => ("settings.shortcut.readAloud", "settings.shortcut.readAloud"),
         new => panic!("say here how {new:?} looks in Settings and on Talk back"),
@@ -315,6 +316,21 @@ fn every_reading_setting_shows_on_talk_back_and_in_settings(cx: &mut TestAppCont
                 .unwrap();
             assert!(shown, "{row:?} is missing, in Settings: {in_settings}");
         }
+    }
+    // Talk back has a row to hear the voices only while they are mixed.
+    for mixed in [false, true] {
+        if mixed {
+            let added = fixture.read.update(cx, |read, cx| read.add_blend_voice(cx));
+            added.unwrap();
+            frame(cx, handle);
+        }
+        let shown = cx
+            .update_window(handle, |_, window, _| {
+                let row = window.try_find("settings.readAloud.preview.row");
+                row.is_some()
+            })
+            .unwrap();
+        assert_eq!(shown, mixed);
     }
 }
 

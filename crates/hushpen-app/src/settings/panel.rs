@@ -303,10 +303,13 @@ fn notice_of(page: &Page, id: &str, message: String) -> AnyElement {
     )
 }
 
+/// The scope of the rows of reading aloud, in Settings and on Talk back.
+const READING: &str = "settings.readAloud";
+
 /// The rows of the Read aloud page, drawn by Read aloud itself so Talk back shows the
 /// same voice. Preview carries the last error of a read.
 fn read_aloud_rows(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
-    const SCOPE: &str = "settings.readAloud";
+    const SCOPE: &str = READING;
     let Some(read) = page.settings.read(cx).read_aloud.clone() else {
         return Vec::new();
     };

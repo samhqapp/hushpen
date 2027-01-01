@@ -149,9 +149,23 @@ impl Deck {
             }
             (ms, _) => {
                 self.seek(ms.unwrap_or(0));
-                self.resume();
+                if self.at_the_end() {
+                    // Nothing sounds from there, and playing would start over.
+                    self.pause();
+                } else {
+                    self.resume();
+                }
             }
         }
+    }
+
+    /// All the sound is made and the place is behind it, such as at a last sentence of only signs.
+    fn at_the_end(&self) -> bool {
+        self.job.is_none()
+            && self
+                .audio
+                .as_ref()
+                .is_some_and(|audio| audio.player.position_ms() >= audio.player.duration_ms())
     }
 
     /// Takes the next piece of sound, which belongs to part `done` of the job.
@@ -176,11 +190,11 @@ impl Deck {
         let job = self.job.take();
         if let Some(audio) = &mut self.audio {
             audio.complete = true;
-            audio.pieces.whole = true;
+            audio.pieces.finish();
             let jump = job.as_ref().and_then(|job| job.jump);
             if let Some(ms) = jump.and_then(|byte| audio.pieces.time_of(byte)) {
                 audio.player.seek_ms(ms);
-                if job.as_ref().is_some_and(|job| job.play) {
+                if job.as_ref().is_some_and(|job| job.play) && ms < audio.player.duration_ms() {
                     audio.player.play();
                 }
             }
@@ -329,6 +343,14 @@ impl Pieces {
         self.ends.push(ms);
     }
 
+    /// No more sound comes. A part that got none, such as one of only signs, ends where the sound
+    /// before it does, so every part has an end.
+    fn finish(&mut self) {
+        let last = self.ends.last().copied().unwrap_or(0);
+        self.ends.resize(self.parts.len(), last);
+        self.whole = true;
+    }
+
     fn start_of(&self, part: usize) -> u64 {
         part.checked_sub(1).map_or(0, |before| self.ends[before])
     }
@@ -409,7 +431,9 @@ mod tests {
             ms += pieces.parts[part].len() as u64 * 10;
             pieces.made(part + 1, ms);
         }
-        pieces.whole = parts >= pieces.parts.len();
+        if parts >= pieces.parts.len() {
+            pieces.finish();
+        }
         pieces
     }
 
@@ -450,6 +474,27 @@ mod tests {
         assert_eq!(pieces.ends, [400]);
         pieces.made(2, 500);
         assert_eq!(pieces.ends, [400, 500]);
+    }
+
+    #[test]
+    fn parts_at_the_end_with_no_sound_have_a_place() {
+        // The voice says nothing for the last part, then for no part at all.
+        let parts = Pieces::of(TEXT).parts.len();
+        assert!(parts > 1);
+        for heard in [parts - 1, 0] {
+            let mut pieces = spoken(heard);
+            pieces.finish();
+            let total = pieces.ends.last().copied().unwrap();
+            assert_eq!(pieces.ends.len(), parts);
+            assert_eq!(pieces.total_ms(1.0), total);
+            for byte in 0..TEXT.len() {
+                assert!(pieces.time_of(byte).is_some_and(|ms| ms <= total), "{byte}");
+            }
+            assert_eq!(pieces.time_of(TEXT.len() - 1), Some(total));
+            assert_eq!(pieces.sentence_of(pieces.byte_at(total, 1.0)), Some(2));
+            let again = Pieces::of_kept(TEXT, &pieces.kept(), total);
+            assert_eq!((again.parts, again.ends), (pieces.parts, pieces.ends));
+        }
     }
 
     #[test]
