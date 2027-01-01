@@ -2159,6 +2159,8 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                             let server = Arc::new(Desk(shot));
                             let page =
                                 cx.new(|cx| AgentsPage::new(Rc::clone(&storage), server, cx));
+                            // The sidebar asks the setting whether the page has a row.
+                            shell.attach_storage(Rc::clone(&storage), cx);
                             shell.attach_agents(page, cx);
                         }
                         shell.attach_notes(notes, cx);

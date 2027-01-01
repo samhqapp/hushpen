@@ -199,7 +199,7 @@ mod tests {
         }
         keys.sort_unstable();
         keys.dedup();
-        assert_eq!(keys.len(), 10);
+        assert_eq!(keys.len(), View::ALL.len());
     }
 
     #[test]
