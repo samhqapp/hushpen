@@ -200,7 +200,8 @@ private struct Strip: View {
             HStack(spacing: 0) {
                 even { tool("gearshape", label: "Keyboard settings", id: "keyboard.settings") { model.open(.settings) } }
                 if model.fullAccess && !model.hasSelection {
-                    even { tool("doc.on.clipboard", label: "Paste", id: "keyboard.paste", enabled: model.clipboard.hasText) { model.controller?.paste() } }
+                    // The plain copy icon: as tall as the gear, with the same line. The clipboard with a sheet is too heavy here.
+                    even { tool("square.on.square", label: "Paste", id: "keyboard.paste", enabled: model.clipboard.hasText) { model.controller?.paste() } }
                 }
                 even { tool("arrow.uturn.backward", label: "Undo typing", id: "keyboard.edit.undo", enabled: model.canUndoEdit, action: model.undoEdit) }
                 even { tool("arrow.uturn.forward", label: "Redo typing", id: "keyboard.edit.redo", enabled: model.canRedoEdit, action: model.redoEdit) }
