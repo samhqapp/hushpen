@@ -356,6 +356,43 @@ fn the_hint_names_the_key_that_is_set_and_opens_its_setting(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_click_goes_on_with_an_earlier_text_and_pastes_another(cx: &mut TestAppContext) {
+    use hushpen_store::history::{self, Row};
+
+    let (fixture, handle, shell) = read_aloud_shell(cx);
+    let row = Row {
+        id: "E".to_owned(),
+        created_at: 1_000,
+        kind: "read".to_owned(),
+        status: "completed".to_owned(),
+        duration_ms: 60_000,
+        final_text: Some("An earlier text.".to_owned()),
+        source_name: Some("Heart".to_owned()),
+        ..Row::default()
+    };
+    history::save(&fixture.storage.database, &row, &[]).unwrap();
+    shell.update(cx, |shell, cx| shell.select(View::Home, cx));
+    shell.update(cx, |shell, cx| shell.select(View::TalkBack, cx));
+    frame(cx, handle);
+    let text = |cx: &mut TestAppContext| {
+        let chars = cx.update(|cx| fixture.read.read(cx).state_json(cx))["text_chars"].clone();
+        chars.as_u64().unwrap()
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.click("read.recent.play.0", cx)
+    })
+    .unwrap();
+    frame(cx, handle);
+    assert_eq!(text(cx), 16, "the earlier text is on the page");
+
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("Pasted.".into()));
+    cx.update_window(handle, |_, window, cx| window.click("read.paste", cx))
+        .unwrap();
+    frame(cx, handle);
+    assert_eq!(text(cx), 7, "the pasted text takes its place");
+}
+
+#[gpui_kit::test]
 fn every_page_says_what_a_drop_does_and_takes_it(cx: &mut TestAppContext) {
     use gpui_kit::{ExternalPaths, FileDropEvent, InputEvent as _, point, px};
 

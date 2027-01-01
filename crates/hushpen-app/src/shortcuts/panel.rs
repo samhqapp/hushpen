@@ -74,6 +74,8 @@ pub struct Look {
     pub help: bool,
     /// The card has little room, as in two columns, so long keys take a second line.
     pub narrow: bool,
+    /// The field stands under the name, in a card too narrow for both.
+    pub stacked: bool,
 }
 
 /// The row of one shortcut with its recorder field, and the reason under it when the last
@@ -317,6 +319,31 @@ fn shortcut_row(
         )
     };
     let id = hook::id("settings", &format!("shortcut.row.{key}"));
+    if look.stacked {
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(space::SM))
+            .child(
+                ui::title(palette)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(row.title),
+            )
+            .child(reset)
+            .child(switch);
+        return ui::row(palette)
+            .flex_col()
+            .items_stretch()
+            .gap(px(space::XS))
+            .py(px(space::SM))
+            .id(id)
+            .test_support()
+            .child(head)
+            .child(ui::announced(field.w_full().child(shown), !usable))
+            .into_any_element();
+    }
     let controls = div()
         .flex()
         .items_center()

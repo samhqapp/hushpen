@@ -8,6 +8,7 @@ mod deck;
 pub mod page;
 pub mod panel;
 mod reader;
+mod recent;
 
 use crate::history::export::{default_directory, shown_path};
 use crate::history::save_dialog;
@@ -38,8 +39,9 @@ use hushpen_speech::{
     MAX_SPEED, MIN_SPEED, SAMPLE_RATE, SpeechEngine, SpeechError, SpeechEvent, TextFormat, Voice,
     prepare, read_text_file, synthesize,
 };
-use hushpen_store::history::{self, Row};
+use hushpen_store::history::{self, Facts, Row};
 use hushpen_store::voices::{Library, VoiceEntry};
+pub use recent::Recent;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -201,6 +203,8 @@ enum ReadEvent {
         file: PathBuf,
         written: bool,
     },
+    /// The sound of an earlier read is in memory, or why it is not.
+    Opened(Box<recent::Opened>),
 }
 
 pub struct Parts {
@@ -250,6 +254,12 @@ pub struct ReadAloud {
     info: Option<String>,
     choosing: bool,
     ticking: bool,
+    /// The name of the file the text came from.
+    name: Option<String>,
+    /// The texts that were read last.
+    recents: Vec<Recent>,
+    /// The one whose sound is on its way from the disk.
+    opening: Option<String>,
     pub(crate) focus: Focus,
 }
 
@@ -286,6 +296,8 @@ pub(crate) struct Focus {
     pub downloads: Vec<FocusHandle>,
     /// The listen button and the row of each voice.
     pub voices: Vec<[FocusHandle; 2]>,
+    /// The play and the save button of each earlier text.
+    pub recents: Vec<[FocusHandle; 2]>,
 }
 
 impl EventEmitter<ReadRequest> for ReadAloud {}
@@ -331,6 +343,7 @@ impl ReadAloud {
             more: tab(cx),
             downloads: VoiceModel::ALL.iter().map(|_| tab(cx)).collect(),
             voices: Vec::new(),
+            recents: (0..recent::MOST).map(|_| [tab(cx), tab(cx)]).collect(),
         };
         let own = Library::new(parts.storage.data.voices_dir()).list();
         let mut me = Self {
@@ -359,8 +372,12 @@ impl ReadAloud {
             info: None,
             choosing: false,
             ticking: false,
+            name: None,
+            recents: Vec::new(),
+            opening: None,
             focus,
         };
+        me.load_recents();
         me.load_voices(cx);
         me
     }
@@ -912,14 +929,15 @@ impl ReadAloud {
         let byte = sentence.map_or(0, |at| pieces.sentences[at].start);
         let mut begin = Begin::playing();
         match pieces.time_of(byte) {
-            Some(ms) if ms > 0 => {
+            // The sound of an archive has another rate than the voices.
+            Some(ms) if ms > 0 && audio.player.samples().0 == SAMPLE_RATE => {
                 let (rate, mut samples) = audio.player.samples();
                 samples.truncate((ms * u64::from(rate) / 1000) as usize);
                 let kept = pieces.cut(&request.text, byte, ms);
                 begin.kept = Some((samples, kept, byte));
             }
-            Some(_) => {}
-            None => begin.jump = Some(byte),
+            Some(0) => {}
+            _ => begin.jump = Some(byte),
         }
         // An export that waits for the old voice gets the whole text in the new one.
         if let Some(path) = self.read.job.as_mut().and_then(|job| job.export_to.take()) {
@@ -942,6 +960,7 @@ impl ReadAloud {
     pub fn set_text(&mut self, text: &str, format: TextFormat, cx: &mut Context<Self>) {
         self.text_format = format;
         self.editing = true;
+        (self.name, self.opening) = (None, None);
         self.read.pause();
         let state = self.text.clone();
         let text = text.to_owned();
@@ -1006,12 +1025,16 @@ impl ReadAloud {
     /// and the others still open.
     pub fn open_text_files(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
         (self.error, self.info) = (None, None);
-        let mut texts = Vec::new();
+        let (mut texts, mut names) = (Vec::new(), Vec::new());
         let mut format = TextFormat::Plain;
         for path in paths {
             match read_text_file(path) {
                 Ok(text) => {
                     texts.push(text);
+                    names.extend(
+                        path.file_name()
+                            .map(|name| name.to_string_lossy().into_owned()),
+                    );
                     if TextFormat::of_path(path) == TextFormat::Markdown {
                         format = TextFormat::Markdown;
                     }
@@ -1024,6 +1047,7 @@ impl ReadAloud {
         }
         if !texts.is_empty() {
             self.set_text(&texts.join("\n\n"), format, cx);
+            self.name = names.pop().filter(|_| names.is_empty());
             hook::record_event("read", "opened");
         }
         cx.notify();
@@ -1293,11 +1317,13 @@ impl ReadAloud {
             // That read went in History when it ended.
             let known = begin.jump.is_some()
                 && self.read.audio.as_ref().is_some_and(|audio| audio.complete);
+            let row = self.read.audio.as_ref().and_then(|audio| audio.row.clone());
             // A failure to start shows in the error line.
             if self.start(request, true, begin, cx).is_ok()
                 && let Some(audio) = &mut self.read.audio
             {
                 audio.in_history = known;
+                audio.row = row.filter(|_| known);
             }
         } else if let Some(job) = &mut self.read.job {
             job.export_to = Some(path);
@@ -1352,6 +1378,8 @@ impl ReadAloud {
     ) -> Result<(), String> {
         self.sample.clear();
         if keep {
+            self.opening = None;
+            self.keep_place();
             self.read.halt();
         } else {
             self.read.pause();
@@ -1424,6 +1452,9 @@ impl ReadAloud {
                 language,
                 mixed,
                 in_history: false,
+                row: None,
+                kept_at: None,
+                name: self.name.clone(),
             }),
             job: Some(Job {
                 id,
@@ -1462,6 +1493,7 @@ impl ReadAloud {
                 cx.background_executor().timer(PLAYING_TICK).await;
                 let going = this.update(cx, |me, cx| {
                     cx.notify();
+                    me.keep_place();
                     me.ticking = me.playing() || me.read.job.is_some();
                     me.ticking
                 });
@@ -1510,6 +1542,7 @@ impl ReadAloud {
             }
             ReadEvent::Exported { path, result } => self.exported(&path, result),
             ReadEvent::Kept { row, file, written } => self.save_read(*row, &file, written, cx),
+            ReadEvent::Opened(opened) => self.opened(*opened, cx),
         }
         cx.notify();
     }
@@ -1529,10 +1562,7 @@ impl ReadAloud {
             } => deck.append(&samples, done, total),
             SpeechEvent::Done => {
                 hook::record_event("read", "spoken");
-                let job = deck.job.take();
-                if let Some(audio) = &mut deck.audio {
-                    audio.complete = true;
-                }
+                let job = deck.finish();
                 if !keep {
                     return;
                 }
@@ -1556,7 +1586,8 @@ impl ReadAloud {
     /// Puts the read in History: the text, the engine, the voice, and the audio while the
     /// retention setting keeps the audio of a finished dictation.
     fn keep_in_history(&mut self, cx: &mut Context<Self>) {
-        let Some(audio) = &self.read.audio else {
+        let place = self.place();
+        let Some(audio) = &mut self.read.audio else {
             return;
         };
         if audio.player.duration_ms() == 0 || audio.in_history {
@@ -1565,6 +1596,7 @@ impl ReadAloud {
         let storage = &self.storage;
         let created_at = history::now_ms();
         let id = history::new_id(u64::try_from(created_at).unwrap_or(0));
+        audio.row = Some(id.clone());
         let keep = crate::controller::retention_of(&storage.settings).keeps("completed");
         let folder = storage.data.audio_dir();
         let file = folder.join(format!("{id}.wav"));
@@ -1581,6 +1613,10 @@ impl ReadAloud {
             insert_outcome: Some("none".to_owned()),
             source_name: Some(audio.voice_name.clone()),
             audio_removed_at: (!keep).then_some(created_at),
+            facts: Some(Facts {
+                read: place,
+                ..Facts::default()
+            }),
             ..Row::default()
         };
         if !keep {
@@ -1619,6 +1655,12 @@ impl ReadAloud {
             return;
         }
         hook::record_event("history", "saved read");
+        // The sound went on while the row was on its way.
+        if let Some(audio) = &mut self.read.audio {
+            audio.kept_at = None;
+        }
+        self.keep_place();
+        self.load_recents();
         cx.emit(ReadRequest::Saved);
     }
 
@@ -1726,6 +1768,7 @@ impl ReadAloud {
             "position_ms": self.timeline().position,
             "total_ms": self.timeline().total,
             "sentence": self.read.sentence(),
+            "recents": self.recents.iter().map(Recent::json).collect::<Vec<_>>(),
             "error": self.error,
             "info": self.info,
         })

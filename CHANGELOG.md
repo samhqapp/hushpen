@@ -14,6 +14,8 @@
   a click on another one reads from there, and a pause keeps the place. Skip 10
   seconds, move the time line, or save the sound as a file. The voices are beside the
   text, and each one has a button to hear it first.
+- **Go on where you stopped.** An empty Talk back lists the last texts it read and how
+  much is left of each. One click goes on from there. They stay in History too.
 - **Drop a file anywhere in the window.** A line says what will happen: audio and
   video become text, and text and Markdown files open in Talk back. Several files go
   one after the other.

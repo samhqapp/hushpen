@@ -555,6 +555,15 @@ impl Shell {
                 history.update(cx, |history, _| history.dismiss_report());
             }
             hook::record_event("view", view.key());
+            // History may have lost a text that was read, or got one from another device.
+            if view == View::TalkBack
+                && let Some(read) = self
+                    .files
+                    .as_ref()
+                    .and_then(|files| files.read(cx).read_aloud().cloned())
+            {
+                read.update(cx, |read, _| read.load_recents());
+            }
             if let Some(storage) = &self.storage
                 && let Err(error) = storage
                     .settings

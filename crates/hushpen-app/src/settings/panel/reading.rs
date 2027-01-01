@@ -29,6 +29,7 @@ pub(crate) fn reading(
     page.look = Look::Short;
     page.wide = true;
     page.most = Some(width);
+    page.stacked = true;
     ui::same_width(page.most, || {
         reading_rows()
             .filter(|row| !ON_THE_PAGE.contains(row))

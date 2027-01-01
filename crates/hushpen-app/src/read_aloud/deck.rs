@@ -42,6 +42,12 @@ pub(super) struct Audio {
     pub mixed: bool,
     /// An earlier read of the same text is in History already.
     pub in_history: bool,
+    /// The History row of this read, where its place is kept.
+    pub row: Option<String>,
+    /// The place that is kept there.
+    pub kept_at: Option<u64>,
+    /// The name of the file the text came from.
+    pub name: Option<String>,
 }
 
 /// How far a read is, in milliseconds.
@@ -165,6 +171,23 @@ impl Deck {
         }
     }
 
+    /// The job ended and all of its sound is here, so the last part is whole too.
+    pub fn finish(&mut self) -> Option<Job> {
+        let job = self.job.take();
+        if let Some(audio) = &mut self.audio {
+            audio.complete = true;
+            audio.pieces.whole = true;
+            let jump = job.as_ref().and_then(|job| job.jump);
+            if let Some(ms) = jump.and_then(|byte| audio.pieces.time_of(byte)) {
+                audio.player.seek_ms(ms);
+                if job.as_ref().is_some_and(|job| job.play) {
+                    audio.player.play();
+                }
+            }
+        }
+        job
+    }
+
     pub fn timeline(&self) -> Timeline {
         self.audio.as_ref().map_or_else(Timeline::default, |audio| {
             let made = audio.player.duration_ms();
@@ -199,6 +222,8 @@ pub(super) struct Pieces {
     parts: Vec<Range<usize>>,
     /// The end of each part that has sound. The last one grows while that part is spoken.
     ends: Vec<u64>,
+    /// Every part has all of its sound, the last one too.
+    whole: bool,
     /// Every sentence of the text, in bytes.
     pub sentences: Vec<Range<usize>>,
 }
@@ -208,6 +233,7 @@ impl Pieces {
         Self {
             parts: chunk_ranges(text),
             ends: Vec::new(),
+            whole: false,
             sentences: sentence_ranges(text),
         }
     }
@@ -227,8 +253,61 @@ impl Pieces {
         Self {
             parts,
             ends,
+            whole: false,
             sentences: self.sentences.clone(),
         }
+    }
+
+    /// The parts of a read that is whole, as History keeps them: see [`Pieces::of_kept`].
+    pub fn kept(&self) -> Vec<(usize, usize, u64)> {
+        let parts = self.parts.iter().zip(&self.ends);
+        parts
+            .map(|(part, end)| (part.start, part.end, *end))
+            .collect()
+    }
+
+    /// The parts of a whole read of `total` milliseconds that was kept. With no parts, or with
+    /// ones that do not fit the text and the sound, every word takes the same time.
+    pub fn of_kept(text: &str, kept: &[(usize, usize, u64)], total: u64) -> Self {
+        let rest = |end: usize| text.get(end..).is_some_and(|rest| rest.trim().is_empty());
+        let fits = kept
+            .last()
+            .is_some_and(|last| last.2.abs_diff(total) < 1_000 && rest(last.1))
+            && kept
+                .iter()
+                .all(|(start, end, _)| start < end && text.get(*start..*end).is_some())
+            && kept
+                .windows(2)
+                .all(|two| two[0].1 <= two[1].0 && two[0].2 <= two[1].2);
+        let (parts, ends) = if fits {
+            kept.iter()
+                .map(|(start, end, ms)| (*start..*end, *ms))
+                .unzip()
+        } else {
+            let parts = chunk_ranges(text);
+            let bytes: usize = parts.iter().map(|part| part.len()).sum();
+            let mut before = 0;
+            let ends = parts
+                .iter()
+                .map(|part| {
+                    before += part.len();
+                    total * before as u64 / bytes.max(1) as u64
+                })
+                .collect();
+            (parts, ends)
+        };
+        Self {
+            parts,
+            ends,
+            whole: true,
+            sentences: sentence_ranges(text),
+        }
+    }
+
+    /// Where the sentence that sounds at `ms` starts.
+    pub fn sentence_start(&self, ms: u64, speed: f32) -> usize {
+        self.sentence_of(self.byte_at(ms, speed))
+            .map_or(0, |at| self.sentences[at].start)
     }
 
     /// The parts that have sound.
@@ -258,7 +337,7 @@ impl Pieces {
     /// its text usually takes.
     fn end_of(&self, part: usize, speed: f32) -> u64 {
         let end = self.ends[part];
-        if part + 1 < self.ends.len() || self.ends.len() == self.parts.len() {
+        if part + 1 < self.ends.len() || self.whole {
             return end;
         }
         let usual = self.parts[part].len() as f64 * self.pace(speed);
@@ -300,8 +379,7 @@ impl Pieces {
     /// When the word at `byte` sounds, or `None` while that part is not whole.
     pub fn time_of(&self, byte: usize) -> Option<u64> {
         let part = self.parts.iter().position(|part| byte < part.end)?;
-        let whole = part + 1 < self.ends.len() || self.ends.len() == self.parts.len();
-        if !whole {
+        if part + 1 >= self.ends.len() && !self.whole {
             return None;
         }
         let (start, end) = (self.start_of(part), self.ends[part]);
@@ -331,6 +409,7 @@ mod tests {
             ms += pieces.parts[part].len() as u64 * 10;
             pieces.made(part + 1, ms);
         }
+        pieces.whole = parts >= pieces.parts.len();
         pieces
     }
 
@@ -371,6 +450,25 @@ mod tests {
         assert_eq!(pieces.ends, [400]);
         pieces.made(2, 500);
         assert_eq!(pieces.ends, [400, 500]);
+    }
+
+    #[test]
+    fn a_kept_read_knows_its_words_again() {
+        let pieces = spoken(usize::MAX);
+        let total = *pieces.ends.last().unwrap();
+        let again = Pieces::of_kept(TEXT, &pieces.kept(), total);
+        assert_eq!(again.parts, pieces.parts);
+        assert_eq!(again.ends, pieces.ends);
+        // Parts of another text, or none, give way to an even pace.
+        for wrong in [
+            vec![],
+            vec![(0, TEXT.len() + 5, total)],
+            vec![(0, 4, total / 2)],
+        ] {
+            let even = Pieces::of_kept(TEXT, &wrong, total);
+            assert_eq!(even.ends.last(), Some(&total));
+            assert_eq!(even.parts.last().unwrap().end, TEXT.len());
+        }
     }
 
     #[test]

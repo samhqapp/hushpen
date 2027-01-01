@@ -73,6 +73,8 @@ pub(super) struct Page {
     wide: bool,
     /// How wide a pop-up button may be, where a row has less room than a page.
     most: Option<f32>,
+    /// The field of a shortcut stands under its name, in a card too narrow for both.
+    stacked: bool,
 }
 
 /// A change a control makes to the view.
@@ -102,6 +104,7 @@ impl Page {
             look: Look::Full,
             wide: false,
             most: None,
+            stacked: false,
         }
     }
 

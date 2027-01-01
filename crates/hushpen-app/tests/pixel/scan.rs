@@ -91,6 +91,8 @@ fn color_owners(nodes: &[Node]) -> Vec<(String, Rect)> {
             || node.id.starts_with("drop.")
             // The sentence that is read aloud has a soft accent behind it.
             || node.id.starts_with("read.paragraph.")
+            // How far an earlier text was heard is filled in the accent, like the time line.
+            || node.id.starts_with("read.recent.heard.")
             // The Home words-per-day map shades each day in the accent.
             || node.id == "home.map"
             // A running Transcribe file draws its progress ring in the accent.
@@ -363,6 +365,15 @@ fn reason(line: Line, nodes: &[Node]) -> Option<&'static str> {
         {
             return Some("the page under the scrim of a sheet");
         }
+    }
+    let player = visible().find(|node| node.id == "read.player");
+    if let Some(rect) = player.map(|node| node.rect)
+        && line.horizontal
+        && (line.at - rect.y).abs() <= 1.0 + TOLERANCE
+        && line.from >= rect.x - TOLERANCE
+        && line.to <= rect.right() + TOLERANCE
+    {
+        return Some("the line over the player, from edge to edge of its card");
     }
     for group in visible().filter(|node| node.is("Group")) {
         let rect = group.rect;

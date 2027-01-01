@@ -19,7 +19,7 @@ use crate::fbank::{BINS, Fbank};
 use crate::kernels::{
     Linear, Packed, Quant, QuantF, Weight, exp, gemm_attn_qk, gemm_attn_wv, ln, sigmoid, tanh,
 };
-use crate::pool::{copy, give, zeros};
+use crate::pool::{any, copy, give, zeros};
 
 // ---------------------------------------------------------------------------------------------- weights
 
@@ -710,7 +710,7 @@ impl AttnWeights {
         let y = self.in_proj.apply(x, t);
         let w = y.len() / t;
         let qdim = h * qd;
-        let mut k = zeros(t * qdim);
+        let mut k = any(t * qdim);
         for i in 0..t {
             k[i * qdim..(i + 1) * qdim].copy_from_slice(&y[i * w + qdim..i * w + 2 * qdim]);
         }
@@ -719,10 +719,10 @@ impl AttnWeights {
         // projected encodings of relative positions -(left + t - 1) ..= t - 1
         let np = left + 2 * t - 1;
         let p = self.pos.apply(pe, np);
-        let mut out = zeros(h * t * tk);
+        let mut out = any(h * t * tk);
         // heads: one task each
         crate::par::chunks_mut(&mut out, t * tk, h * t * tk * (qd + pd), |hh, out| {
-            let (mut qh, mut pt) = (zeros(t * qd), zeros(pd * np));
+            let (mut qh, mut pt) = (any(t * qd), any(pd * np));
             // content scores: Q_h (t x qd) K_h^T, as one product
             for i in 0..t {
                 qh[i * qd..(i + 1) * qd]
@@ -838,7 +838,7 @@ fn transpose(x: &[f32], rows: usize, cols: usize) -> Vec<f32> {
 /// out (t x heads*d): per head, weights (t x tk) times values (tk x heads*d, head slice).
 fn weighted(wts: &[f32], heads: usize, t: usize, tk: usize, v: &[f32], d: usize) -> Vec<f32> {
     let vd = v.len() / tk;
-    let mut out = zeros(t * heads * d);
+    let mut out = any(t * heads * d);
     // heads: one task each
     let per_head = crate::par::map(heads, heads * t * tk * d, |hh| {
         gemm_attn_wv(
@@ -907,7 +907,7 @@ impl NonlinAttn {
     ) {
         let hid = self.hid;
         let z = self.inp.apply(x, t);
-        let mut xs = zeros(t * hid);
+        let mut xs = any(t * hid);
         crate::par::chunks_mut(&mut xs, 64 * hid, t * hid * 16, |b, o| {
             crate::kernels::vector(
                 #[inline(always)]
@@ -956,7 +956,7 @@ impl Conv {
         let (d, k) = (self.dim, self.kernel);
         let lp = k / 2;
         // input projection and gate, row blocks: one task each
-        let mut g = zeros(t * d);
+        let mut g = any(t * d);
         let rb = crate::par::block_rows(t, RB);
         crate::par::chunks_mut(&mut g, rb * d, 2 * t * d * d, |b, o| {
             let r = o.len() / d;
@@ -974,11 +974,14 @@ impl Conv {
             give(z);
         });
         // causal part over (left pad or cache) + this input
-        let mut pad = match &cache {
-            Some(c) => copy(c),
-            None => zeros(lp * d),
-        };
-        pad.extend_from_slice(&g);
+        // Take a buffer for the whole convolution instead of growing a
+        // short prefix into a fresh mapping in every layer.
+        let mut pad = any(lp * d + g.len());
+        match &cache {
+            Some(c) => pad[..lp * d].copy_from_slice(c),
+            None => pad[..lp * d].fill(0.0),
+        }
+        pad[lp * d..].copy_from_slice(&g);
         if let Some(c) = cache {
             *c = pad[pad.len() - lp * d..].to_vec();
         }

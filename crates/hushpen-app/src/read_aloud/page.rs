@@ -2,7 +2,7 @@
 //! Each side scrolls by itself.
 
 use super::panel::{model_pop_up, notice_rows, own_voices_row, speed_row, unavailable_row};
-use super::{ReadAloud, SKIP_MS, reader};
+use super::{ReadAloud, Recent, SKIP_MS, reader};
 use crate::assets::pill;
 use crate::history::playback::clock;
 use crate::hook;
@@ -29,6 +29,7 @@ use hushpen_core::kokoro::VOICES;
 use hushpen_core::kokoro::search::by_grade;
 use hushpen_core::phonon;
 use hushpen_core::shortcut::Slot;
+use std::rc::Rc;
 
 const SCOPE: &str = "read";
 /// The voice card, and the narrower one of a small window.
@@ -45,10 +46,16 @@ const VOICE_ROW: f32 = 44.0;
 const LISTEN: f32 = 28.0;
 const PLAY: f32 = 38.0;
 const SKIP_ICON: f32 = 22.0;
-/// The room of a time such as `2:34`, and of a longer one such as `12:34`, so the time line does
-/// not move with the numbers.
-const TIME: f32 = 30.0;
-const LONG_TIME: f32 = 40.0;
+/// An earlier text in "Go on where you stopped": its row, its play button, and its line.
+const RECENT_ROW: f32 = 52.0;
+const RECENT_PLAY: f32 = 28.0;
+const RECENT_LINE: f32 = 90.0;
+const RECENT_LINE_SMALL: f32 = 56.0;
+/// The height of the window under everything but the earlier texts, so a low window lists fewer.
+const OVER_RECENTS: f32 = 440.0;
+/// The room of a time such as `12:34`, so the time line does not move with the numbers, and of the
+/// wave of the wait in place of the first one.
+const TIME: f32 = 42.0;
 
 fn id(name: &str) -> SharedString {
     hook::id(SCOPE, name)
@@ -59,9 +66,14 @@ fn act<T>(
     read: &Entity<ReadAloud>,
     change: impl Fn(&mut ReadAloud, &mut gpui_kit::Context<ReadAloud>) -> T + 'static,
 ) -> impl Fn(&mut Window, &mut App) + 'static {
-    let read = read.clone();
+    let (read, change) = (read.clone(), Rc::new(change));
     move |_, cx| {
-        read.update(cx, |read, cx| change(read, cx));
+        let (read, change) = (read.clone(), Rc::clone(&change));
+        // The press runs inside the window's own update, which the text area needs to take a
+        // pasted or an earlier text.
+        cx.defer(move |cx| {
+            read.update(cx, |read, cx| change(read, cx));
+        });
     }
 }
 
@@ -222,7 +234,19 @@ fn text_card(
     let text = if read.read(cx).shows_read() {
         reader::render(read, window, cx)
     } else {
-        text_field(palette, read, shortcuts, cx)
+        let room = f32::from(window.viewport_size().height) - OVER_RECENTS;
+        text_field(
+            palette,
+            read,
+            shortcuts,
+            if width < ROOM_FOR_ONE_LINE {
+                RECENT_LINE_SMALL
+            } else {
+                RECENT_LINE
+            },
+            (room / RECENT_ROW).max(0.0) as usize,
+            cx,
+        )
     };
     let mut card = ui::group_frame(id("text.card"), palette)
         .h_full()
@@ -241,12 +265,14 @@ fn text_card(
     .into_any_element()
 }
 
-/// The field of the text. While it is empty, the ways to fill it stand in its middle, and a click
-/// beside them still puts the caret in the field.
+/// The field of the text. While it is empty, the ways to fill it stand in its middle with up to
+/// `most` earlier texts under them, and a click beside them still puts the caret in the field.
 fn text_field(
     palette: Palette,
     read: &Entity<ReadAloud>,
     shortcuts: Option<&Entity<Shortcuts>>,
+    bar: f32,
+    most: usize,
     cx: &App,
 ) -> AnyElement {
     let me = read.read(cx);
@@ -267,9 +293,10 @@ fn text_field(
                 .text_center()
                 .child(text)
         };
-        div()
-            .absolute()
-            .inset_0()
+        let ways = div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .flex()
             .flex_col()
             .items_center()
@@ -298,14 +325,24 @@ fn text_field(
                     .child(paste_button(palette, read, me))
                     .child(open_button(palette, read, me)),
             )
-            .children(keys.map(line))
+            .children(keys.map(line));
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .child(ways)
+            .children(recents(palette, read, me, bar, most))
     });
     div()
         .id(id("text"))
         .test_support()
         .relative()
         .size_full()
-        .p(px(space::SM))
+        .py(px(space::SM))
+        // The text area adds 10 px at both sides and 10 px more at the right, so the words stay
+        // where the read draws them.
+        .pl(px(space::SM + space::XXS))
         .child(
             Textarea::new(&me.text)
                 .aria_label("Text to read aloud")
@@ -318,6 +355,141 @@ fn text_field(
         .into_any_element()
 }
 
+/// "Go on where you stopped": the texts that were read last.
+fn recents(
+    palette: Palette,
+    read: &Entity<ReadAloud>,
+    me: &ReadAloud,
+    bar: f32,
+    most: usize,
+) -> Option<AnyElement> {
+    let shown: Vec<_> = me.recents().iter().take(most).collect();
+    if shown.is_empty() || me.needs_model() {
+        return None;
+    }
+    let mut list = div()
+        .id(id("recents"))
+        .test_support()
+        .occlude()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w_full()
+        .pb(px(space::SM))
+        .child(div().pb(px(space::SM)).child(ui::heading(
+            palette,
+            id("recents.heading"),
+            "Go on where you stopped",
+        )));
+    for (at, recent) in shown.into_iter().enumerate() {
+        list = list
+            .child(ui::line(palette))
+            .child(recent_row(palette, read, me, bar, at, recent));
+    }
+    Some(list.into_any_element())
+}
+
+fn recent_row(
+    palette: Palette,
+    read: &Entity<ReadAloud>,
+    me: &ReadAloud,
+    bar: f32,
+    at: usize,
+    recent: &Recent,
+) -> AnyElement {
+    let [play_focus, save_focus] = &me.focus.recents[at];
+    let (row, play) = (
+        hook::indexed(SCOPE, "recent.row", at),
+        hook::indexed(SCOPE, "recent.play", at),
+    );
+    let go_on = || {
+        let id = recent.id.clone();
+        act(read, move |read, cx| read.go_on_with(&id, cx))
+    };
+    let (press, press_row) = (go_on(), go_on());
+    let pressed = theme::faded(palette.accent, 0.7);
+    let button = div()
+        .id(play.clone())
+        .test_support()
+        .role(Role::Button)
+        .aria_label(format!("Play {}", recent.title))
+        .relative()
+        .track_focus(play_focus)
+        .focus_visible(move |style| style.bg(pressed))
+        .active(move |style| style.bg(pressed))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(RECENT_PLAY))
+        .rounded(px(radius::FULL))
+        .bg(palette.accent)
+        .child(ui::hover_fill(&play, palette.hover(), radius::FULL))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            press(window, cx)
+        })
+        .child(
+            svg()
+                .path(pill::PLAY)
+                .size(px(size::QUIET_ICON))
+                .text_color(palette.on_accent),
+        );
+    // The place of a button that is not there stays, so the lines end at one edge.
+    let save = div()
+        .flex_none()
+        .size(px(size::BUTTON_HEIGHT))
+        .children(recent.has_audio.then(|| {
+            let id = recent.id.clone();
+            ui::icon_button_enabled(
+                palette,
+                hook::indexed(SCOPE, "recent.save", at),
+                IconName::Download,
+                format!("Save the audio of {}", recent.title),
+                "Save Audio",
+                save_focus,
+                !me.choosing(),
+                act(read, move |read, cx| read.save_recent(&id, cx)),
+            )
+        }));
+    div()
+        .id(row)
+        .test_support()
+        .flex()
+        .items_center()
+        .gap(px(space::MD))
+        .w_full()
+        .h(px(RECENT_ROW))
+        .flex_none()
+        .px(px(size::ROW_PADDING))
+        .cursor_pointer()
+        .on_click(move |_, window, cx| press_row(window, cx))
+        .child(button)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(ui::title(palette).child(recent.title.clone()))
+                .child(
+                    ui::secondary(palette)
+                        .truncate()
+                        .child(recent.detail.clone()),
+                ),
+        )
+        .child(
+            div()
+                .id(hook::indexed(SCOPE, "recent.heard", at))
+                .test_support()
+                .flex_none()
+                .w(px(bar))
+                .child(ui::track_in(palette, recent.heard, palette.accent)),
+        )
+        .child(save)
+        .into_any_element()
+}
+
 /// Back, play, forward, the time line, and Save Audio.
 fn player(palette: Palette, read: &Entity<ReadAloud>, width: f32, cx: &App) -> AnyElement {
     let me = read.read(cx);
@@ -326,11 +498,6 @@ fn player(palette: Palette, read: &Entity<ReadAloud>, width: f32, cx: &App) -> A
     let can_speak = me.unavailable().is_none() && has_text(me, cx);
     let can_move = time.made > 0;
     let one_line = width >= ROOM_FOR_ONE_LINE;
-    let room = if time.total < 10 * 60_000 {
-        TIME
-    } else {
-        LONG_TIME
-    };
     let clock_of = |name: &str, ms: u64| {
         let text = clock(ms);
         ui::value(palette)
@@ -338,18 +505,21 @@ fn player(palette: Palette, read: &Entity<ReadAloud>, width: f32, cx: &App) -> A
             .test_support()
             .aria_label(text.clone())
             .flex_none()
-            .min_w(px(room))
+            .min_w(px(TIME))
             .child(text)
     };
     let total = time.total.max(1);
     let elapsed = if soon {
         div()
             .flex_none()
-            .w(px(room))
+            .w(px(TIME))
             .child(ui::waiting(palette, id("starting")))
             .into_any_element()
     } else {
-        clock_of("time", time.position).into_any_element()
+        // Both times stand close to the line between them.
+        clock_of("time", time.position)
+            .text_right()
+            .into_any_element()
     };
     let way = div()
         .flex()
@@ -375,7 +545,7 @@ fn player(palette: Palette, read: &Entity<ReadAloud>, width: f32, cx: &App) -> A
                 }
             },
         ))
-        .child(clock_of("total", time.total).text_right());
+        .child(clock_of("total", time.total));
     let buttons = div()
         .flex()
         .flex_none()
