@@ -162,7 +162,7 @@ class MainActivity : ComponentActivity() {
             nav.open(Tab.Settings, asked)
             pending = null
         }
-        AppFrame(Tab.entries.map { TabItem(it.root.title, it.icon, it.line, it == tab) { nav.choose(it) } }, tabBar = !screen.hidesTabs) {
+        AppFrame(Tab.entries.map { TabItem(it.root.title, it.icon, it == tab) { nav.choose(it) } }, tabBar = !screen.hidesTabs) {
             val split = LocalRoom.current == Room.Split
             val list: (@Composable () -> Unit)? = when {
                 !split -> null
@@ -248,7 +248,8 @@ class MainActivity : ComponentActivity() {
                         composable(route(tab, screen, if (screen.hasId) "{id}" else null)) { entry ->
                             Moving {
                                 val frame = LocalPageFrame.current
-                                CompositionLocalProvider(LocalPageFrame provides if (screen.hidesTabs) frame.copy(bottom = 0.dp) else frame) {
+                                // Beside a list the tabs stay.
+                                CompositionLocalProvider(LocalPageFrame provides if (screen.hidesTabs && LocalRoom.current != Room.Split) frame.copy(bottom = 0.dp) else frame) {
                                     Page(nav, actions, tab, screen, entry.arguments?.getString("id"))
                                 }
                             }
