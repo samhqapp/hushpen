@@ -29,7 +29,11 @@ fn open(dir: &Path) -> rusqlite::Result<Connection> {
 }
 
 fn prune(db: &Connection, now: u64) -> rusqlite::Result<()> {
-    db.execute("DELETE FROM requests WHERE time < ?1 OR rowid <= (SELECT rowid FROM requests ORDER BY rowid DESC LIMIT 1 OFFSET ?2)",params![now.saturating_sub(WEEK),CAP])?;
+    db.execute(
+        "DELETE FROM requests WHERE time < ?1 OR rowid <=
+         (SELECT rowid FROM requests ORDER BY rowid DESC LIMIT 1 OFFSET ?2)",
+        params![now.saturating_sub(WEEK) as i64, CAP as i64],
+    )?;
     Ok(())
 }
 
@@ -45,7 +49,13 @@ pub fn record(dir: &Path, row: &Recent) -> rusqlite::Result<()> {
     let tx = db.transaction()?;
     tx.execute(
         "INSERT INTO requests VALUES (?1,?2,?3,?4,?5)",
-        params![row.agent, row.part, row.unix_ms, row.ms, row.code],
+        params![
+            row.agent,
+            row.part,
+            row.unix_ms as i64,
+            row.ms as i64,
+            row.code
+        ],
     )?;
     prune(&tx, row.unix_ms)?;
     tx.commit()
@@ -58,7 +68,11 @@ pub fn page(dir: &Path, now: u64, offset: usize, limit: usize) -> rusqlite::Resu
     let db = open(dir)?;
     let mut stmt=db.prepare("SELECT agent, part, time, elapsed, code FROM requests WHERE time >= ?1 ORDER BY rowid DESC LIMIT ?2 OFFSET ?3")?;
     stmt.query_map(
-        params![now.saturating_sub(WEEK), limit.min(100), offset],
+        params![
+            now.saturating_sub(WEEK) as i64,
+            limit.min(100) as i64,
+            offset as i64
+        ],
         |r| {
             let part: String = r.get(1)?;
             let code: u16 = r.get(4)?;
@@ -76,8 +90,8 @@ pub fn page(dir: &Path, now: u64, offset: usize, limit: usize) -> rusqlite::Resu
                 .into_iter()
                 .find(|p| *p == part)
                 .unwrap_or("unknown"),
-                unix_ms: r.get(2)?,
-                ms: r.get(3)?,
+                unix_ms: r.get::<_, i64>(2)?.max(0) as u64,
+                ms: r.get::<_, i64>(3)?.max(0) as u64,
                 code,
                 done: code == 200,
             })
