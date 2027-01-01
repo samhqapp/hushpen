@@ -42,16 +42,14 @@ internal fun dictationSections(model: SettingsViewModel, onLanguage: (() -> Unit
         section("Dictation") {
             if (onLanguage != null) link("Language", languageName(dictation.language, languages), words = "speech", onClick = onLanguage)
             menu("Microphone Button", MicMode.entries, keys.micMode, ::micLabel, micDetail(keys.micMode), "voice key") { mode -> update { it.copy(micMode = mode) } }
-            toggle("Live Text", keys.livePreview && !remote, if (remote) "Off while a computer or a server does speech" else "Shows words as you speak", enabled = !remote) { on -> update { it.copy(livePreview = on) } }
             toggle("Dictation Sounds", keys.cue, "A tone at the start and the end", "listening") { on -> update { it.copy(cue = on) } }
+            toggle("Live Text", keys.livePreview && !remote, if (remote) "Off while a computer or a server does speech" else "Shows words as you speak", enabled = !remote) { on -> update { it.copy(livePreview = on) } }
             toggle("Start Dictating When the Keyboard Opens", keys.autoStart, "Listens as soon as you tap a text field", "auto start with") { on -> update { it.copy(autoStart = on) } }
         }
-        section("Recording") {
-            toggle("Space After Dictation", keys.trailingSpace) { on -> update { it.copy(trailingSpace = on) } }
+        section("Recording", "A loaded model starts transcribing immediately. It uses memory while the keyboard is closed.") {
             toggle("Pause Other Audio", keys.muteOthers, "Pauses music while you dictate", "videos") { on -> update { it.copy(muteOthers = on) } }
+            toggle("Space After Dictation", keys.trailingSpace) { on -> update { it.copy(trailingSpace = on) } }
             menu("Longest Recording", KeyboardPrefs.MaxMinuteChoices, keys.maxMinutes, { "$it Minutes" }) { minutes -> update { it.copy(maxMinutes = minutes) } }
-        }
-        section("Speech Model", "A loaded model starts transcribing immediately. It uses memory while the keyboard is closed.") {
             menu("Keep Speech Model Loaded", KeyboardPrefs.WarmChoices, keys.warmMinutes, ::warmLabel, "For this long after the keyboard closes", "keep ready warm memory") { minutes -> update { it.copy(warmMinutes = minutes) } }
         }
         section("Microphone", "The test records four short clips on this $device, compares the voice with the background noise, then deletes them. It sets the microphone options under Advanced.") {

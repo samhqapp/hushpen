@@ -61,7 +61,7 @@ fun SettingsScreen(model: SettingsViewModel, onboarding: OnboardingViewModel, ac
     }
 
     // At the top until both work. After that there is nothing to do here, so it goes down the page.
-    fun SectionsScope.setupRows() = section("Setup") {
+    fun SectionsScope.setupRows(header: String) = section(header) {
         permission("Microphone", R.drawable.f7_mic, if (setup.microphoneGranted) "Allowed" else "Allow", setup.microphoneGranted, actions.allowMicrophone)
         permission(
             "Hushpen Keyboard", R.drawable.f7_keyboard, if (!setup.keyboardEnabled) "Turn On" else if (!setup.keyboardSelected) "Switch" else "On",
@@ -71,12 +71,20 @@ fun SettingsScreen(model: SettingsViewModel, onboarding: OnboardingViewModel, ac
 
     val page = sections {
         val works = setup.microphoneGranted && keyboardReady
-        if (!works) setupRows()
+        if (!works) setupRows("Finish Setup")
         section {
             link("Language", languageName(dictation.language, languages), words = "speech dictation", icon = R.drawable.ms_translate, open = open == Screen.Language) { onOpen(Screen.Language) }
             link("Models", current, words = "speech text cleanup download", icon = R.drawable.f7_cube_box, open = open == Screen.Models) { onOpen(Screen.Models) }
             link("Keyboard Settings", icon = R.drawable.f7_gear_alt, open = open == Screen.Keyboard) { onOpen(Screen.Keyboard) }
             link("Dictation", words = "microphone", icon = R.drawable.f7_waveform, open = open == Screen.Dictation) { onOpen(Screen.Dictation) }
+            link("Read Aloud", words = "voices speed speak models", icon = R.drawable.f7_speaker_2, open = open == Screen.ReadAloud) { onOpen(Screen.ReadAloud) }
+        }
+        section("History and Storage", "History stays on this $device and is never sent anywhere. Typing speed is the words you type in a minute. Stats uses it to work out the time dictation saved you.") {
+            menu("Keep History", HistoryPrefs.KeepChoices, history.keepDays, ::keepLabel, icon = R.drawable.f7_clock) { days ->
+                if (days != 0 && (history.keepDays == 0 || days < history.keepDays)) shorter = days else model.updateHistory { it.copy(keepDays = days) }
+            }
+            link("Storage", if (storage > 0) sizeLabel(storage.toULong()) else null, words = "space cache audio delete models", icon = R.drawable.f7_tray, open = open == Screen.Storage) { onOpen(Screen.Storage) }
+            stepper("Typing Speed", HistoryPrefs.SpeedChoices, history.typingSpeed, { "$it" }, "stats words a minute time saved", R.drawable.f7_timer) { speed -> model.updateHistory { it.copy(typingSpeed = speed) } }
         }
         section("Cleanup", "The rules run on this $device without AI. AI Cleanup follows the chosen preset.") {
             toggle("AI Cleanup", cleanup, cleanupNote, icon = R.drawable.f7_text_badge_checkmark) { model.setCleanup(it) }
@@ -89,19 +97,7 @@ fun SettingsScreen(model: SettingsViewModel, onboarding: OnboardingViewModel, ac
                 "comma new line", R.drawable.f7_quote_bubble, enabled = dictation.rules,
             ) { on -> model.updateDictation { it.copy(spokenPunctuation = on) } }
         }
-        section {
-            link("Read Aloud", words = "voices speed speak models", icon = R.drawable.f7_speaker_2, open = open == Screen.ReadAloud) { onOpen(Screen.ReadAloud) }
-        }
-        section("History", "History stays on this $device and is never sent anywhere.") {
-            menu("Keep History", HistoryPrefs.KeepChoices, history.keepDays, ::keepLabel, icon = R.drawable.f7_clock) { days ->
-                if (days != 0 && (history.keepDays == 0 || days < history.keepDays)) shorter = days else model.updateHistory { it.copy(keepDays = days) }
-            }
-            link("Storage", if (storage > 0) sizeLabel(storage.toULong()) else null, words = "space cache audio delete models", icon = R.drawable.f7_tray, open = open == Screen.Storage) { onOpen(Screen.Storage) }
-        }
-        section("Stats", "Your typing speed in words per minute. Stats uses it to work out the time dictation saved you.") {
-            stepper("Typing Speed", HistoryPrefs.SpeedChoices, history.typingSpeed, { "$it" }, "words a minute time saved", R.drawable.f7_timer) { speed -> model.updateHistory { it.copy(typingSpeed = speed) } }
-        }
-        if (works) setupRows()
+        if (works) setupRows("Setup")
         section("About", "Hushpen is licensed under AGPL-3.0-or-later.") {
             link("Open-Source Licenses", icon = R.drawable.f7_doc_text, onClick = onLicenses)
             link("Privacy Policy", words = "data", icon = R.drawable.f7_checkmark_shield) { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, PRIVACY.toUri())) } }
