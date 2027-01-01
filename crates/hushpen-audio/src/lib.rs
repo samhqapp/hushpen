@@ -25,5 +25,5 @@ pub use devices::{Connection, DEFAULT_ID, InputDevice, Selection, list_inputs, r
 pub use enhance::Enhance;
 pub use error::CaptureError;
 pub use feed::{FeedInfo, Feeder};
-pub use playback::{PlaybackError, Player, write_wav};
+pub use playback::{PlaybackError, Player, read_samples, write_wav};
 pub use session::{RecoveredSession, Sweep, recover_orphans};

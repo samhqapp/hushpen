@@ -66,6 +66,31 @@ pub struct Facts {
     pub load_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub microphone: Option<MicKind>,
+    /// How far a read aloud was heard.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read: Option<ReadPlace>,
+}
+
+/// Where a read aloud stopped, and what it takes to go on from there. It is part of the facts of
+/// its row, so it goes away with the row.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReadPlace {
+    pub at_ms: u64,
+    /// The length of the read, an estimate while its sound is still being made.
+    pub total_ms: u64,
+    /// The name of the file the text came from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The id of the voice, or nothing when more than one voice read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
+    /// The speed in percent.
+    pub speed: u16,
+    /// The parts of the text that were spoken one by one: where each starts and ends, in bytes,
+    /// and when its sound ends.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<(usize, usize, u64)>,
 }
 
 impl Facts {
@@ -576,6 +601,36 @@ pub fn newest(db: &Database) -> Result<Option<Row>> {
             row_of,
         )
         .optional()?)
+}
+
+/// The newest texts that were read aloud, up to `limit`, newest first.
+pub fn reads(db: &Database, limit: usize) -> Result<Vec<Row>> {
+    let sql = format!(
+        "SELECT {COLUMNS} FROM transcript WHERE kind = 'read' AND status = 'completed'
+         ORDER BY created_at DESC, id DESC LIMIT ?1"
+    );
+    let mut statement = db.connection().prepare_cached(&sql)?;
+    let rows = statement
+        .query_map([limit as i64], row_of)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Keeps how far the read aloud `id` was heard. A row that is gone stays gone.
+pub fn keep_read_place(db: &Database, id: &str, place: &ReadPlace) -> Result<()> {
+    ensure_writable(db)?;
+    let Some(row) = get(db, id)? else {
+        return Ok(());
+    };
+    let facts = Facts {
+        read: Some(place.clone()),
+        ..row.facts.unwrap_or_default()
+    };
+    db.connection().execute(
+        "UPDATE transcript SET facts = ?2 WHERE id = ?1",
+        params![id, Facts::json(Some(&facts))],
+    )?;
+    Ok(())
 }
 
 /// Read a bounded projection on a background thread, without opening a writer

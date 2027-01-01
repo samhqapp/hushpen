@@ -5,7 +5,7 @@ use crate::controller::Phase;
 use crate::devices::Devices;
 use crate::dictation::{self, Dictation};
 use crate::dictionary::{self, Dictionary};
-use crate::files::{self, DROP_GROUP, Files};
+use crate::files::{self, Files};
 use crate::flow_bar::FlowBar;
 use crate::history::{self, History, HistoryRequest};
 use crate::home::{self, Home, HomeRequest};
@@ -16,7 +16,7 @@ use crate::models::{self, Models};
 use crate::motion;
 use crate::notes::{self, Notes};
 use crate::onboarding::{self, Onboarding};
-use crate::read_aloud::{ReadAloud, ReadRequest};
+use crate::read_aloud::{self, ReadAloud, ReadRequest};
 use crate::settings::{self, Settings};
 use crate::shortcuts::Shortcuts;
 use crate::storage::Storage;
@@ -28,12 +28,13 @@ use crate::voices::VoiceLibrary;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, ExternalPaths, FocusHandle,
-    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    ParentElement, Point, Render, Role, ScrollHandle, StatefulInteractiveElement, Styled, Window,
-    div, px, svg,
+    AnyElement, App, AppContext as _, ClickEvent, Context, DragMoveEvent, Entity, ExternalPaths,
+    FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, ParentElement, Point, Render, Role, ScrollHandle, StatefulInteractiveElement,
+    Styled, Window, div, px, svg,
 };
 use serde_json::json;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 /// The view the window showed last, so the next start opens on it.
@@ -45,7 +46,7 @@ pub struct Shell {
     /// focused element, so without it the first Tab would reach no handler.
     shell_focus: FocusHandle,
     nav_focus: Vec<FocusHandle>,
-    /// The Home | Transcribe | Read aloud tabs of the title bar.
+    /// The Home | Transcribe tabs of the title bar.
     tab_focus: FocusHandle,
     home: Option<Entity<Home>>,
     mic: Option<Entity<Mic>>,
@@ -76,6 +77,8 @@ pub struct Shell {
     /// rows near the screen and to see when its end shows.
     content_scroll: ScrollHandle,
     edge_pull: motion::EdgePull,
+    /// The files that are dragged over the window.
+    dragged: Vec<PathBuf>,
     /// The palette of the last frame, for the test hook and for tests.
     rendered: theme::Appearance,
     /// Where the picked view is saved. Without it nothing is saved.
@@ -113,6 +116,7 @@ impl Shell {
             onboarding_shown: false,
             content_scroll: ScrollHandle::new(),
             edge_pull: motion::EdgePull::default(),
+            dragged: Vec::new(),
             rendered: theme::Appearance::Dark,
             storage: None,
         };
@@ -269,19 +273,17 @@ impl Shell {
         cx.notify();
     }
 
-    /// A tab of the title bar on Home: `home`, or a mode of the Manual view.
+    /// A tab of the title bar on Home: `home` or `transcribe`.
     pub fn open_tab(&mut self, key: &str, cx: &mut Context<Self>) {
-        match (files::Mode::from_key(key), self.files.clone()) {
-            (Some(mode), Some(files)) => {
-                // A refusal is a settings file that cannot be written; the tab still opens.
-                let _ = files.update(cx, |files, cx| files.set_mode(mode, cx));
-                self.select(View::Manual, cx);
-            }
-            _ => self.select(View::Home, cx),
-        }
+        let view = if key == "transcribe" {
+            View::Manual
+        } else {
+            View::Home
+        };
+        self.select(view, cx);
     }
 
-    /// Shows the Manual view and repaints when it changes. Show in History opens History on its
+    /// Shows the Manual view and Talk back, and repaints when they change. Show in History opens History on its
     /// row; Download in Models opens Models.
     pub fn attach_files(&mut self, files: Entity<Files>, cx: &mut Context<Self>) {
         cx.observe(&files, |_, _, cx| cx.notify()).detach();
@@ -309,7 +311,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// Shows the voices the user made over Read aloud, in the Manual view and in Settings.
+    /// Shows the voices the user made over Talk back and over Settings.
     pub fn attach_voices(&mut self, voices: Entity<VoiceLibrary>, cx: &mut Context<Self>) {
         cx.observe(&voices, |_, _, cx| cx.notify()).detach();
         self.voices = Some(voices);
@@ -324,7 +326,7 @@ impl Shell {
         }
     }
 
-    /// Read aloud of the Manual view, when the window gave it a text area.
+    /// Talk back, when the window gave it a text area.
     fn read_aloud(&self, cx: &App) -> Option<Entity<ReadAloud>> {
         self.files.as_ref()?.read(cx).read_aloud().cloned()
     }
@@ -348,28 +350,98 @@ impl Shell {
         }
     }
 
-    /// Read aloud again in History: the text goes in Read aloud and plays there.
+    /// Read aloud again in History: the text goes in Talk back and plays there.
     fn read_again(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(files) = self.files.clone() else {
             return;
         };
-        self.select(View::Manual, cx);
+        self.select(View::TalkBack, cx);
         let text = text.to_owned();
-        // As with a drop, the press runs inside the window's own update, which Read aloud
+        // As with a drop, the press runs inside the window's own update, which Talk back
         // needs to fill its text area.
         cx.defer(move |cx| files.update(cx, |files, cx| files.read_text(&text, cx)));
     }
 
-    /// Files dropped anywhere on the window open the Manual view and land there.
+    /// Files dropped anywhere on the window open the view that takes them. A sound dropped while a
+    /// voice is being made is the recording of that voice.
     fn dropped(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
-        let Some(files) = self.files.clone() else {
+        self.dragged.clear();
+        cx.notify();
+        let paths = paths.paths().to_vec();
+        if self.making_a_voice(cx)
+            && let Some(sound) = files::drop::Load::of(&paths).one_sound()
+        {
+            self.voice_from(sound.to_owned(), cx);
+            return;
+        }
+        let Some(files) = self.files.clone().filter(|_| !paths.is_empty()) else {
             return;
         };
-        self.select(View::Manual, cx);
-        let paths = paths.paths().to_vec();
-        // The drop runs inside the window's own update, so Read aloud could not reach the
+        self.select(files.read(cx).view_of(&paths), cx);
+        // The drop runs inside the window's own update, so Talk back could not reach the
         // window to fill its text area until that ends.
         cx.defer(move |cx| files.update(cx, |files, cx| files.drop_paths(paths, cx)));
+    }
+
+    /// The sheet that makes a voice is open.
+    fn making_a_voice(&self, cx: &App) -> bool {
+        let voices = self.voices.as_ref().map(|voices| voices.read(cx));
+        voices.and_then(VoiceLibrary::page) == Some(crate::voices::Page::Add)
+    }
+
+    /// Opens the sheet that makes a voice, with `path` as the recording.
+    fn voice_from(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.dragged.clear();
+        cx.notify();
+        let back = self
+            .read_aloud(cx)
+            .map(|read| read.read(cx).focus.own.clone());
+        let Some(voices) = self.voices.clone() else {
+            return;
+        };
+        let open = self.making_a_voice(cx);
+        // As with other drops, the sheet needs the window, which is busy until this ends.
+        cx.defer(move |cx| {
+            voices.update(cx, |voices, cx| {
+                if !open {
+                    voices.open(back, cx);
+                    voices.turn_to(crate::voices::Page::Add, cx);
+                }
+                voices.load_file(path, cx);
+            })
+        });
+    }
+
+    /// Keeps the files of a drag, for the drop area to say what a drop does.
+    fn drag_moved(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        if self.dragged != paths {
+            self.dragged = paths.to_vec();
+            cx.notify();
+        }
+    }
+
+    /// The drop area over the page while files are dragged over the window.
+    fn drop_area(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        // A drag that left the window or ended sends no last move.
+        if !cx.has_active_drag() {
+            self.dragged.clear();
+        }
+        if self.dragged.is_empty() {
+            return None;
+        }
+        // Over the voices of Talk back a sound can also become a voice.
+        let on_voice = self.active == View::TalkBack && self.voices.is_some();
+        let voice = on_voice.then(|| {
+            let shell = cx.entity();
+            let take: files::drop::OnVoice =
+                Box::new(move |path, cx| shell.update(cx, |shell, cx| shell.voice_from(path, cx)));
+            (read_aloud::page::side_width(window), take)
+        });
+        Some(files::drop::area(&self.dragged, voice, window, cx))
     }
 
     /// Keeps the flow bar alive for the app's lifetime. The bar paints in its own window, so
@@ -458,6 +530,15 @@ impl Shell {
                 history.update(cx, |history, _| history.dismiss_report());
             }
             hook::record_event("view", view.key());
+            // History may have lost a text that was read, or got one from another device.
+            if view == View::TalkBack
+                && let Some(read) = self
+                    .files
+                    .as_ref()
+                    .and_then(|files| files.read(cx).read_aloud().cloned())
+            {
+                read.update(cx, |read, _| read.load_recents());
+            }
             if let Some(storage) = &self.storage
                 && let Err(error) = storage
                     .settings
@@ -516,7 +597,7 @@ impl Shell {
             }
             if let Some(read) = self.read_aloud(cx) {
                 // A voice model may have downloaded in Models since Read aloud last looked.
-                if matches!(view, View::Manual | View::Settings) {
+                if matches!(view, View::TalkBack | View::Settings) {
                     read.update(cx, |read, cx| read.refresh(cx));
                 }
             }
@@ -683,7 +764,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        // The Transcribe and Read aloud tabs are part of Home, an open meeting of History, and
+        // The Transcribe tab is part of Home, an open meeting of History, and
         // Models, Devices and About of Settings.
         let active = view == self.active
             || (view == View::Settings && self.active.in_settings())
@@ -847,7 +928,7 @@ impl Shell {
     /// The title sits in the title bar area, on the chrome center line with the window controls,
     /// and has no line under it. Every page of Settings but General has the way back to it before
     /// the title and the search field at the right end, on the same line. Home and Manual put the
-    /// Home | Transcribe | Read aloud tabs there. A new title and new controls fade in where they
+    /// Home | Transcribe tabs there. A new title and new controls fade in where they
     /// are, with no travel.
     fn toolbar(
         &self,
@@ -907,6 +988,12 @@ impl Shell {
             (View::History, _, Some(history)) => {
                 buttons.extend(history::panel::toolbar(history, cx));
             }
+            (View::TalkBack, _, _) => {
+                if let Some(read) = self.read_aloud(cx) {
+                    let keys = self.shortcuts.as_ref();
+                    buttons.extend(read_aloud::page::toolbar(&read, keys, shell, window, cx));
+                }
+            }
             _ => {}
         }
         let buttons = (!buttons.is_empty()).then(|| {
@@ -918,7 +1005,7 @@ impl Shell {
                 .gap(px(space::MD))
                 .children(buttons)
         });
-        // The Transcribe and Read aloud tabs keep the Home title.
+        // The Transcribe tab keeps the Home title.
         // Settings names its page, also over what a search found.
         let (title, subtitle) = if on_home {
             (View::Home.title(), self.active.subtitle())
@@ -940,6 +1027,7 @@ impl Shell {
                 View::Settings | View::Devices | View::About => "settings",
                 View::Models => "models",
                 View::History => "history",
+                View::TalkBack => "talkback",
                 _ => "",
             },
         );
@@ -1201,6 +1289,13 @@ impl Shell {
                 Some(files) => files::panel::render(files, cx).into_any_element(),
                 None => placeholder(view, palette).into_any_element(),
             },
+            (_, _, _, _, View::TalkBack) => match self.read_aloud(cx) {
+                Some(read) => {
+                    let (settings, keys) = (self.settings.as_ref(), self.shortcuts.as_ref());
+                    read_aloud::page::render(&read, settings, keys, window, cx)
+                }
+                None => placeholder(view, palette).into_any_element(),
+            },
             (_, _, _, _, View::Devices) => match &self.devices {
                 Some(devices) => div()
                     .flex()
@@ -1262,64 +1357,68 @@ impl Shell {
                     .and_then(|devices| crate::devices::panel::removed_banner(devices, margin, cx))
                     .map(|banner| motion::joining("devices.joining", banner)),
             )
-            .child(if view == View::History && self.history.is_some() {
-                // The two sides of History scroll on their own, so the page takes the height.
-                div()
-                    .id(hook::id("content", "fixed"))
-                    .flex_1()
-                    .min_h_0()
-                    .child(motion::arrive(
-                        div()
-                            .size_full()
-                            .px(margin)
-                            .pt(px(space::SM))
-                            .pb(px(space::XXL))
-                            .child(body),
-                        arrival,
-                        motion::TRAVEL,
-                    ))
-                    .into_any_element()
-            } else {
-                div()
-                    .id(hook::id("content", "scroll"))
-                    .test_support()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.content_scroll)
-                    .on_scroll_wheel(move |event, _, cx| {
-                        let gpui_kit::ScrollDelta::Pixels(delta) = event.delta else {
-                            return;
-                        };
-                        if !motion::animates(cx) || delta.y.abs() <= delta.x.abs() {
-                            return;
-                        }
-                        let _ = target.update(cx, |shell, cx| {
-                            let scroll = &shell.content_scroll;
-                            if shell.edge_pull.pull(
-                                delta.y.into(),
-                                scroll.offset().y.into(),
-                                scroll.max_offset().y.into(),
-                                cx.background_executor().now(),
-                            ) {
-                                cx.notify();
+            .child(
+                if matches!(view, View::History if self.history.is_some())
+                    || matches!(view, View::TalkBack if self.read_aloud(cx).is_some())
+                {
+                    // The two sides of these pages scroll on their own, so the page takes the height.
+                    div()
+                        .id(hook::id("content", "fixed"))
+                        .flex_1()
+                        .min_h_0()
+                        .child(motion::arrive(
+                            div()
+                                .size_full()
+                                .px(margin)
+                                .pt(px(space::SM))
+                                .pb(px(space::XXL))
+                                .child(body),
+                            arrival,
+                            motion::TRAVEL,
+                        ))
+                        .into_any_element()
+                } else {
+                    div()
+                        .id(hook::id("content", "scroll"))
+                        .test_support()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.content_scroll)
+                        .on_scroll_wheel(move |event, _, cx| {
+                            let gpui_kit::ScrollDelta::Pixels(delta) = event.delta else {
+                                return;
+                            };
+                            if !motion::animates(cx) || delta.y.abs() <= delta.x.abs() {
+                                return;
                             }
-                        });
-                    })
-                    .child(motion::arrive(
-                        div()
-                            .top(px(pull))
-                            .w_full()
-                            .px(margin)
-                            .pt(px(space::SM))
-                            .pb(px(space::XXXL))
-                            .child(body),
-                        arrival,
-                        motion::TRAVEL,
-                    ))
-                    .child(ui::edge_fade(&self.content_scroll, palette.content))
-                    .into_any_element()
-            })
+                            let _ = target.update(cx, |shell, cx| {
+                                let scroll = &shell.content_scroll;
+                                if shell.edge_pull.pull(
+                                    delta.y.into(),
+                                    scroll.offset().y.into(),
+                                    scroll.max_offset().y.into(),
+                                    cx.background_executor().now(),
+                                ) {
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .child(motion::arrive(
+                            div()
+                                .top(px(pull))
+                                .w_full()
+                                .px(margin)
+                                .pt(px(space::SM))
+                                .pb(px(space::XXXL))
+                                .child(body),
+                            arrival,
+                            motion::TRAVEL,
+                        ))
+                        .child(ui::edge_fade(&self.content_scroll, palette.content))
+                        .into_any_element()
+                },
+            )
     }
 }
 
@@ -1437,65 +1536,64 @@ impl Render for Shell {
             }
             None => {
                 // The data folder move covers every view, so it comes first.
-                let sheet = self
-                    .settings
-                    .as_ref()
-                    .and_then(|settings| crate::settings::move_sheet(settings, window, cx))
-                    // A model with terms can be asked for in any view.
-                    .or_else(|| models::access::render(self.models.as_ref()?, window, cx))
-                    .or_else(|| {
-                        let voices = self
-                            .voices
-                            .as_ref()
-                            .filter(|_| matches!(self.active, View::Manual | View::Settings))?;
-                        crate::voices::sheet::render(voices, window, cx)
-                    })
-                    .or_else(|| {
-                        self.models
-                            .as_ref()
-                            .filter(|_| self.active == View::Models)
-                            .and_then(|models| {
-                                // The details of a pack open over the packs and go back to them.
-                                models::sheet::render(models, window, cx)
-                                    .or_else(|| models::packs::render(models, window, cx))
-                            })
-                    })
-                    .or_else(|| {
-                        let tuning = self
-                            .settings
-                            .as_ref()
-                            .filter(|_| self.active == View::Settings)
-                            .and_then(|settings| settings.read(cx).tuning.clone())?;
-                        crate::enhance::sheet::render(&tuning, window, cx)
-                    })
-                    .or_else(|| {
-                        let settings = self
-                            .settings
-                            .as_ref()
-                            .filter(|_| self.active == View::Settings)?;
-                        crate::settings::prompt_sheet(settings, window, cx)
-                    })
-                    .or_else(|| {
-                        let dictionary = self
-                            .dictionary
-                            .as_ref()
-                            .filter(|_| self.active == View::Dictionary)?;
-                        dictionary::panel::preview_sheet(dictionary, window, cx)
-                    })
-                    .or_else(|| {
-                        let history = self
-                            .history
-                            .as_ref()
-                            .filter(|_| self.active == View::History)?;
-                        history::report::sheet(history, window, cx)
-                    })
-                    .or_else(|| {
-                        let devices = self
-                            .devices
-                            .as_ref()
-                            .filter(|_| self.active == View::Devices)?;
-                        crate::devices::sheet::render(devices, window, cx)
-                    });
+                let sheet =
+                    self.settings
+                        .as_ref()
+                        .and_then(|settings| crate::settings::move_sheet(settings, window, cx))
+                        // A model with terms can be asked for in any view.
+                        .or_else(|| models::access::render(self.models.as_ref()?, window, cx))
+                        .or_else(|| {
+                            let voices = self.voices.as_ref().filter(|_| {
+                                matches!(self.active, View::TalkBack | View::Settings)
+                            })?;
+                            crate::voices::sheet::render(voices, window, cx)
+                        })
+                        .or_else(|| {
+                            self.models
+                                .as_ref()
+                                .filter(|_| self.active == View::Models)
+                                .and_then(|models| {
+                                    // The details of a pack open over the packs and go back to them.
+                                    models::sheet::render(models, window, cx)
+                                        .or_else(|| models::packs::render(models, window, cx))
+                                })
+                        })
+                        .or_else(|| {
+                            let tuning = self
+                                .settings
+                                .as_ref()
+                                .filter(|_| self.active == View::Settings)
+                                .and_then(|settings| settings.read(cx).tuning.clone())?;
+                            crate::enhance::sheet::render(&tuning, window, cx)
+                        })
+                        .or_else(|| {
+                            let settings = self
+                                .settings
+                                .as_ref()
+                                .filter(|_| self.active == View::Settings)?;
+                            crate::settings::prompt_sheet(settings, window, cx)
+                        })
+                        .or_else(|| {
+                            let dictionary = self
+                                .dictionary
+                                .as_ref()
+                                .filter(|_| self.active == View::Dictionary)?;
+                            dictionary::panel::preview_sheet(dictionary, window, cx)
+                        })
+                        .or_else(|| {
+                            let history = self
+                                .history
+                                .as_ref()
+                                .filter(|_| self.active == View::History)?;
+                            history::report::sheet(history, window, cx)
+                        })
+                        .or_else(|| {
+                            let devices = self
+                                .devices
+                                .as_ref()
+                                .filter(|_| self.active == View::Devices)?;
+                            crate::devices::sheet::render(devices, window, cx)
+                        });
                 // The content of a newly picked view fades in and rises into place; the sidebar
                 // and the title bar stay still.
                 // Settings pages and open notes arrive the same way.
@@ -1516,6 +1614,7 @@ impl Render for Shell {
                     settings.update(cx, |settings, cx| settings.before_frame(window, cx));
                 }
                 let pull = self.edge_pull.frame(window, cx);
+                let drop_area = self.drop_area(window, cx);
                 let (sidebar, content) = ui::covered(sheet.is_some(), || {
                     let sidebar = self.sidebar(palette, window, cx).into_any_element();
                     (
@@ -1526,7 +1625,12 @@ impl Render for Shell {
                 });
                 frame
                     .relative()
-                    .group(DROP_GROUP)
+                    .on_drag_move::<ExternalPaths>(cx.listener(
+                        |shell, event: &DragMoveEvent<ExternalPaths>, _, cx| {
+                            let paths = event.drag(cx).paths().to_vec();
+                            shell.drag_moved(&paths, cx);
+                        },
+                    ))
                     .on_drop::<ExternalPaths>(
                         cx.listener(|shell, paths, _, cx| shell.dropped(paths, cx)),
                     )
@@ -1534,6 +1638,7 @@ impl Render for Shell {
                     .child(content)
                     .children(ui::sheet_leaving(sheet.is_some(), window, cx))
                     .children(sheet)
+                    .children(drop_area)
             }
         }
     }
@@ -1794,7 +1899,7 @@ mod tests {
         let (handle, shell) = open(cx);
         assert!(
             !present(cx, handle, "sidebar.files"),
-            "Manual is a Home tab"
+            "Transcribe is a Home tab"
         );
         assert!(!present(cx, handle, "sidebar.notes"), "Notes has no row");
         for id in ["sidebar.models", "sidebar.devices", "sidebar.about"] {
@@ -1803,6 +1908,7 @@ mod tests {
         for (view, id) in View::SIDEBAR.into_iter().zip([
             "sidebar.home",
             "sidebar.history",
+            "sidebar.talkback",
             "sidebar.dictionary",
             "sidebar.settings",
         ]) {
@@ -1864,6 +1970,8 @@ mod tests {
         assert_eq!(active(cx), View::Home, "moving focus does not open a view");
         press(cx, handle, "enter");
         assert_eq!(active(cx), View::History);
+        press(cx, handle, "tab");
+        assert!(focused(cx, handle, "sidebar.talkback"));
         press(cx, handle, "tab");
         assert!(
             focused(cx, handle, "sidebar.dictionary"),

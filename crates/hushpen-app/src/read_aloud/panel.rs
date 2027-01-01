@@ -1,71 +1,18 @@
-//! The Read aloud side of the Manual view: the text, the voice options, and Play and Export.
-//! The voice rows also make the Read aloud page of Settings, under the hook ids of its scope.
+//! The rows of the Read aloud page of Settings: the voice, its speed and its mix. Talk back shows
+//! the same rows, some of them under the hook ids of its own scope.
 
 use super::{Menu, NeuVoice, ReadAloud, weight_position};
 use crate::hook;
-use crate::theme::{self, Palette, radius, size, space};
+use crate::theme::{Palette, space};
 use crate::tts_host::VoiceModel;
 use crate::ui::{self, Kind, Notice};
-use gpui_kit::TestSupportExt as _;
-use gpui_kit::component::input::Textarea;
 use gpui_kit::{
-    AnyElement, App, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, Entity, FocusHandle, IntoElement, ParentElement, Styled, Window, div, px,
 };
 use hushpen_core::kokoro::search::{self as voice_search, Query};
 use hushpen_core::kokoro::{KokoroVoice, MIX_MAX_VOICES, VOICES};
 use hushpen_core::phonon::{self, PhononVoice};
 use hushpen_speech::{MAX_SPEED, MIN_SPEED};
-
-/// The hook scope of the Manual view.
-const SCOPE: &str = "read";
-
-pub fn render(read: &Entity<ReadAloud>, cx: &mut App) -> impl IntoElement + use<> {
-    let palette = theme::palette(cx);
-    let rows = ui::same_width(None, || {
-        let mut rows = voice_rows(palette, read, SCOPE, cx);
-        rows.push(speed_row(palette, read, SCOPE, cx));
-        rows
-    });
-    let mut advanced = blend_rows(palette, read, SCOPE, cx);
-    advanced.push(format_row(palette));
-    let toggle = read.clone();
-    let view = read.read(cx);
-    let advanced = ui::advanced(
-        palette,
-        hook::id(SCOPE, "advanced"),
-        view.advanced_open(),
-        &view.focus.advanced,
-        advanced,
-        move |cx| toggle.update(cx, |read, cx| read.toggle_advanced(cx)),
-    );
-    let mut page = div()
-        .flex()
-        .flex_col()
-        .gap(px(space::MD))
-        .child(ui::section(
-            palette,
-            text_group(palette, read, cx),
-            Some((
-                hook::id(SCOPE, "text.footer"),
-                "Plain text or Markdown, up to 1 MB. Speech starts after the first sentence."
-                    .to_owned(),
-            )),
-        ))
-        .child(ui::titled_section(
-            palette,
-            hook::id(SCOPE, "voice.heading"),
-            "Voice",
-            ui::group(hook::id(SCOPE, "voice.group"), palette, rows),
-            None,
-        ));
-    let notices = notice_rows(palette, read, SCOPE, cx);
-    if !notices.is_empty() {
-        page = page.child(ui::group(hook::id(SCOPE, "notices"), palette, notices));
-    }
-    // The same gap above Advanced as on the pages of Settings.
-    page.child(div().pt(px(space::XXL - space::MD)).child(advanced))
-}
 
 /// The last error and the last export, each a row.
 pub fn notice_rows(
@@ -97,59 +44,74 @@ pub fn notice_rows(
     notices
 }
 
-/// Playback controls, the text area, then the size of the text and Open Text File.
-fn text_group(palette: Palette, read: &Entity<ReadAloud>, cx: &App) -> impl IntoElement {
+/// Why the voice model cannot speak, with a way out.
+pub fn unavailable_row(
+    palette: Palette,
+    read: &Entity<ReadAloud>,
+    scope: &str,
+    cx: &App,
+) -> Option<AnyElement> {
     let view = read.read(cx);
-    let chars = view.text.read(cx).value().chars().count();
-    let open = {
-        let read = read.clone();
+    let why = view.unavailable()?;
+    let needs_model = view.needs_model();
+    let (id, label) = match (needs_model, view.updating()) {
+        (true, true) => ("models", "Open Models"),
+        (true, false) => ("models", "Download in Models"),
+        (false, _) => ("retry", "Try Again"),
+    };
+    let read = read.clone();
+    let button = ui::button(
+        palette,
+        hook::id(scope, id),
+        label,
+        Kind::Plain,
+        Some(&view.focus.models),
+        true,
         move |_: &mut Window, cx: &mut App| {
-            // A refusal is the picker being open already.
-            let _ = read.update(cx, |read, cx| read.choose_text_file(cx));
-        }
-    };
-    let area = div()
-        .id(hook::id(SCOPE, "text"))
-        .test_support()
-        .p(px(size::ROW_PADDING))
-        .child(
-            Textarea::new(&view.text)
-                .aria_label("Text to read aloud")
-                .h(px(size::TEXT_AREA_HEIGHT))
-                .bg(palette.control)
-                .rounded(px(radius::BUTTON))
-                .border_color(gpui_kit::transparent_black()),
-        )
-        .into_any_element();
-    let count = if chars == 1 {
-        "1 character".to_owned()
-    } else {
-        format!("{chars} characters")
-    };
-    let footer = ui::labeled_row(
-        palette,
-        hook::id(SCOPE, "file"),
-        count,
-        None,
-        ui::button(
-            palette,
-            hook::id(SCOPE, "open"),
-            "Open Text File\u{2026}",
-            Kind::Plain,
-            Some(&view.focus.open),
-            !view.choosing(),
-            open,
-        ),
+            read.update(cx, |read, cx| {
+                if needs_model {
+                    read.open_models(cx);
+                } else {
+                    read.refresh(cx);
+                }
+            })
+        },
     );
-    let actions = ui::same_width(None, || actions_row(palette, read, cx));
-    ui::group(
-        hook::id(SCOPE, "text.group"),
+    Some(ui::notice_row(
         palette,
-        vec![actions, area, footer],
-    )
+        hook::id(scope, "unavailable"),
+        why,
+        Notice::Alert,
+        Some(button.into_any_element()),
+    ))
 }
 
-/// Why the voice model cannot speak, with a way out, then the model and its voice.
+/// The button that picks the voice model.
+pub fn model_pop_up(
+    palette: Palette,
+    read: &Entity<ReadAloud>,
+    scope: &str,
+    cx: &App,
+) -> AnyElement {
+    let view = read.read(cx);
+    let model = view.model();
+    let menu = (view.menu() == Some(Menu::Model)).then(|| model_menu(read, scope, model, view));
+    ui::pop_up(
+        palette,
+        ui::PopUp {
+            id: hook::id(scope, "model"),
+            label: "Voice model",
+            current: model.name().to_owned(),
+            enabled: true,
+            focus: &view.focus.model,
+            menu,
+        },
+        toggle(read, Menu::Model),
+    )
+    .into_any_element()
+}
+
+/// Why the voice model cannot speak, then the model and its voice.
 pub fn voice_rows(
     palette: Palette,
     read: &Entity<ReadAloud>,
@@ -157,61 +119,16 @@ pub fn voice_rows(
     cx: &App,
 ) -> Vec<AnyElement> {
     let view = read.read(cx);
-    let mut rows = Vec::new();
-    if let Some(why) = view.unavailable() {
-        let needs_model = view.needs_model();
-        let (id, label) = match (needs_model, view.updating()) {
-            (true, true) => ("models", "Open Models"),
-            (true, false) => ("models", "Download in Models"),
-            (false, _) => ("retry", "Try Again"),
-        };
-        let button = {
-            let read = read.clone();
-            ui::button(
-                palette,
-                hook::id(scope, id),
-                label,
-                Kind::Plain,
-                Some(&view.focus.models),
-                true,
-                move |_: &mut Window, cx: &mut App| {
-                    read.update(cx, |read, cx| {
-                        if needs_model {
-                            read.open_models(cx);
-                        } else {
-                            read.refresh(cx);
-                        }
-                    })
-                },
-            )
-        };
-        rows.push(ui::notice_row(
-            palette,
-            hook::id(scope, "unavailable"),
-            why,
-            Notice::Alert,
-            Some(button.into_any_element()),
-        ));
-    }
     let model = view.model();
-    let menu = (view.menu() == Some(Menu::Model)).then(|| model_menu(read, scope, model, view));
+    let mut rows: Vec<AnyElement> = unavailable_row(palette, read, scope, cx)
+        .into_iter()
+        .collect();
     rows.push(ui::labeled_row(
         palette,
         hook::id(scope, "model.row"),
         "Voice model",
         Some(model_note(model).to_owned()),
-        ui::pop_up(
-            palette,
-            ui::PopUp {
-                id: hook::id(scope, "model"),
-                label: "Voice model",
-                current: model.name().to_owned(),
-                enabled: true,
-                focus: &view.focus.model,
-                menu,
-            },
-            toggle(read, Menu::Model),
-        ),
+        model_pop_up(palette, read, scope, cx),
     ));
     let open = view.menu() == Some(Menu::Voice);
     let (current, group, menu) = match model {
@@ -262,7 +179,7 @@ pub fn voice_rows(
 }
 
 /// The voices the user made: how many there are, and the way to make one or change them.
-fn own_voices_row(
+pub fn own_voices_row(
     palette: Palette,
     read: &Entity<ReadAloud>,
     scope: &str,
@@ -586,6 +503,31 @@ pub fn preview_row(
     scope: &str,
     cx: &App,
 ) -> AnyElement {
+    let words = ["Preview", "Reads a short sample", "Preview"];
+    sample_row(palette, read, scope, words, cx)
+}
+
+/// The same for Talk back, where each voice has a button of its own: only mixed voices need it.
+pub fn mix_row(
+    palette: Palette,
+    read: &Entity<ReadAloud>,
+    scope: &str,
+    cx: &App,
+) -> Option<AnyElement> {
+    let view = read.read(cx);
+    let mixed = view.model() == VoiceModel::Kokoro && !view.blend().is_empty();
+    let words = ["Hear the mix", "A short sentence", "Play"];
+    mixed.then(|| sample_row(palette, read, scope, words, cx))
+}
+
+/// A row that plays a sample: its name, what it does, and the word on its button.
+fn sample_row(
+    palette: Palette,
+    read: &Entity<ReadAloud>,
+    scope: &str,
+    [name, about, button]: [&'static str; 3],
+    cx: &App,
+) -> AnyElement {
     let view = read.read(cx);
     let previewing = view.previewing();
     let starting = previewing && view.starting();
@@ -599,13 +541,13 @@ pub fn preview_row(
     ui::labeled_row(
         palette,
         hook::id(scope, "preview.row"),
-        "Preview",
+        name,
         Some(if starting {
             "Starting\u{2026}".to_owned()
         } else if previewing {
             "Playing\u{2026}".to_owned()
         } else {
-            "Reads a short sample".to_owned()
+            about.to_owned()
         }),
         div()
             .flex()
@@ -615,22 +557,12 @@ pub fn preview_row(
             .child(ui::button(
                 palette,
                 hook::id(scope, "preview"),
-                if previewing { "Stop" } else { "Preview" },
+                if previewing { "Stop" } else { button },
                 Kind::Plain,
                 Some(&view.focus.preview),
                 view.unavailable().is_none(),
                 press,
             )),
-    )
-}
-
-fn format_row(palette: Palette) -> AnyElement {
-    ui::one_choice_row(
-        palette,
-        hook::id(SCOPE, "format"),
-        "Format",
-        "The file type Export Audio saves: 16-bit, 24 kHz, mono",
-        "WAV",
     )
 }
 
@@ -697,86 +629,4 @@ fn voice_menu(
         }
     }
     list
-}
-
-/// What is happening, the progress of long text, then Export Audio and Play or Stop.
-fn actions_row(palette: Palette, read: &Entity<ReadAloud>, cx: &App) -> AnyElement {
-    let view = read.read(cx);
-    let playing = view.playing();
-    let progress = view.progress();
-    let status = match (progress, playing) {
-        (Some((done, total)), _) if total > 0 => format!("Reading part {done} of {total}"),
-        (Some(_), _) => "Starting\u{2026}".to_owned(),
-        (None, true) => "Playing".to_owned(),
-        (None, false) => "Ready".to_owned(),
-    };
-    let enabled = view.unavailable().is_none();
-    let export = {
-        let read = read.clone();
-        move |_: &mut Window, cx: &mut App| {
-            // A refusal shows in the error line.
-            let _ = read.update(cx, |read, cx| read.export(cx));
-        }
-    };
-    let play = {
-        let read = read.clone();
-        move |_: &mut Window, cx: &mut App| {
-            // A refusal shows in the error line.
-            let _ = read.update(cx, |read, cx| {
-                if playing {
-                    read.stop(cx);
-                    Ok(())
-                } else {
-                    read.play(cx)
-                }
-            });
-        }
-    };
-    let fraction = progress
-        .filter(|(_, total)| *total > 0)
-        .map(|(done, total)| done as f32 / total as f32);
-    ui::row(palette)
-        .id(hook::id(SCOPE, "status.row"))
-        .test_support()
-        .child(
-            ui::title(palette)
-                .id(hook::id(SCOPE, "status"))
-                .test_support()
-                .aria_label(status.clone())
-                .flex_1()
-                .min_w_0()
-                .child(status),
-        )
-        // The wave stands where the progress of a long text shows once the voice speaks.
-        .children(
-            view.starting()
-                .then(|| ui::waiting(palette, hook::id(SCOPE, "starting"))),
-        )
-        .children(fraction.map(|fraction| {
-            div()
-                .id(hook::id(SCOPE, "progress"))
-                .test_support()
-                .flex_none()
-                .w(px(size::QUEUE_PROGRESS_WIDTH))
-                .child(ui::track(palette, fraction))
-        }))
-        .child(ui::button(
-            palette,
-            hook::id(SCOPE, "export"),
-            "Export Audio\u{2026}",
-            Kind::Plain,
-            Some(&view.focus.export),
-            enabled && !view.exporting() && !view.choosing(),
-            export,
-        ))
-        .child(ui::button(
-            palette,
-            hook::id(SCOPE, "play"),
-            if playing { "Stop" } else { "Play" },
-            Kind::Default,
-            Some(&view.focus.play),
-            enabled,
-            play,
-        ))
-        .into_any_element()
 }
