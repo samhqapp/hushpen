@@ -351,8 +351,9 @@ impl About {
     }
 }
 
-/// The app icon at `size` points with its drop shadow, its corners scaled from the 96 pt icon.
-fn app_icon(size: f32, shadow: &theme::about::Shadow) -> impl gpui_kit::IntoElement {
+/// The app icon at `size` points on a display of `scale`, with its drop shadow, its corners scaled
+/// from the 96 pt icon.
+fn app_icon(size: f32, scale: f32, shadow: &theme::about::Shadow) -> impl gpui_kit::IntoElement {
     use gpui_kit::{BoxShadow, ParentElement as _, Styled as _, div, hsla, img, point, px};
     let corner = px(theme::radius::APP_ICON * size / theme::size::APP_ICON);
     div()
@@ -366,7 +367,11 @@ fn app_icon(size: f32, shadow: &theme::about::Shadow) -> impl gpui_kit::IntoElem
             spread_radius: px(0.0),
             inset: false,
         }])
-        .child(img(crate::assets::APP_ICON).size_full().rounded(corner))
+        .child(
+            img(crate::assets::app_icon(size, scale))
+                .size_full()
+                .rounded(corner),
+        )
 }
 
 #[cfg(test)]

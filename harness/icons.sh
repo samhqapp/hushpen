@@ -73,7 +73,9 @@ for px in 16 24 32 48 64 128 256 512 1024; do
   render "$(art_for $px)" $px "$OUT/linux-icons/${px}x${px}.png"
 done
 
-# About draws the tile without its margin at 96 pt with a 16 pt corner, at 2x.
+# The pictures the app draws itself. The window does not smooth a picture it shrinks a lot, so each
+# place has its own at the exact pixels: 84 pt in Settings and 104 pt in the About window, at 1x
+# and 2x. This is the tile without its margin, with a corner of a sixth of its side.
 cat > "$T/about.svg" <<SVG
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs><clipPath id="c"><rect width="1024" height="1024" rx="171"/></clipPath></defs>
@@ -82,7 +84,37 @@ $(art "$SRC/mark.svg")
   </g>
 </svg>
 SVG
-render "$T/about.svg" 192 "$OUT/hushpen-app-icon-192.png"
+mkdir -p "$OUT/app-icons"
+for px in 84 104 168 208; do render "$T/about.svg" $px "$OUT/app-icons/$px.png"; done
+
+# The 32 pt icon of the sidebar at 1x, 1.5x and 2x: the real tile and its smooth corners without
+# the margin, the bold art with a little room over the hair, and an edge one pixel wide.
+badge() { # art, pixels, placement of the art
+  cat <<SVG
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 100 824 824">
+  <defs>
+    <linearGradient id="marble" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F7F4EF"/>
+      <stop offset="1" stop-color="#E8E3DA"/>
+    </linearGradient>
+    <clipPath id="tile"><path d="$TILE"/></clipPath>
+  </defs>
+  <path d="$TILE" fill="url(#marble)"/>
+  <g clip-path="url(#tile)">
+    <g transform="translate(100 100) scale(0.8046875) $3">
+$(art "$1")
+    </g>
+    <path d="$TILE" fill="none" stroke="#000000" stroke-opacity="0.16" stroke-width="$((1648 / $2))"/>
+  </g>
+</svg>
+SVG
+}
+badge "$T/tiny-mark.svg" 32 "" > "$T/badge.svg"
+render "$T/badge.svg" 32 "$OUT/app-icons/32.png"
+for px in 48 64; do
+  badge "$SRC/mark-small.svg" $px "translate(0 61) scale(0.94)" > "$T/badge.svg"
+  render "$T/badge.svg" $px "$OUT/app-icons/$px.png"
+done
 
 # The App Store and press icon: the marble and the art edge to edge on 1024, opaque and square,
 # because iOS draws its own corner mask and App Store Connect rejects an alpha channel.

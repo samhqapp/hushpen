@@ -251,7 +251,7 @@ pub mod size {
     pub const NAV_ITEM_HEIGHT: f32 = 32.0;
     pub const NAV_ITEM_PADDING: f32 = 10.0;
     pub const NAV_ICON: f32 = 16.0;
-    /// The app icon at the top of the sidebar, and the microphone circle at its foot.
+    /// The app icon at the top of the sidebar.
     pub const SIDEBAR_BADGE: f32 = 32.0;
     /// The icon of a quiet icon button, such as Details in a Models row.
     pub const QUIET_ICON: f32 = 14.0;
@@ -316,7 +316,7 @@ pub mod size {
     pub const METER_BAR_GAP: f32 = 3.0;
     pub const METER_BAR_REST: f32 = 3.0;
     pub const METER_BAR_MAX: f32 = 28.0;
-    /// The transcript block on Home, high enough for two lines before it grows.
+    /// The transcript block of Try it here in Settings, high enough for two lines before it grows.
     pub const TRANSCRIPT_MIN_HEIGHT: f32 = 56.0;
     /// The size `radius::APP_ICON` is drawn for; other icon sizes scale the radius.
     pub const APP_ICON: f32 = 96.0;

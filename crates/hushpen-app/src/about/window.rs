@@ -214,7 +214,12 @@ impl Render for AboutWindow {
             .items_center()
             .bg(palette.content)
             .text_color(palette.label)
-            .child(header(field, self.art.glow.clone(), breathes))
+            .child(header(
+                field,
+                self.art.glow.clone(),
+                breathes,
+                window.scale_factor(),
+            ))
             .child(
                 panel::line(hook::id("aboutWindow", "name"), "Hushpen".to_owned(), BODY)
                     .text_size(px(metrics::WINDOW_TITLE))
@@ -284,7 +289,12 @@ impl Render for AboutWindow {
 }
 
 /// The color field with the glow and the icon on its middle.
-fn header(field: Arc<RenderImage>, glow: Arc<RenderImage>, breathes: bool) -> impl IntoElement {
+fn header(
+    field: Arc<RenderImage>,
+    glow: Arc<RenderImage>,
+    breathes: bool,
+    scale: f32,
+) -> impl IntoElement {
     let centered = || {
         div()
             .absolute()
@@ -316,7 +326,11 @@ fn header(field: Arc<RenderImage>, glow: Arc<RenderImage>, breathes: bool) -> im
         .overflow_hidden()
         .child(img(field).absolute().inset_0().size_full())
         .child(centered().child(glow))
-        .child(centered().child(app_icon(metrics::WINDOW_ICON, &metrics::WINDOW_ICON_SHADOW)))
+        .child(centered().child(app_icon(
+            metrics::WINDOW_ICON,
+            scale,
+            &metrics::WINDOW_ICON_SHADOW,
+        )))
 }
 
 /// The bitmaps of the window, drawn once from the icon at twice the point size.

@@ -1581,6 +1581,11 @@ fn the_practice_step_passes_only_through_a_dictation_and_then_opens_the_keys(
             .as_deref(),
         Some("the quick brown fox")
     );
+    assert_eq!(
+        crate::controller::testkit::history_rows(&fixture.rig),
+        1,
+        "the words are in History too"
+    );
     assert!(fixture.read(cx, |me, cx| me.can_continue(cx)));
     assert_eq!(fixture.gate(cx), KeyGate::Open);
     fixture.act(cx, |me, cx| me.advance(cx)).unwrap();
