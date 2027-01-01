@@ -10,9 +10,7 @@ final class PasteUITests: XCTestCase {
         try await super.setUp()
         editor.launchArguments = ["paste"]
         editor.launch()
-        // Low Battery stands over every app and takes all the taps.
-        let battery = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts["Low Battery"]
-        if battery.exists { battery.buttons["Close"].tap() }
+        XCUIApplication.closeBatteryMessage()
         // The page first keeps the text that is on the clipboard.
         allowPaste()
     }
@@ -110,6 +108,12 @@ final class PasteUITests: XCTestCase {
 }
 
 extension XCUIApplication {
+    /// Low Battery stands over every app and takes all the taps.
+    static func closeBatteryMessage() {
+        let message = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts["Low Battery"]
+        if message.exists { message.buttons["Close"].tap() }
+    }
+
     /// Picks the Hushpen keyboard with the key for the next keyboard, when another one is open.
     func pickHushpenKeyboard() {
         let ours = descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "keyboard.key.")).firstMatch

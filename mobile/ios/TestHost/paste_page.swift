@@ -2,7 +2,8 @@ import SwiftUI
 import UIKit
 
 /// A field that opens the Hushpen keyboard by itself, over white, black and colorful pages, with a known clipboard.
-/// The text that was on the clipboard before stays in memory only, and "Put back" returns it.
+/// The text that was on the clipboard before stays in a file of this app, so it survives a restart. "Put back" returns it
+/// and deletes the file.
 struct PastePage: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> PasteController { PasteController() }
     func updateUIViewController(_ page: PasteController, context: Context) {}
@@ -11,6 +12,8 @@ struct PastePage: UIViewControllerRepresentable {
 final class PasteController: UIViewController {
     private static let looks = ["white", "black", "color", "white dark", "black dark", "color dark", "white empty"]
     private let field = HushpenField(), state = UILabel(), colors = CAGradientLayer()
+    private static let ours = "Pasted by the test"
+    private let kept = URL.applicationSupportDirectory.appending(path: "clipboard_before.txt")
     private var before: String?
     private var look = -1
 
@@ -35,8 +38,16 @@ final class PasteController: UIViewController {
         }
         state.text = "saving"
         Task {
+            before = try? String(contentsOf: kept, encoding: .utf8)
+            if before != nil { return show(0) }
             let had = UIPasteboard.general.hasStrings
             before = await text()
+            // Left by an earlier run.
+            if before == Self.ours { return show(0) }
+            if let before {
+                try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
+                guard (try? Data(before.utf8).write(to: kept, options: [.atomic, .completeFileProtection])) != nil else { return state.text = "not saved" }
+            }
             // Without the text there is nothing to put back, so the clipboard stays as it is.
             if had, before == nil { state.text = "not saved" } else { show(0) }
         }
@@ -58,7 +69,7 @@ final class PasteController: UIViewController {
         colors.isHidden = !name.contains("color")
         field.keyboardAppearance = dark ? .dark : .light
         // Only on this phone, and gone after five minutes.
-        let item: [String: Any] = name.contains("empty") ? ["com.mandalsuraj.hushpen.test": Data([1])] : ["public.utf8-plain-text": "Pasted by the test"]
+        let item: [String: Any] = name.contains("empty") ? ["com.mandalsuraj.hushpen.test": Data([1])] : ["public.utf8-plain-text": Self.ours]
         UIPasteboard.general.setItems([item], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [self] in
             field.becomeFirstResponder()
@@ -68,7 +79,9 @@ final class PasteController: UIViewController {
 
     private func putBack() {
         guard look >= 0 else { return state.text = "put back" }
+        if before == Self.ours { before = nil }
         UIPasteboard.general.setItems(before.map { [["public.utf8-plain-text": $0]] } ?? [], options: [.localOnly: true])
+        try? FileManager.default.removeItem(at: kept)
         before = nil
         state.text = "put back"
     }
