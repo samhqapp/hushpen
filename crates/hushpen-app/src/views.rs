@@ -9,8 +9,10 @@ pub enum View {
     /// An open meeting from History. The list of voice notes behind it has no way in from the
     /// app; the saved notes stay in the database.
     Notes,
-    /// Audio files to transcribe and text to read aloud, each started by hand.
+    /// Audio and video files to transcribe.
     Manual,
+    /// Text that is read aloud.
+    TalkBack,
     Dictionary,
     Models,
     Devices,
@@ -19,11 +21,12 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [View; 9] = [
+    pub const ALL: [View; 10] = [
         View::Home,
         View::History,
         View::Notes,
         View::Manual,
+        View::TalkBack,
         View::Dictionary,
         View::Models,
         View::Devices,
@@ -31,10 +34,16 @@ impl View {
         View::About,
     ];
 
-    /// The rows of the sidebar. Manual has none: it opens from the Transcribe and Read aloud
-    /// tabs on Home, and its title stays Home. Notes has none: a meeting opens from History.
+    /// The rows of the sidebar. Manual has none: it opens from the Transcribe tab on Home, and its
+    /// title stays Home. Notes has none: a meeting opens from History.
     /// Models, Devices and About open from Settings.
-    pub const SIDEBAR: [View; 4] = [View::Home, View::History, View::Dictionary, View::Settings];
+    pub const SIDEBAR: [View; 5] = [
+        View::Home,
+        View::History,
+        View::TalkBack,
+        View::Dictionary,
+        View::Settings,
+    ];
 
     /// Whether the view is part of Settings: its own pages, and the three views that open from
     /// them. The Settings row of the sidebar is lit for all of them.
@@ -52,6 +61,7 @@ impl View {
             View::History => "History",
             View::Notes => "Meeting",
             View::Manual => "Manual",
+            View::TalkBack => "Talk back",
             View::Dictionary => "Dictionary",
             View::Models => "Models",
             View::Devices => "Devices",
@@ -64,7 +74,8 @@ impl View {
     pub fn subtitle(self) -> &'static str {
         match self {
             View::Home => "Your dictation at a glance",
-            View::Manual => "Files to text, and text to speech",
+            View::Manual => "Audio and video files to text",
+            View::TalkBack => "Your text, read aloud",
             View::History => "Everything you said, newest first",
             View::Notes => "Your notes and recorded calls",
             View::Dictionary => "Names and words Hushpen should know",
@@ -84,6 +95,7 @@ impl View {
             View::History => "history",
             View::Notes => "notes",
             View::Manual => "files",
+            View::TalkBack => "talkback",
             View::Dictionary => "dictionary",
             View::Models => "models",
             View::Devices => "devices",
@@ -106,6 +118,7 @@ impl View {
             View::History => IconName::Clock,
             View::Notes => IconName::NotebookPen,
             View::Manual => IconName::Files,
+            View::TalkBack => IconName::Speech,
             View::Dictionary => IconName::BookA,
             View::Models => IconName::Cpu,
             View::Devices => IconName::Smartphone,
@@ -133,6 +146,7 @@ mod tests {
                 "History",
                 "Meeting",
                 "Manual",
+                "Talk back",
                 "Dictionary",
                 "Models",
                 "Devices",
@@ -143,10 +157,16 @@ mod tests {
     }
 
     #[test]
-    fn the_sidebar_has_four_rows_and_leaves_the_rest_to_settings() {
+    fn the_sidebar_has_five_rows_and_leaves_the_rest_to_settings() {
         assert_eq!(
             View::SIDEBAR,
-            [View::Home, View::History, View::Dictionary, View::Settings]
+            [
+                View::Home,
+                View::History,
+                View::TalkBack,
+                View::Dictionary,
+                View::Settings
+            ]
         );
         let in_settings: Vec<_> = View::ALL.into_iter().filter(|v| v.in_settings()).collect();
         assert_eq!(
@@ -162,13 +182,14 @@ mod tests {
             let name = match view {
                 View::Manual => "files",
                 View::Notes => "notes",
+                View::TalkBack => "talkback",
                 _ => view.title(),
             };
             assert_eq!(*key, name.to_lowercase());
         }
         keys.sort_unstable();
         keys.dedup();
-        assert_eq!(keys.len(), 9);
+        assert_eq!(keys.len(), 10);
     }
 
     #[test]

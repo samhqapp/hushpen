@@ -1,54 +1,19 @@
-//! The Manual view (code name Files): one place for audio files and for text. A segmented
-//! control in the title bar picks Transcribe (the import queue) or Read aloud, and the choice is kept
-//! in settings. Files dropped anywhere on the window land here.
+//! Files on their way in. Audio and video become text in the Transcribe queue, and text files open
+//! in Talk back, wherever in the window they are dropped.
 
+pub mod drop;
 pub mod extras;
 pub mod panel;
 
 use crate::import::Import;
 use crate::read_aloud::ReadAloud;
-use crate::storage::Storage;
-use gpui_kit::{App, Context, Entity};
+use crate::views::View;
+use drop::Load;
+use gpui_kit::{Context, Entity};
 use hushpen_speech::TextFormat;
-use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
-
-pub const MODE_SETTING: &str = "files.mode";
-/// The group name of the window: the drop zone lights up while files are dragged over any part
-/// of it.
-pub const DROP_GROUP: &str = "window";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    Transcribe,
-    ReadAloud,
-}
-
-impl Mode {
-    pub const ALL: [Mode; 2] = [Mode::Transcribe, Mode::ReadAloud];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Mode::Transcribe => "transcribe",
-            Mode::ReadAloud => "readAloud",
-        }
-    }
-
-    pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|mode| mode.key() == key)
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Mode::Transcribe => "Transcribe",
-            Mode::ReadAloud => "Read aloud",
-        }
-    }
-}
+use std::path::PathBuf;
 
 pub struct Files {
-    storage: Rc<Storage>,
     import: Entity<Import>,
     read_aloud: Option<Entity<ReadAloud>>,
 }
@@ -56,7 +21,6 @@ pub struct Files {
 impl Files {
     /// `read_aloud` is `None` where the window could not give it a text area.
     pub fn new(
-        storage: Rc<Storage>,
         import: Entity<Import>,
         read_aloud: Option<Entity<ReadAloud>>,
         cx: &mut Context<Self>,
@@ -65,11 +29,7 @@ impl Files {
         if let Some(read) = &read_aloud {
             cx.observe(read, |_, _, cx| cx.notify()).detach();
         }
-        Self {
-            storage,
-            import,
-            read_aloud,
-        }
+        Self { import, read_aloud }
     }
 
     pub fn import(&self) -> &Entity<Import> {
@@ -80,64 +40,45 @@ impl Files {
         self.read_aloud.as_ref()
     }
 
-    /// The mode the user last picked.
-    pub fn mode(&self) -> Mode {
-        let saved = self
-            .storage
-            .settings
-            .get(MODE_SETTING)
-            .and_then(|value| value.as_str().and_then(Mode::from_key));
-        match saved {
-            Some(Mode::ReadAloud) if self.read_aloud.is_some() => Mode::ReadAloud,
-            _ => Mode::Transcribe,
+    /// The view that shows what becomes of `paths`.
+    pub fn view_of(&self, paths: &[PathBuf]) -> View {
+        let load = Load::of(paths);
+        if self.read_aloud.is_some() && load.only_texts() {
+            View::TalkBack
+        } else {
+            View::Manual
         }
     }
 
-    pub fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) -> Result<(), String> {
-        self.storage
-            .settings
-            .set(MODE_SETTING, json!(mode.key()))
-            .map_err(|error| error.to_string())?;
-        cx.notify();
-        Ok(())
-    }
-
-    /// Files dropped on the window. Text files open in Read aloud; anything else goes in the
-    /// queue, which refuses what is not an audio file.
+    /// Files dropped on the window. Text files open in Talk back; the rest goes in the queue, which
+    /// says what it cannot read.
     pub fn drop_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        if paths.is_empty() {
+        let Some(read) = self.read_aloud.clone() else {
+            self.add(paths, cx);
             return;
-        }
-        let text = paths.iter().all(|path| is_text(path));
-        let mode = match &self.read_aloud {
-            Some(read) if text => {
-                let first = paths.into_iter().next();
-                read.update(cx, |read, cx| {
-                    if let Some(path) = first {
-                        read.open_text_file(path, cx);
-                    }
-                });
-                Mode::ReadAloud
-            }
-            _ => {
-                self.import
-                    .update(cx, |import, cx| import.add_paths(paths, cx));
-                Mode::Transcribe
-            }
         };
-        // The mode shows even when the setting cannot be written.
-        if let Err(error) = self.set_mode(mode, cx) {
-            log::warn!("the Manual mode was not saved: {error}");
+        let (texts, rest): (Vec<_>, Vec<_>) =
+            paths.into_iter().partition(|path| drop::is_text(path));
+        if !texts.is_empty() {
+            read.update(cx, |read, cx| read.open_text_files(&texts, cx));
+        }
+        self.add(rest, cx);
+    }
+
+    fn add(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if !paths.is_empty() {
+            self.import
+                .update(cx, |import, cx| import.add_paths(paths, cx));
         }
     }
 
-    /// Puts a text in Read aloud and plays it, for Read aloud again in History. A refusal
-    /// shows in Read aloud.
+    /// Puts a text in Talk back and plays it, for Read aloud again in History. A refusal shows
+    /// there.
     pub fn read_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.put_text(text, true, cx);
     }
 
-    /// Puts pasted text in Read aloud, ready to play.
+    /// Puts pasted text in Talk back, ready to play.
     pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.put_text(text, false, cx);
     }
@@ -152,23 +93,7 @@ impl Files {
                 let _ = read.play(cx);
             }
         });
-        if let Err(error) = self.set_mode(Mode::ReadAloud, cx) {
-            log::warn!("the Manual mode was not saved: {error}");
-        }
     }
-
-    pub fn state_json(&self, _cx: &App) -> Value {
-        json!({ "mode": self.mode().key() })
-    }
-}
-
-/// `.txt`, `.md`, and `.markdown`: what Read aloud opens.
-fn is_text(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| {
-        ["txt", "md", "markdown"]
-            .iter()
-            .any(|text| extension.eq_ignore_ascii_case(text))
-    })
 }
 
 #[cfg(test)]

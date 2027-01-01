@@ -214,23 +214,21 @@ impl AsrEngine for Cohere {
         progress: &mut dyn FnMut(f32),
     ) -> Result<Transcript, EngineError> {
         let lang = self.language(options)?;
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let standby = match self {
-            Self::Nano(engine) => engine.use_standby(),
-            Self::Standard(_) => false,
-        };
         // 2 minute windows keep cancel, progress and memory low (280 s windows that fill the
         // model's 8-piece GPU batch were 9% faster but peaked 340 MB higher). The model splits each
         // window at quiet points into pieces of up to 35 s; the overlap keeps an edge word whole.
-        let mut input = Windows::new(source);
+        let mut input = match self {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            // Nano returns individual word times for the join at each edge.
+            Self::Nano(_) => Windows::sized(source, windows::WINDOW, 4 * windows::SAMPLE_RATE),
+            Self::Standard(_) => Windows::new(source),
+        };
         let mut segments = windows::Join::default();
         let mut texts = Vec::new();
         while let Some((window, pcm)) = input.next(cancel)? {
             validate_samples(pcm)?;
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            if let Self::Nano(engine) = self
-                && !standby
-            {
+            if let Self::Nano(engine) = self {
                 match engine.decode(pcm, &lang, cancel) {
                     Ok((text, words)) => {
                         texts.push(text);
@@ -251,7 +249,7 @@ impl AsrEngine for Cohere {
             let model = match self {
                 Self::Standard(engine) => engine.model,
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                Self::Nano(engine) => engine.standby.as_ref().expect("preparing Nano").model,
+                Self::Nano(_) => unreachable!("successful Nano windows continue above"),
             };
             // SAFETY: the bounded window, language, cancel flag, and exclusive model are live
             // throughout.

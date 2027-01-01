@@ -1,5 +1,5 @@
 //! One persistent, isolated Metal session. No transcript or audio touches disk.
-use super::{CancelFlag, EngineError, LoadOptions, Segment, Standard, parse};
+use super::{CancelFlag, EngineError, LoadOptions, Segment, parse};
 use std::ffi::CStr;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -37,10 +37,7 @@ pub(crate) struct Nano {
     pub(super) options: LoadOptions,
     helper: PathBuf,
     cache: PathBuf,
-    // Release ggml's Metal resources before waiting for a busy helper to exit.
-    pub(super) standby: Option<Standard>,
     session: Option<Session>,
-    live_standby: Arc<()>,
 }
 
 struct Session {
@@ -63,16 +60,10 @@ impl Nano {
             helper,
             cache,
             session: None,
-            standby: None,
-            live_standby: Arc::new(()),
         };
-        let cold = !engine.cache.is_file();
         engine.restart()?;
-        if cold {
-            engine.standby = Some(Standard::load(path, options).map_err(io::Error::other)?);
-        } else {
-            engine.session.as_mut().unwrap().ready(&CancelFlag::new())?;
-        }
+        // Only load a second model after the helper has exited.
+        engine.session.as_mut().unwrap().ready(&CancelFlag::new())?;
         Ok(engine)
     }
 
@@ -103,31 +94,7 @@ impl Nano {
         Ok(())
     }
 
-    fn preparing(&self) -> bool {
-        self.standby.is_some()
-            && self
-                .session
-                .as_ref()
-                .and_then(|s| s.greeting.as_ref())
-                .is_some_and(|g| !g.is_finished())
-    }
-
-    pub(super) fn use_standby(&mut self) -> bool {
-        if self.preparing() || Arc::strong_count(&self.live_standby) > 1 {
-            return true;
-        }
-        self.standby = None;
-        false
-    }
-
     pub(super) fn tick(&self) -> Box<dyn FnMut()> {
-        // The server holds this closure across all eager parts of a recording.
-        if self.preparing() {
-            let pin = self.live_standby.clone();
-            return Box::new(move || {
-                let _ = &pin;
-            });
-        }
         let Some(session) = &self.session else {
             return Box::new(|| {});
         };
@@ -361,9 +328,7 @@ fi
                 gpu: true,
                 threads: 1,
             },
-            standby: None,
             session: None,
-            live_standby: Arc::new(()),
         };
         engine.restart().unwrap();
         engine

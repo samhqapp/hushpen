@@ -13,6 +13,7 @@ mod general;
 mod notes;
 mod path;
 mod quick;
+mod reading;
 mod screen;
 mod shortcuts;
 mod storage;
@@ -35,6 +36,9 @@ use gpui_kit::{
 use hushpen_core::os::Os;
 use hushpen_core::shortcut::Slot;
 pub(crate) use quick::{attention, quick};
+pub(crate) use reading::reading;
+#[cfg(test)]
+pub(crate) use reading::reading_rows;
 use std::rc::Rc;
 
 /// The parts of the app the pages show rows of, and the room they have.
@@ -69,6 +73,8 @@ pub(super) struct Page {
     wide: bool,
     /// How wide a pop-up button may be, where a row has less room than a page.
     most: Option<f32>,
+    /// The field of a shortcut stands under its name, in a card too narrow for both.
+    stacked: bool,
 }
 
 /// A change a control makes to the view.
@@ -98,6 +104,7 @@ impl Page {
             look: Look::Full,
             wide: false,
             most: None,
+            stacked: false,
         }
     }
 
@@ -296,10 +303,13 @@ fn notice_of(page: &Page, id: &str, message: String) -> AnyElement {
     )
 }
 
-/// The rows of the Read aloud page, drawn by Read aloud itself so the Manual view shows the
+/// The scope of the rows of reading aloud, in Settings and on Talk back.
+const READING: &str = "settings.readAloud";
+
+/// The rows of the Read aloud page, drawn by Read aloud itself so Talk back shows the
 /// same voice. Preview carries the last error of a read.
 fn read_aloud_rows(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
-    const SCOPE: &str = "settings.readAloud";
+    const SCOPE: &str = READING;
     let Some(read) = page.settings.read(cx).read_aloud.clone() else {
         return Vec::new();
     };
