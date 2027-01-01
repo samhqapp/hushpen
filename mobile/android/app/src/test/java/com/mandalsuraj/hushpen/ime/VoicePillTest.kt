@@ -6,20 +6,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoicePillTest {
-    @Test fun theMicrophoneIsBlueOnceItCanWriteAndGrayWithAShimmerUntilThen() = listOf(KeyboardStyle.Light, KeyboardStyle.Dark).forEach { style ->
-        val ready = voiceLook(KeyboardState(voice = Voice.Ready), style)
-        assertEquals(style.tint, ready.ink)
-        assertFalse(ready.loading || ready.on)
-        val loading = voiceLook(KeyboardState(voice = Voice.Loading), style)
-        assertEquals(style.waiting, loading.ink)
-        assertTrue(loading.loading)
-        assertFalse(loading.on)
-        assertFalse(voiceLook(KeyboardState(voice = Voice.Unavailable), style).loading)
+    @Test fun theMicrophoneIsFilledOnceItCanWriteAndEmptyWithALightOverItUntilThen() {
+        for (voice in listOf(Voice.Ready, Voice.Remote)) assertEquals(VoiceLook(VoiceGlyph.Mic, filled = true), voiceLook(KeyboardState(voice = voice)))
+        for (voice in listOf(Voice.Cold, Voice.Downloading, Voice.Loading, Voice.Unavailable)) assertEquals(VoiceLook(VoiceGlyph.Mic, shines = true), voiceLook(KeyboardState(voice = voice)))
     }
 
     @Test fun aRecordingShowsOverAModelThatStillLoads() {
-        val look = voiceLook(KeyboardState(phase = "listening", voice = Voice.Loading), KeyboardStyle.Light)
-        assertTrue(look.on)
-        assertFalse(look.loading)
+        assertEquals(VoiceLook(VoiceGlyph.Check), voiceLook(KeyboardState(phase = "listening", voice = Voice.Loading)))
+    }
+
+    @Test fun inAPasswordFieldTheMicrophoneIsFaintAndStill() {
+        val look = voiceLook(KeyboardState(voice = Voice.Ready, canDictate = false))
+        assertTrue(look.off)
+        assertFalse(look.shines || look.filled)
     }
 }

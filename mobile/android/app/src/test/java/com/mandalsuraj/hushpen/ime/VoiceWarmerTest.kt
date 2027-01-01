@@ -202,13 +202,9 @@ class VoiceWarmerTest {
         val warmer = warmer()
         fun check(expected: Voice) {
             assertEquals(expected, voice)
-            for (style in listOf(KeyboardStyle.Light, KeyboardStyle.Dark)) {
-                val state = KeyboardState(voice = voice)
-                val ready = voice == Voice.Ready
-                assertEquals(if (ready) style.tint else style.waiting, voiceLook(state, style).ink)
-                val recording = state.copy(phase = "listening")
-                assertEquals(if (ready) style.action else style.waiting, voiceLook(recording, style).fill(recording, style, style.key))
-            }
+            val look = voiceLook(KeyboardState(voice = voice))
+            assertEquals(voice == Voice.Ready || voice == Voice.Remote, look.filled)
+            assertEquals(!look.filled, look.shines)
         }
         check(Voice.Cold)
         warmer.warm(base.copy(installed = false), null)
