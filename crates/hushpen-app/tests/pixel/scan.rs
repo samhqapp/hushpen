@@ -100,6 +100,8 @@ fn color_owners(nodes: &[Node]) -> Vec<(String, Rect)> {
             || node.id.starts_with("settings.cleanup.example.")
             // The menu of AI models fills its chosen option in a soft accent (owner pick).
             || node.id.starts_with("settings.cleanup.aiModel.option.")
+            // The best speech model for the answers has a soft accent under its row (owner pick).
+            || node.id == "models.best"
             || node.id.contains("status")
             || node.id.contains(".state.");
         if allowed {
