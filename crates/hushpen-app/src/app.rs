@@ -264,6 +264,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                     models::Machine {
                         opener: Rc::new(SystemOpener),
                         speakers: crate::meetings::speaker_library(),
+                        long_recordings: models::long_recordings::for_this_computer(),
                     },
                     model_transfer,
                     models::thread_spawner(),

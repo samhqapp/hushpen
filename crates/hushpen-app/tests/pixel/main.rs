@@ -322,7 +322,8 @@ fn selected_view(scene: Scene) -> Option<View> {
         | Scene::ModelsHead
         | Scene::ModelsSearch
         | Scene::ModelsNoMatch
-        | Scene::ModelsCleanupReady => Some(View::Models),
+        | Scene::ModelsCleanupReady
+        | Scene::ModelsLongRecordings => Some(View::Models),
         Scene::Devices | Scene::DevicesBottom => Some(View::Devices),
         // The scrim dims the whole window, so the shell colors do not hold under a sheet.
         Scene::ModelsDetails
@@ -396,6 +397,7 @@ fn check_scenes(scenes: &[Scene], appearance: Appearance) {
                     | Scene::ModelsBottom
                     // The sort header stays under the toolbar, and its card has an edge.
                     | Scene::ModelsHead
+                    | Scene::ModelsLongRecordings
                     | Scene::DevicesBottom
                     | Scene::Settings(
                         SettingsShot::Bottom | SettingsShot::Search | SettingsShot::NoMatch
@@ -534,6 +536,7 @@ fn speech_models_match_their_approved_baselines() {
         Scene::ModelsSearch,
         Scene::ModelsNoMatch,
         Scene::ModelsCleanupReady,
+        Scene::ModelsLongRecordings,
         Scene::ModelsAccess,
         Scene::ModelsDevice,
     ];

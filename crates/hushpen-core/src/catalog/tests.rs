@@ -62,7 +62,7 @@ fn phone_models_use_physical_memory_and_keep_the_desktop_catalog() {
         let pinned = match entry.kind {
             ModelKind::Speech => embedded().whisper(&entry.id),
             ModelKind::Cleanup => embedded().llm(&entry.id),
-            ModelKind::Voice | ModelKind::VoiceExtra | ModelKind::Speakers => None,
+            _ => None,
         };
         assert!(std::ptr::eq(entry, pinned.unwrap()));
     }
@@ -187,6 +187,7 @@ fn every_embedded_model_has_its_kind_and_its_details() {
     for kind in ModelKind::ALL {
         let list = match kind {
             ModelKind::Speech => &embedded().whisper,
+            ModelKind::SpeechExtra => unreachable!("the catalog has no list of these"),
             ModelKind::Cleanup => &embedded().llm,
             ModelKind::Voice => &embedded().voice,
             ModelKind::VoiceExtra => &embedded().voice_extras,

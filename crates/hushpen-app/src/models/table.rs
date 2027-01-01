@@ -19,7 +19,7 @@ use gpui_kit::{
     ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
     relative, svg,
 };
-use hushpen_core::catalog::ModelKind;
+use hushpen_core::catalog::{ModelKind, SPEECH_DEFAULT};
 use hushpen_core::language;
 use std::time::Duration;
 
@@ -56,7 +56,8 @@ pub(super) enum Offer {
         percent: Option<u64>,
         update: bool,
     },
-    /// Nothing to press: the file is checked, or a paired server works on it.
+    /// Nothing to press: the file is checked, a paired server works on it, or an add-on waits
+    /// for its model.
     Busy(&'static str),
     Use,
     InUse,
@@ -164,6 +165,7 @@ impl Models {
                 update: row.updating,
             },
             ModelState::Verifying => Offer::Busy("Checking"),
+            _ if self.waits_for_its_model(row) => Offer::Busy("Get"),
             _ if self.downloads.update_stopped(id) => Offer::Update,
             ModelState::Failed => Offer::Retry,
             ModelState::NotDownloaded if failed(false) => Offer::Retry,
@@ -300,6 +302,14 @@ pub(super) fn lines(models: &Models, kind: ModelKind) -> Vec<Line> {
             ..line
         }));
         lines.sort_by_key(|line| line.standing.map(|standing| standing.place));
+        // The add-on has no place of its own. It stays under its model, wherever that goes.
+        if let Some(line) = add_on(models) {
+            let model = models.index_of(SPEECH_DEFAULT);
+            let under = lines
+                .iter()
+                .position(|line| Some(line.view.index) == model && !line.family);
+            lines.insert(under.map_or(lines.len(), |place| place + 1), line);
+        }
         return lines;
     }
     arrange(&mut lines, models.sort(), |line| Keys {
@@ -308,6 +318,23 @@ pub(super) fn lines(models: &Models, kind: ModelKind) -> Vec<Line> {
         bytes: line.view.bytes,
     });
     lines
+}
+
+/// The row of the add-on for long recordings, on a Mac that can use it. A server has none.
+fn add_on(models: &Models) -> Option<Line> {
+    if models.remote().is_some() {
+        return None;
+    }
+    let (index, rows) = models.of_kind(ModelKind::SpeechExtra);
+    let row = rows.first()?;
+    let query = models.query();
+    (query.trim().is_empty() || search::matches(row, query, row.entry.bytes())).then(|| Line {
+        offer: models.offer(row),
+        focus: [row.focus[INFO].clone(), row.focus[PRIMARY].clone()],
+        view: row_view(index, row, "", models),
+        family: false,
+        standing: None,
+    })
 }
 
 /// The one row of all the packs, while the search matches any of them.
@@ -367,7 +394,7 @@ fn family(models: &Models, packs: &[usize], used: &str) -> Option<Line> {
 /// The title of the card of `kind`, and what the models in it are for.
 fn section_text(kind: ModelKind) -> (&'static str, &'static str) {
     match kind {
-        ModelKind::Speech => (
+        ModelKind::Speech | ModelKind::SpeechExtra => (
             "Speech to text",
             "Each model says which languages it knows and if it can translate.",
         ),

@@ -17,6 +17,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(super) fn folder(data: &DataDir, entry: &ModelEntry) -> PathBuf {
     match entry.kind {
         ModelKind::Speech => data.whisper_models_dir(),
+        ModelKind::SpeechExtra => data
+            .whisper_models_dir()
+            .join(hushpen_store::parakeet_encoder::BUNDLE),
         ModelKind::Cleanup => data.llm_models_dir(),
         ModelKind::Voice | ModelKind::VoiceExtra => {
             data.tts_models_dir().join(entry.voice_folder())
@@ -367,6 +370,9 @@ pub(super) fn run_download(
 
 /// Deletes every file of `entry` with its stamp, then a voice model's emptied folder.
 pub(super) fn remove(data: &DataDir, entry: &ModelEntry) -> std::io::Result<()> {
+    if entry.kind == ModelKind::SpeechExtra {
+        return hushpen_store::parakeet_encoder::delete(data);
+    }
     if entry.kind == ModelKind::VoiceExtra {
         let names = entry.files.iter().map(|file| file.file.as_str());
         return model_files::remove_all(&folder(data, entry), names);

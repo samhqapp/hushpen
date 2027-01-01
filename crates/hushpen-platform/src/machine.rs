@@ -32,6 +32,18 @@ pub fn system() -> String {
     }
 }
 
+/// The major version of macOS on a Mac with Apple silicon, and `None` on every other computer.
+pub fn apple_silicon_macos() -> Option<isize> {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    return Some(
+        objc2_foundation::NSProcessInfo::processInfo()
+            .operatingSystemVersion()
+            .majorVersion,
+    );
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    None
+}
+
 /// "Apple M4 Pro", "AMD Ryzen 7", or "Intel Core i7".
 pub fn chip() -> Option<String> {
     #[cfg(target_os = "macos")]

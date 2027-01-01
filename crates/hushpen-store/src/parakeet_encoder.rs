@@ -5,7 +5,8 @@ use crate::model_files::{self, Check};
 use hushpen_core::catalog::{self, ModelFile};
 use std::path::{Path, PathBuf};
 
-const BUNDLE: &str = "parakeet_v3/Encoder.mlmodelc";
+/// Its folder, in the folder of the speech models.
+pub const BUNDLE: &str = "parakeet_v3/Encoder.mlmodelc";
 
 fn complete(dir: &Path, pins: &[ModelFile]) -> bool {
     pins.iter().all(|file| {

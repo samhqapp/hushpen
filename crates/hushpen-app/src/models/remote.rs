@@ -93,7 +93,9 @@ fn part(kind: ModelKind) -> Option<Part> {
     match kind {
         ModelKind::Speech => Some(Part::Speech),
         ModelKind::Cleanup => Some(Part::Cleanup),
-        ModelKind::Voice | ModelKind::VoiceExtra | ModelKind::Speakers => None,
+        ModelKind::SpeechExtra | ModelKind::Voice | ModelKind::VoiceExtra | ModelKind::Speakers => {
+            None
+        }
     }
 }
 

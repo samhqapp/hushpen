@@ -128,6 +128,9 @@ pub const RETIRED_SPEECH: &[&str] = &[
 pub enum ModelKind {
     /// A speech model (`models/whisper/<file>`, including Parakeet).
     Speech,
+    /// The part of [`SPEECH_DEFAULT`] that only some Macs can use, see [`parakeet_encoder`]. The
+    /// catalog has no list of these, and the Models view shows it under its model.
+    SpeechExtra,
     /// An AI cleanup model (`models/llm/<id>.gguf`).
     Cleanup,
     /// A voice model for Read aloud (`models/tts/<id>/`).
@@ -139,6 +142,7 @@ pub enum ModelKind {
 }
 
 impl ModelKind {
+    /// Every kind with a list in the catalog.
     pub const ALL: [ModelKind; 5] = [
         ModelKind::Speech,
         ModelKind::Cleanup,
@@ -151,6 +155,7 @@ impl ModelKind {
     pub fn key(self) -> &'static str {
         match self {
             ModelKind::Speech => "speech",
+            ModelKind::SpeechExtra => "speech_extra",
             ModelKind::Cleanup => "cleanup",
             ModelKind::Voice => "voice",
             ModelKind::VoiceExtra => "voice_extra",
@@ -162,6 +167,7 @@ impl ModelKind {
     fn list(self) -> &'static str {
         match self {
             ModelKind::Speech => "whisper",
+            ModelKind::SpeechExtra => "speech_extras",
             ModelKind::Cleanup => "llm",
             ModelKind::Voice => "voice",
             ModelKind::VoiceExtra => "voice_extras",
@@ -552,7 +558,10 @@ impl Catalog {
                 ModelKind::Voice | ModelKind::VoiceExtra => {
                     format!("{}/{}", entry.voice_folder(), file.file)
                 }
-                ModelKind::Speech | ModelKind::Cleanup | ModelKind::Speakers => file.file.clone(),
+                ModelKind::Speech
+                | ModelKind::SpeechExtra
+                | ModelKind::Cleanup
+                | ModelKind::Speakers => file.file.clone(),
             };
             if let Some(file) = entry.files.iter().find(|f| !places.insert(place(f))) {
                 return Err(format!("the file `{}` is listed twice", file.file));

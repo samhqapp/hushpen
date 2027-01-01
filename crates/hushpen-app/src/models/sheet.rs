@@ -81,9 +81,12 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
         "Languages",
         languages_text(row.entry.languages),
     )];
-    // No benchmark page rates the speaker model or a part of a voice model, so their sheets claim
-    // no rating.
-    if !matches!(row.entry.kind, ModelKind::Speakers | ModelKind::VoiceExtra) {
+    // No benchmark page rates the speaker model or a part of a model, so their sheets claim no
+    // rating.
+    if matches!(
+        row.entry.kind,
+        ModelKind::Speech | ModelKind::Cleanup | ModelKind::Voice
+    ) {
         facts.push(fact(
             palette,
             "accuracy",
@@ -97,14 +100,19 @@ pub fn render(models: &Entity<Models>, window: &mut Window, cx: &mut App) -> Opt
             info.as_ref().map(|i| scale(i.speed, SPEED)),
         ));
     }
+    // The add-on for long recordings has no compression or memory of its own to name.
+    if row.entry.kind != ModelKind::SpeechExtra {
+        facts.extend([
+            fact(
+                palette,
+                "quantization",
+                "Compression",
+                info.as_ref().map(|i| quantization_text(&i.quantization)),
+            ),
+            fact(palette, "memory", "Memory", info.as_ref().map(memory_text)),
+        ]);
+    }
     facts.extend([
-        fact(
-            palette,
-            "quantization",
-            "Compression",
-            info.as_ref().map(|i| quantization_text(&i.quantization)),
-        ),
-        fact(palette, "memory", "Memory", info.as_ref().map(memory_text)),
         fact(
             palette,
             "size",
