@@ -17,8 +17,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -33,11 +36,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 
@@ -103,14 +111,20 @@ fun ProgressRing(part: Float?, color: Color = LocalIos.current.tint) {
     }
 }
 
-/** The first of [texts] that fits on one line. When none does, the last one ends in an ellipsis. */
+/** The first of [texts] that fits on one line. When none does, the last one ends in an ellipsis. Long lists are full of these, so only the texts up to that one are measured. */
 @Composable
-fun FirstThatFits(texts: List<String>, style: TextStyle, color: Color, modifier: Modifier = Modifier) = Layout(
-    { texts.forEach { Text(it, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
-    // A screen reader hears the whole text, and hears it once.
-    modifier.clearAndSetSemantics { text = AnnotatedString(texts.first()) },
-) { measurables, constraints ->
-    val fits = measurables.firstOrNull { it.maxIntrinsicWidth(constraints.maxHeight) <= constraints.maxWidth } ?: measurables.last()
-    val body = fits.measure(constraints.copy(minWidth = 0))
-    layout(body.width, body.height) { body.placeRelative(0, 0) }
+fun FirstThatFits(texts: List<String>, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
+    val measurer = rememberTextMeasurer(texts.size)
+    val shown = remember { mutableStateOf<TextLayoutResult?>(null) }
+    Layout(
+        // A screen reader hears the whole text, and hears it once.
+        modifier.clearAndSetSemantics { text = AnnotatedString(texts.first()) }.drawBehind {
+            shown.value?.let { drawText(it, color, Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - it.size.width else 0f, 0f)) }
+        },
+    ) { _, constraints ->
+        val line = texts.firstNotNullOfOrNull { text -> measurer.measure(text, style, softWrap = false, maxLines = 1).takeIf { it.size.width <= constraints.maxWidth } }
+            ?: measurer.measure(texts.last(), style, TextOverflow.Ellipsis, softWrap = false, maxLines = 1, constraints = Constraints(maxWidth = constraints.maxWidth))
+        shown.value = line
+        layout(line.size.width.coerceAtLeast(constraints.minWidth), line.size.height.coerceAtLeast(constraints.minHeight)) { }
+    }
 }
