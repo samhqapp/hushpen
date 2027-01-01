@@ -21,6 +21,27 @@ use crate::asr::{
 };
 use crate::windows::{self, Windows};
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+unsafe extern "C" {
+    fn hushpen_turbo_headroom() -> bool;
+    fn hushpen_turbo_pair(enabled: bool);
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn paired<T>(run: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            // SAFETY: only the calling thread's decoder flag changes.
+            unsafe { hushpen_turbo_pair(false) };
+        }
+    }
+    let _reset = Reset;
+    // SAFETY: both workers have the same model, job and cancellation flag.
+    unsafe { hushpen_turbo_pair(true) };
+    run()
+}
+
 extern "C" fn abort_requested(user_data: *mut c_void) -> bool {
     // SAFETY: `user_data` is the `AtomicBool` of a `CancelFlag` that outlives the `full()` call.
     unsafe { (*(user_data as *const AtomicBool)).load(Ordering::Relaxed) }
@@ -243,6 +264,8 @@ impl AsrEngine for WhisperEngine {
         let mut detected = language.map(str::to_owned);
         let mut input = Windows::new(source);
         let mut number = 0;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let mut second = None;
         while let Some((window, pcm)) = input.next(cancel)? {
             if cancel.is_cancelled() {
                 return Err(EngineError::Cancelled);
@@ -256,8 +279,110 @@ impl AsrEngine for WhisperEngine {
                     windows::OVERLAP / windows::SAMPLE_RATE,
                 );
             }
-            let (found, language_used) =
-                self.run_window(pcm, detected.as_deref(), &preferred, options, cancel)?;
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            if window.keep_to != usize::MAX && detected.is_some() && self.gpu
+                && self.multilingual && !self.translates
+                // SAFETY: reads only host memory statistics.
+                && unsafe { hushpen_turbo_headroom() }
+            {
+                let first = pcm.to_vec();
+                // A growing recording reports zero progress. Never wait for a
+                // second live window before giving the first one to the decoder.
+                let state = if input.fraction_read() == 0.0 {
+                    None
+                } else {
+                    second
+                        .get_or_insert_with(|| self._context.create_state().ok())
+                        .as_mut()
+                };
+                let Some(state) = state else {
+                    let (found, _) = Self::run_window(
+                        &mut self.state,
+                        (self.threads, &self.vad_model),
+                        &first,
+                        detected.as_deref(),
+                        &preferred,
+                        options,
+                        cancel,
+                    )?;
+                    segments.add(&window, found);
+                    progress(input.fraction_read());
+                    continue;
+                };
+                let (next_window, next_pcm) = input.next(cancel)?.ok_or(EngineError::NoAudio)?;
+                number += 1;
+                let lang = detected.as_deref();
+                let threads = self.threads;
+                let vad = &self.vad_model;
+                let pref = &preferred;
+                let (a, b) = std::thread::scope(|scope| {
+                    let other = scope.spawn(move || {
+                        paired(|| {
+                            Self::run_window(
+                                state,
+                                (threads, vad),
+                                next_pcm,
+                                lang,
+                                pref,
+                                options,
+                                cancel,
+                            )
+                        })
+                    });
+                    let a = paired(|| {
+                        Self::run_window(
+                            &mut self.state,
+                            (threads, vad),
+                            &first,
+                            lang,
+                            pref,
+                            options,
+                            cancel,
+                        )
+                    });
+                    (
+                        a,
+                        other
+                            .join()
+                            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                    )
+                });
+                let mut finish = |result: Result<(Vec<Segment>, String), EngineError>,
+                                  audio: &[f32]| {
+                    if result.is_ok() || cancel.is_cancelled() {
+                        return result;
+                    }
+                    // Retry the same samples with the ordinary single-window graph.
+                    Self::run_window(
+                        &mut self.state,
+                        (threads, vad),
+                        audio,
+                        lang,
+                        pref,
+                        options,
+                        cancel,
+                    )
+                };
+                segments.add(&window, finish(a, &first)?.0);
+                segments.add(&next_window, finish(b, next_pcm)?.0);
+                progress(if next_window.keep_to == usize::MAX {
+                    1.0
+                } else {
+                    input.fraction_read()
+                });
+                continue;
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            drop(second.take());
+            let (found, language_used) = Self::run_window(
+                &mut self.state,
+                (self.threads, &self.vad_model),
+                pcm,
+                detected.as_deref(),
+                &preferred,
+                options,
+                cancel,
+            )?;
             // Later windows reuse the language of the first one instead of detecting again.
             if !found.is_empty() {
                 detected.get_or_insert(language_used);
@@ -284,7 +409,8 @@ impl AsrEngine for WhisperEngine {
 impl WhisperEngine {
     /// One whisper call. Returns the segments in window time and the language used.
     fn run_window(
-        &mut self,
+        state: &mut WhisperState,
+        (threads, vad_model): (usize, &str),
         pcm: &[f32],
         language: Option<&str>,
         preferred: &[i32],
@@ -293,13 +419,13 @@ impl WhisperEngine {
     ) -> Result<(Vec<Segment>, String), EngineError> {
         let pcm = &crate::vad::even_level(pcm);
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-        params.set_n_threads(i32::try_from(self.threads).unwrap_or(i32::MAX));
+        params.set_n_threads(i32::try_from(threads).unwrap_or(i32::MAX));
         params.set_language(language);
         params.set_translate(options.translate);
         params.set_no_context(true);
         params.set_suppress_nst(true);
         params.set_no_speech_thold(0.6);
-        params.set_vad_model_path(Some(&self.vad_model));
+        params.set_vad_model_path(Some(vad_model));
         params.set_vad_params(crate::vad::params());
         params.enable_vad(true);
         params.set_print_progress(false);
@@ -331,7 +457,7 @@ impl WhisperEngine {
             );
         }
 
-        let outcome = self.state.full(params, pcm);
+        let outcome = state.full(params, pcm);
         // An abort surfaces as GenericError(-6) in the encoder or (-9) in the decoder. The
         // flag is the proof that we asked for it, so it decides, whatever code came back.
         if cancel.is_cancelled() {
@@ -340,7 +466,7 @@ impl WhisperEngine {
         outcome.map_err(|err| EngineError::Failed(err.to_string()))?;
 
         let mut segments = Vec::new();
-        for segment in self.state.as_iter() {
+        for segment in state.as_iter() {
             let text = segment
                 .to_str_lossy()
                 .map_err(|err| EngineError::Failed(err.to_string()))?
@@ -353,7 +479,7 @@ impl WhisperEngine {
         }
         let used = match language {
             Some(code) => code.to_owned(),
-            None => get_lang_str(self.state.full_lang_id_from_state())
+            None => get_lang_str(state.full_lang_id_from_state())
                 .unwrap_or("und")
                 .to_owned(),
         };
