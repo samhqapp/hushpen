@@ -3558,12 +3558,7 @@ struct whisper_state * whisper_init_state(whisper_context * ctx) {
     }
 #endif
 
-    int initial_tokens = ctx->model.hparams.n_text_ctx;
-#if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)
-    // The scheduler grows to fit longer prompts on demand.
-    initial_tokens = std::min(8, initial_tokens);
-#endif
-    state->logits.reserve(ctx->vocab.n_vocab * initial_tokens);
+    state->logits.reserve(ctx->vocab.n_vocab * ctx->model.hparams.n_text_ctx);
 
     state->batch = whisper_batch_init(ctx->model.hparams.n_text_ctx, WHISPER_MAX_DECODERS);
 
@@ -3629,7 +3624,10 @@ struct whisper_state * whisper_init_state(whisper_context * ctx) {
     {
         bool ok = whisper_sched_graph_init(state->sched_decode, state->backends,
                 [&]() {
-                    const int n_tokens = initial_tokens;
+                    const auto & hparams = ctx->model.hparams;
+
+                    // TODO: make sure this is the worst-case scenario
+                    const int n_tokens = hparams.n_text_ctx;
                     const int n_past   = 0;
 
                     whisper_batch_prep_legacy(state->batch, nullptr, n_tokens, n_past, 0);

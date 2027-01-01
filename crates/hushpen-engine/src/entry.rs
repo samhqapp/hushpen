@@ -64,17 +64,14 @@ fn load_speech_model(
     load_with_detector(model, options, None)
 }
 
-pub(crate) fn is_unified(model: &Path) -> bool {
-    crate::server::model_name(model) == hushpen_core::catalog::SPEECH_UNIFIED
-        || crate::unified::is_tdt(model)
-}
-
 fn load_with_detector(
     model: &Path,
     options: LoadOptions,
     detector: Option<&Path>,
 ) -> Result<Box<dyn AsrEngine>, EngineError> {
-    if is_unified(model) {
+    if crate::server::model_name(model) == hushpen_core::catalog::SPEECH_UNIFIED
+        || crate::unified::is_tdt(model)
+    {
         return Ok(Box::new(crate::unified::Unified::load(model, options)?));
     }
     if crate::tiny_asr::is_tiny_asr(model) {

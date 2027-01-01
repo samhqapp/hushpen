@@ -392,13 +392,10 @@ fn warm_file(file: File) -> std::io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn scratch_delay(path: &Path) -> Duration {
+fn scratch_delay(elapsed: Duration, remaining: Option<Duration>) -> Duration {
     // Keep expensive decoder state across short pauses between dictations.
-    Duration::from_secs(if crate::entry::is_unified(path) {
-        2
-    } else {
-        30
-    })
+    let delay = Duration::from_secs(30).saturating_sub(elapsed);
+    remaining.unwrap_or(delay).min(delay)
 }
 
 impl Worker {
@@ -413,9 +410,8 @@ impl Worker {
             let timer = {
                 let elapsed = held.last_work.map_or(Duration::ZERO, |time| time.elapsed());
                 let remaining = timer.map(|limit| limit.saturating_sub(elapsed));
-                if scratch_pending && let Some(model) = &held.model {
-                    let delay = scratch_delay(&model.path).saturating_sub(elapsed);
-                    Some(remaining.unwrap_or(delay).min(delay))
+                if scratch_pending {
+                    Some(scratch_delay(elapsed, remaining))
                 } else {
                     remaining
                 }
@@ -1765,28 +1761,17 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn scratch_delay_preserves_state_between_short_dictations() {
-        for path in [
-            "tdt_ctc-110m-q8_0.gguf",
-            "nemotron-labs-unified-asr-0.6b-q8_0.gguf",
-        ] {
-            assert_eq!(scratch_delay(Path::new(path)), Duration::from_secs(2));
-        }
-        for path in [
-            "ggml-base-q5_1.bin",
-            "ggml-small-q5_1.bin",
-            "ggml-large-v3-turbo-q5_0.bin",
-            "ggml-parakeet-tdt-0.6b-v3-q4_k.bin",
-            "cohere-transcribe-2-q4_k.gguf",
-        ] {
-            assert_eq!(scratch_delay(Path::new(path)), Duration::from_secs(30));
-        }
+        let secs = Duration::from_secs;
+        assert_eq!(scratch_delay(secs(10), None), secs(20));
+        assert_eq!(scratch_delay(secs(30), None), Duration::ZERO);
+        assert_eq!(scratch_delay(secs(10), Some(secs(5))), secs(5));
     }
 
     #[cfg(target_os = "macos")]
     #[test]
     fn a_break_releases_scratch_without_reloading_the_model() {
         let mut session = Session::start(0);
-        session.load("tdt_ctc-110m-q8_0.gguf");
+        session.load_with("ggml-tiny.en.bin", PAGE_OUT_AFTER_1S);
         session.transcribe(1, None);
         session.until_result(1);
         let counts = &session.counts;
