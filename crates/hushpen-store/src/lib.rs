@@ -10,6 +10,8 @@ pub mod history;
 pub mod log_file;
 pub mod meeting;
 pub mod model_files;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub mod nano_cache;
 pub mod parakeet_encoder;
 #[cfg(feature = "downloads")]
 pub mod net;

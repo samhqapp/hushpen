@@ -108,6 +108,19 @@ impl EngineHost {
         self.client.status()
     }
 
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub fn forget_deleted(&self, id: &str) {
+        let mut asked = lock(&self.asked);
+        if asked
+            .as_ref()
+            .is_some_and(|load| hushpen_engine::server::model_name(&load.spec.path) == id)
+        {
+            *asked = None;
+            *lock(&self.problem) = None;
+            self.client.unload();
+        }
+    }
+
     /// Runs every second. It loads what changed, and tries a failed load again after a while.
     pub fn follow_settings(&self, settings: &Map<String, Value>) {
         let cpus = std::thread::available_parallelism().map_or(2, usize::from);

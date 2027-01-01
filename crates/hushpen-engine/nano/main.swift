@@ -22,6 +22,17 @@ watcher.setEventHandler { _exit(0) }
 watcher.resume()
 guard getppid() == parent else { exit(2) }
 
+// Models unlinks the GGUF, then waits for this lock before clearing the
+// cache. Register first and check the inode again to cover startup races.
+let modelFD = open(CommandLine.arguments[1], O_RDONLY)
+guard modelFD >= 0, flock(modelFD, LOCK_SH) == 0 else { exit(2) }
+let removal = DispatchSource.makeFileSystemObjectSource(fileDescriptor: modelFD,
+    eventMask: .delete, queue: .global())
+removal.setEventHandler { _exit(0) }
+removal.resume()
+var modelStat = stat()
+guard fstat(modelFD, &modelStat) == 0, modelStat.st_nlink > 0 else { exit(2) }
+
 let started = ProcessInfo.processInfo.systemUptime
 func profileLoad(_ phase: String) {
     #if DEBUG

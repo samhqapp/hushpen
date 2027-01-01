@@ -53,8 +53,7 @@ struct Session {
 impl Nano {
     pub(super) fn load(path: &Path, options: LoadOptions) -> io::Result<Self> {
         let helper = std::env::current_exe()?.with_file_name("hushpen_nano");
-        let cache = hushpen_store::data_dir::resolve_from_env()
-            .join("cache/nano")
+        let cache = hushpen_store::nano_cache::folder(&hushpen_store::data_dir::resolve_from_env())
             .join(
                 "nano_v1_190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037.packed",
             );
