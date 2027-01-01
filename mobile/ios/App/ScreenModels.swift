@@ -13,8 +13,8 @@ final class OnboardingModel {
     var setupDone: Bool { microphoneGranted && keyboardReady }
 
     func refresh() {
-        let status = PhoneTrace.points.beginInterval("Onboarding status")
-        defer { PhoneTrace.points.endInterval("Onboarding status", status) }
+        let interval = PhoneTrace.points.beginInterval("Onboarding status")
+        defer { PhoneTrace.points.endInterval("Onboarding status", interval) }
         switch AVAudioApplication.shared.recordPermission {
         case .granted: microphone = "Allowed"
         case .denied: microphone = "Denied"
