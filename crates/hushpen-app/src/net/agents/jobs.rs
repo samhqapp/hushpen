@@ -10,7 +10,7 @@ use crate::{
     tts_host::VoiceModel,
 };
 use futures::StreamExt;
-use gpui_kit::{App, AppContext as _, Entity};
+use gpui_kit::{App, Entity};
 use hushpen_core::{dictation::AppEvent, onboarding::KeyGate};
 use hushpen_engine::{EngineClient, ImportSpec, JobOutcome};
 use hushpen_speech::{SAMPLE_RATE, SpeechEvent, TextFormat, prepare, synthesize};

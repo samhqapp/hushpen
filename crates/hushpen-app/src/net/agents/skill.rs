@@ -1,3 +1,4 @@
+use hushpen_store::model_files::hex;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -75,9 +76,7 @@ fn state(dir: &Path) -> SkillState {
     if bytes == TEXT.as_bytes() {
         return Current;
     }
-    if fs::read_to_string(dir.join(".hushpen_sha256")).ok()
-        == Some(format!("{:x}", Sha256::digest(bytes)))
-    {
+    if fs::read_to_string(dir.join(".hushpen_sha256")).ok() == Some(hex(&Sha256::digest(bytes))) {
         Outdated
     } else {
         Modified
@@ -127,7 +126,7 @@ fn change(dir: &Path, install: bool) -> Result<(), String> {
     } else if before == SkillState::Outdated {
         hushpen_store::atomic::write(&path, TEXT.as_bytes()).map_err(|e| e.to_string())?;
     }
-    hushpen_store::atomic::write(&digest, format!("{:x}", Sha256::digest(TEXT)).as_bytes())
+    hushpen_store::atomic::write(&digest, hex(&Sha256::digest(TEXT)).as_bytes())
         .map_err(|e| e.to_string())
 }
 
@@ -146,11 +145,7 @@ fn agents_skill_preserves_edits() {
     assert!(change(&dir, true).is_err());
     assert!(change(&dir, false).is_err());
     assert_eq!(fs::read_to_string(dir.join("SKILL.md")).unwrap(), "edited");
-    fs::write(
-        dir.join(".hushpen_sha256"),
-        format!("{:x}", Sha256::digest("edited")),
-    )
-    .unwrap();
+    fs::write(dir.join(".hushpen_sha256"), hex(&Sha256::digest("edited"))).unwrap();
     assert_eq!(state(&dir), Outdated);
     change(&dir, true).unwrap();
     change(&dir, false).unwrap();
