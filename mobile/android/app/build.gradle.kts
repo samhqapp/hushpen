@@ -102,6 +102,7 @@ dependencies {
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.navigation.compose)
     implementation(libs.androidx.core)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.coroutines.android)
     implementation(libs.jna) { artifact { type = "aar"; extension = "aar" } }
     implementation(libs.mlkit.prompt)
