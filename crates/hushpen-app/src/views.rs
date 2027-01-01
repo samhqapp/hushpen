@@ -13,6 +13,8 @@ pub enum View {
     Manual,
     /// Text that is read aloud.
     TalkBack,
+    /// What the other tools on this computer may use.
+    Agents,
     Dictionary,
     Models,
     Devices,
@@ -21,12 +23,13 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [View; 10] = [
+    pub const ALL: [View; 11] = [
         View::Home,
         View::History,
         View::Notes,
         View::Manual,
         View::TalkBack,
+        View::Agents,
         View::Dictionary,
         View::Models,
         View::Devices,
@@ -36,11 +39,12 @@ impl View {
 
     /// The rows of the sidebar. Manual has none: it opens from the Transcribe tab on Home, and its
     /// title stays Home. Notes has none: a meeting opens from History.
-    /// Models, Devices and About open from Settings.
-    pub const SIDEBAR: [View; 5] = [
+    /// Models, Devices and About open from Settings. Agents shows only while its switch is on.
+    pub const SIDEBAR: [View; 6] = [
         View::Home,
         View::History,
         View::TalkBack,
+        View::Agents,
         View::Dictionary,
         View::Settings,
     ];
@@ -62,6 +66,7 @@ impl View {
             View::Notes => "Meeting",
             View::Manual => "Manual",
             View::TalkBack => "Talk back",
+            View::Agents => "Agents",
             View::Dictionary => "Dictionary",
             View::Models => "Models",
             View::Devices => "Devices",
@@ -76,6 +81,7 @@ impl View {
             View::Home => "Your dictation at a glance",
             View::Manual => "Audio and video files to text",
             View::TalkBack => "Your text, read aloud",
+            View::Agents => "Let other tools use Hushpen",
             View::History => "Everything you said, newest first",
             View::Notes => "Your notes and recorded calls",
             View::Dictionary => "Names and words Hushpen should know",
@@ -96,6 +102,7 @@ impl View {
             View::Notes => "notes",
             View::Manual => "files",
             View::TalkBack => "talkback",
+            View::Agents => "agents",
             View::Dictionary => "dictionary",
             View::Models => "models",
             View::Devices => "devices",
@@ -119,6 +126,7 @@ impl View {
             View::Notes => IconName::NotebookPen,
             View::Manual => IconName::Files,
             View::TalkBack => IconName::Speech,
+            View::Agents => IconName::Bot,
             View::Dictionary => IconName::BookA,
             View::Models => IconName::Cpu,
             View::Devices => IconName::Smartphone,
@@ -147,6 +155,7 @@ mod tests {
                 "Meeting",
                 "Manual",
                 "Talk back",
+                "Agents",
                 "Dictionary",
                 "Models",
                 "Devices",
@@ -157,13 +166,14 @@ mod tests {
     }
 
     #[test]
-    fn the_sidebar_has_five_rows_and_leaves_the_rest_to_settings() {
+    fn the_sidebar_has_six_rows_and_leaves_the_rest_to_settings() {
         assert_eq!(
             View::SIDEBAR,
             [
                 View::Home,
                 View::History,
                 View::TalkBack,
+                View::Agents,
                 View::Dictionary,
                 View::Settings
             ]
@@ -189,7 +199,7 @@ mod tests {
         }
         keys.sort_unstable();
         keys.dedup();
-        assert_eq!(keys.len(), 10);
+        assert_eq!(keys.len(), View::ALL.len());
     }
 
     #[test]
