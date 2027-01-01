@@ -551,6 +551,23 @@ pub(super) fn slider<F: Fn(f32, &mut App) + 'static>(
     slider: Slider,
     set: F,
 ) -> impl IntoElement + use<F> {
+    slider_frame(palette, slider, set).flex_none().w(px(size::SLIDER_WIDTH + 2.0 * FOCUS_OUTSET))
+}
+
+/// A [`Slider`] as wide as the room beside it, such as the time line of a read.
+pub fn wide_slider<F: Fn(f32, &mut App) + 'static>(
+    palette: Palette,
+    slider: Slider,
+    set: F,
+) -> impl IntoElement + use<F> {
+    slider_frame(palette, slider, set).flex_1().min_w_0()
+}
+
+fn slider_frame<F: Fn(f32, &mut App) + 'static>(
+    palette: Palette,
+    slider: Slider,
+    set: F,
+) -> impl IntoElement + Styled + use<F> {
     let Slider {
         id,
         label,
@@ -559,13 +576,11 @@ pub(super) fn slider<F: Fn(f32, &mut App) + 'static>(
         focus,
     } = slider;
     let value = position.clamp(0.0, 1.0);
-    let travel = size::SLIDER_WIDTH - size::SWITCH_KNOB;
     let rail = div()
         .relative()
-        .flex_none()
         .flex()
         .items_center()
-        .w(px(size::SLIDER_WIDTH))
+        .w_full()
         .h(px(size::SWITCH_KNOB))
         .child(
             div()
@@ -582,15 +597,23 @@ pub(super) fn slider<F: Fn(f32, &mut App) + 'static>(
                 ),
         )
         .child(
+            // The way of the knob: the rail without the width of the knob.
             div()
                 .absolute()
                 .top_0()
-                .left(px(value * travel))
-                .size(px(size::SWITCH_KNOB))
-                .rounded(px(radius::FULL))
-                .border_1()
-                .border_color(palette.separator)
-                .bg(palette.on_accent),
+                .left_0()
+                .right(px(size::SWITCH_KNOB))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(relative(value))
+                        .size(px(size::SWITCH_KNOB))
+                        .rounded(px(radius::FULL))
+                        .border_1()
+                        .border_color(palette.separator)
+                        .bg(palette.on_accent),
+                ),
         );
     // The rail's place on screen, from the frame that drew it, maps a pointer to a value.
     let rail_bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
@@ -598,6 +621,7 @@ pub(super) fn slider<F: Fn(f32, &mut App) + 'static>(
         let rail_bounds = Rc::clone(&rail_bounds);
         Rc::new(move |x: Pixels| {
             let rail = rail_bounds.get();
+            let travel = (f32::from(rail.size.width) - size::SWITCH_KNOB).max(1.0);
             ((f32::from(x - rail.origin.x) - size::SWITCH_KNOB / 2.0) / travel).clamp(0.0, 1.0)
         })
     };
@@ -617,7 +641,6 @@ pub(super) fn slider<F: Fn(f32, &mut App) + 'static>(
         .aria_min_numeric_value(0.0)
         .aria_max_numeric_value(1.0)
         .track_focus(focus)
-        .flex_none()
         .p(px(FOCUS_OUTSET))
         .relative()
         .left(px(FOCUS_OUTSET))

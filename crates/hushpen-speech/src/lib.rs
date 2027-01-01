@@ -8,7 +8,9 @@ mod synthesis;
 pub mod text;
 
 pub use synthesis::{SpeechEvent, Synthesis, synthesize};
-pub use text::{MAX_TEXT_BYTES, TextFormat, prepare, read_text_file};
+pub use text::{
+    MAX_TEXT_BYTES, TextFormat, chunk_ranges, prepare, read_text_file, sentence_ranges,
+};
 
 use hushpen_core::error::SPEECH_FAILED;
 use std::fmt;

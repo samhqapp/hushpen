@@ -32,7 +32,7 @@ pub use data_folder::{MoveState, move_sheet};
 use login::LoginCache;
 pub use login::LoginToggle;
 pub use pages::{Place, Section, SettingsPage};
-pub(crate) use panel::{Around, attention, hits, model_controls, quick, render, search_field};
+pub(crate) use panel::{Around, attention, hits, model_controls, quick, reading, render, search_field};
 
 impl gpui_kit::EventEmitter<crate::views::View> for Settings {}
 pub(crate) use prompt::render as prompt_sheet;
@@ -280,7 +280,7 @@ impl Settings {
         self.tuning = Some(tuning);
     }
 
-    /// Connects the Read aloud page to the voice the Manual view reads with.
+    /// Connects the Read aloud page to the voice Talk back reads with.
     pub fn attach_read_aloud(&mut self, read: Entity<ReadAloud>, cx: &mut Context<Self>) {
         cx.observe(&read, |_, _, cx| cx.notify()).detach();
         self.read_aloud = Some(read);
