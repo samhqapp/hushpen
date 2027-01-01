@@ -66,8 +66,9 @@ fun ReadAloudScreen(repository: PhoneRepository, downloads: DownloadControl, bef
     fun save(next: ReadAloudPrefs) = work.run { repository.setReadAloud(next) }
     // After a download or a delete, a voice model that is on the phone is in use without another tap.
     LaunchedEffect(models) {
-        val next = prefs.among(downloaded.map { it.id })
-        if (next != prefs) save(next)
+        val before = prefs
+        val next = before.among(downloaded.map { it.id })
+        if (next != before) work.run { repository.setReadAloud(next, expected = before) }
     }
     fun speak(with: ReadAloudPrefs = prefs) {
         reading.toggle(repository::stopSpeaking) { work.run { repository.speak(sample.ifBlank { SAMPLE }, with) } }

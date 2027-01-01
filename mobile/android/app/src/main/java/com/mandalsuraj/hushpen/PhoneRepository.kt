@@ -290,9 +290,13 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             downloadFiles.finish(id)
         }
         if (isVoice(id)) return@withContext try {
-            speaker.download(id, onlineStore.modelToken().ifEmpty { null }, reporting(id))
-            // The keyboard reads with this voice model even if the Read Aloud page never opens again.
-            setReadAloud(mutableReadAloud.value.among(speaker.models().filter { it.ready }.map { it.id }))
+            val before = mutableReadAloud.value
+            if (speaker.download(id, onlineStore.modelToken().ifEmpty { null }, reporting(id))) {
+                // Persist the first usable voice for the keyboard, even after leaving Read Aloud.
+                val next = before.among(speaker.models().filter { it.ready }.map { it.id })
+                if (next != before) setReadAloud(next, expected = before)
+            }
+            Unit
         } finally {
             downloadFiles.finish(id)
             readVoices()
@@ -301,7 +305,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             val speechBefore = mutableSelected.value
             val cleanupBefore = mutableSelectedCleanup.value
             val downloaded = catalog.download(id, reporting(id))
-            if (downloaded) selection.withLock {
+            if (downloaded) selection.withLock<Unit> {
                 mutableModels.value = catalog.models()
                 if (catalog.models().any { it.id == id && it.kind == ModelKind.CLEANUP }) {
                     if (cleanupBefore == mutableSelectedCleanup.value && catalog.models().none { it.id == cleanupBefore && it.status == ModelStatus.READY }) selectLocked(id)
@@ -1099,7 +1103,7 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
             if (localHolder.isInitialized()) local.unload()
         }
         turns.use {
-            if (engineHolder.isInitialized()) unloadSpeech()
+            if (id == mutableSelected.value && engineHolder.isInitialized()) unloadSpeech()
             catalog.delete(id)
         }
     }
@@ -1153,10 +1157,15 @@ class PhoneRepository(private val context: Context) : ModelsData, SettingsData, 
 
     suspend fun voiceChoices(modelId: String): List<VoiceChoice> = withContext(Dispatchers.IO) { speaker.voices(modelId) }
 
-    suspend fun setReadAloud(prefs: ReadAloudPrefs) = withContext(Dispatchers.IO) {
-        check(prefs.write(preferences.edit()).commit()) { "Could not save the read aloud settings." }
-        mutableReadAloud.value = prefs
-        if (knownVoices != null) readSystemVoices()
+    private val voiceSelection = Mutex()
+
+    suspend fun setReadAloud(prefs: ReadAloudPrefs, expected: ReadAloudPrefs? = null) = withContext(Dispatchers.IO) {
+        voiceSelection.withLock {
+            if (expected != null && expected != mutableReadAloud.value) return@withLock
+            check(prefs.write(preferences.edit()).commit()) { "Could not save the read aloud settings." }
+            mutableReadAloud.value = prefs
+            if (knownVoices != null) readSystemVoices()
+        }
     }
 
     /** A voice model or an extra of one. Only the pages for reading aloud start such a download, and they have the lists by then. */
