@@ -147,7 +147,7 @@ private struct Strip: View {
             }
         case .transcribing, .cleaning:
             HStack(spacing: 0) {
-                Part(order: 0) { round("xmark", label: pill == .cleaning ? "Cancel cleanup" : "Cancel dictation", id: "keyboard.cancel", action: model.cancel) }
+                Part(order: 0) { tool("xmark", label: pill == .cleaning ? "Cancel cleanup" : "Cancel dictation", id: "keyboard.cancel", action: model.cancel) }
                 Spacer(minLength: 0)
                 Part(order: 1) { text(pill.label) }
                 Spacer(minLength: 0)
@@ -259,20 +259,6 @@ private struct Strip: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(TapStyle(onPress: model.keyFeedback))
-        .accessibilityIdentifier(id)
-    }
-
-    private func round(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(Palette.label)
-                .frame(width: 34, height: 34)
-                .glassEffect(.regular.tint(Palette.buttonTint).interactive(), in: Circle())
-                .contentShape(Circle().inset(by: (34 - model.metrics.tool) / 2))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
         .accessibilityIdentifier(id)
     }
 }

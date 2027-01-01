@@ -44,7 +44,6 @@ enum Palette {
     static let waiting = Color(light: 0x707075, dark: 0x98989D)
     /// The ink of a control that cannot act now. A color, not a fade.
     static let dimInk = Color(uiColor: .tertiaryLabel)
-    static let buttonTint = Color(light: 0x3C3C43, dark: 0xFFFFFF, lightAlpha: 0.12, darkAlpha: 0.16)
     static let group = Color(light: 0xFFFFFF, dark: 0x363638)
 }
 
