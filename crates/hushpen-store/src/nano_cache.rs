@@ -19,6 +19,10 @@ fn copies(root: &Path) -> io::Result<impl Iterator<Item = io::Result<fs::DirEntr
         let name = entry.file_name();
         let name = name.to_string_lossy();
         name == "pipelines.metallib"
+            || name == "nano_v1.mlmodelc"
+            || name
+                .strip_suffix(".ane_partial")
+                .is_some_and(|pid| pid.parse::<u32>().is_ok())
             || (name.starts_with("nano_v") && name.ends_with(".packed"))
             || name
                 .strip_suffix(".partial")
@@ -26,20 +30,37 @@ fn copies(root: &Path) -> io::Result<impl Iterator<Item = io::Result<fs::DirEntr
     }))
 }
 
+fn entry_bytes(file: fs::DirEntry) -> u64 {
+    match file.metadata() {
+        Ok(meta) if meta.is_file() => meta.len(),
+        Ok(meta) if meta.is_dir() => fs::read_dir(file.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(entry_bytes)
+            .sum(),
+        _ => 0,
+    }
+}
+
 pub fn bytes(root: &Path) -> u64 {
     copies(root)
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|file| file.metadata().ok())
-        .filter(fs::Metadata::is_file)
-        .map(|meta| meta.len())
+        .map(entry_bytes)
         .sum()
 }
 
 fn clear(root: &Path) -> io::Result<()> {
     for file in copies(root)? {
-        match fs::remove_file(file?.path()) {
+        let file = file?;
+        let result = if file.file_type()?.is_dir() {
+            fs::remove_dir_all(file.path())
+        } else {
+            fs::remove_file(file.path())
+        };
+        match result {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
@@ -108,10 +129,15 @@ fn deleting_nano_waits_for_the_writer_and_removes_finished_and_partial_copies() 
     fs::write(cache.join("pipelines.metallib"), b"gpu").unwrap();
     fs::write(cache.join("123.partial"), b"half").unwrap();
     fs::write(cache.join("other"), b"keep").unwrap();
-    assert_eq!(bytes(root), 13);
+    for name in ["nano_v1.mlmodelc", "123.ane_partial"] {
+        let dir = cache.join(name).join("weights");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("weight.bin"), b"test").unwrap();
+    }
+    assert_eq!(bytes(root), 21);
     let cleanup = remove_after_exit(root, &model).unwrap().unwrap();
     assert!(!model.exists() && !model_files::stamp_path(&model).exists());
-    assert_eq!(bytes(root), 13);
+    assert_eq!(bytes(root), 21);
     fs::write(cache.join("456.partial"), b"last write").unwrap();
     drop(helper);
     cleanup.join().unwrap();
