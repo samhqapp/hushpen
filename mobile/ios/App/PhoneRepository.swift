@@ -9,6 +9,10 @@ struct PhoneSnapshot: Sendable {
     let cleanupEnabled: Bool
     let systemAvailable: Bool
     let details: [String: ModelDetails]
+    /// The names of the languages of each TinyASR pack.
+    let languages: [String: [String]]
+    /// The models this phone has too little memory for.
+    let tooLarge: [LargeModel]
     /// Downloaded models that Hushpen no longer offers on a phone. They only take space.
     let retired: [StoredModel]
 }
@@ -86,8 +90,10 @@ final class PhoneRepository: @unchecked Sendable {
         settings.speechRetired = retired
         let cleanupModels = catalog.models().filter { $0.kind == .cleanup }
         let savedCleanup = settings.cleanupModel
-        settings.cleanupModel = cleanupModels.contains { $0.id == savedCleanup }
-            ? savedCleanup : (cleanupModels.first(where: \.recommended) ?? cleanupModels.first)?.id
+        let here = cleanupModels.filter { $0.status == .ready || $0.status == .needsVerification }
+        // An older version saved its default model even when only S1-mini was downloaded.
+        let kept = here.first { $0.id == savedCleanup } ?? here.first { $0.id == "s1-mini" }
+        settings.cleanupModel = (kept ?? cleanupModels.first(where: \.recommended) ?? cleanupModels.first)?.id
         engine = try Engine(dataDir: data.path)
         localCleanup = try LocalCleanup(dataDir: data.path, physicalMemoryBytes: physicalMemory)
         localCleanup.setMemoryBudget(bytes: physicalMemory)
@@ -318,6 +324,10 @@ final class PhoneRepository: @unchecked Sendable {
                 details: Swift.Dictionary(uniqueKeysWithValues: models.compactMap { model in // The core has a Dictionary too.
                     catalog.details(id: model.id).map { (model.id, $0) }
                 }),
+                languages: Swift.Dictionary(uniqueKeysWithValues: models.filter(\.isPack).compactMap { model in
+                    catalog.facts(id: model.id).map { (model.id, $0.languages.map(\.name)) }
+                }),
+                tooLarge: catalog.tooLarge(),
                 retired: catalog.stored().filter(\.retired)
             )
         }.value
@@ -327,9 +337,14 @@ final class PhoneRepository: @unchecked Sendable {
     func download(id: String, progress: DownloadProgress?) async throws -> Bool {
         try await Task.detached { [self] in
             guard try catalog.download(id: id, progress: progress) else { return false }
-            if catalog.models().contains(where: { $0.id == id && $0.kind == .speech }) {
+            let models = catalog.models()
+            if models.contains(where: { $0.id == id && $0.kind == .speech }) {
                 let next = try catalog.selectionAfterDownload(current: selectedModel, downloaded: id)
                 if next != selectedModel { try select(id: next) }
+            } else if models.contains(where: { $0.id == id && $0.kind == .cleanup }),
+                      // Another model that is in use and on the phone stays. The first download of the chosen one is saved.
+                      !models.contains(where: { $0.id == selectedCleanupModel && $0.id != id && $0.status == .ready }) {
+                try select(id: id)
             }
             return true
         }.value
@@ -441,15 +456,17 @@ final class PhoneRepository: @unchecked Sendable {
 
     /// One part of a longer recording. The model stays loaded for the next one, until `releaseSpeech`.
     func text(of part: Note.Part, in recording: URL, clean: Bool) async throws -> String {
-        let raw = try await Task.detached { [self] in
+        let transcript = try await Task.detached { [self] () throws -> Transcript? in
             let wav = FileManager.default.temporaryDirectory.appendingPathComponent("part-\(UUID().uuidString).wav")
             defer { try? FileManager.default.removeItem(at: wav) }
-            guard try Recording.cut(recording, part, to: wav) else { return "" }
-            return try heard(wav, keepLoaded: true).text
-        }.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard try Recording.cut(recording, part, to: wav) else { return nil }
+            return try heard(wav, keepLoaded: true)
+        }.value
+        guard let transcript else { return "" }
+        let raw = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return raw }
         guard clean else { return words.apply(text: raw) }
-        return (try? await cleanup(text: raw).text) ?? raw
+        return (try? await cleanup(text: raw, language: transcript.language).text) ?? raw
     }
 
     /// Frees a model that was loaded early for a dictation that ended without text.
@@ -471,7 +488,7 @@ final class PhoneRepository: @unchecked Sendable {
 
     /// Rules, then the chosen preset on the paired computer, the person's server or the phone, then their words.
     /// A computer or server that fails leaves the text of the rules.
-    func cleanup(text: String, keyboard: Bool = false) async throws -> CleanupResult {
+    func cleanup(text: String, keyboard: Bool = false, language: String = "") async throws -> CleanupResult {
         try await Task.detached { [self] in
             if let snippet = words.snippet(text: text) {
                 return CleanupResult(text: snippet, outcome: "off")
@@ -482,7 +499,7 @@ final class PhoneRepository: @unchecked Sendable {
                 chosen.preset = id
             }
             let plan = chosen.plan(builtIns: builtInPresets)
-            let options = CleanupOptions(rules: true, spokenPunctuation: true, profile: plan.profile)
+            let options = CleanupOptions(rules: true, spokenPunctuation: true, profile: plan.profile, language: language)
             func rules(_ outcome: String? = nil) throws -> CleanupResult {
                 var result = try cleanTextPrompted(raw: text, system: nil, options: options, prompt: "")
                 if let outcome { result.outcome = outcome }
@@ -546,6 +563,7 @@ final class PhoneRepository: @unchecked Sendable {
                 case "timeout": throw MobileError.Failed(detail: "The cleanup took too long, so your text was kept.")
                 case "unavailable" where chosen.computer?.cleanup != nil: throw MobileError.Failed(detail: "Your computer did not answer, so your text was kept.")
                 case "unavailable" where chosen.server?.cleanup != nil: throw MobileError.Failed(detail: "Your server did not answer, so your text was kept.")
+                case "unavailable" where !editNative.available() && localCleanup.otherLanguage(text: selection): throw MobileError.Failed(detail: "This cleanup model reads English only, so your text was kept.")
                 case "unavailable": throw MobileError.Failed(detail: "The cleanup model had too little memory. Close other apps and try again.")
                 default: throw MobileError.Failed(detail: "The cleanup failed, so your text was kept.")
                 }

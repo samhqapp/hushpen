@@ -55,6 +55,18 @@ pub struct Model {
     pub status: ModelStatus,
 }
 
+/// A model that needs more memory than this phone has. It is only shown, never downloaded.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LargeModel {
+    pub id: String,
+    pub name: String,
+    pub kind: ModelKind,
+    pub bytes: u64,
+    pub description: String,
+    /// The smallest phone that runs it, as the size in GB it is sold with.
+    pub memory_gb: u8,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct StoredModel {
     pub id: String,
@@ -168,11 +180,7 @@ impl ModelRepository {
                 Model {
                     id: entry.id.clone(),
                     name: entry.name.clone(),
-                    kind: if entry.kind == catalog::ModelKind::Cleanup {
-                        ModelKind::Cleanup
-                    } else {
-                        ModelKind::Speech
-                    },
+                    kind: kind(entry),
                     bytes: entry.bytes(),
                     recommended: entry.id == recommended || entry.id == catalog::LLM_EDIT,
                     status: match model_files::check(&self.path(entry), pin.bytes, &pin.sha256) {
@@ -200,6 +208,24 @@ impl ModelRepository {
             },
         );
         models
+    }
+
+    /// The models of the phone catalog that need more memory than this phone has.
+    pub fn too_large(&self) -> Vec<LargeModel> {
+        catalog::phone_models_too_large(self.physical_memory_bytes)
+            .into_iter()
+            .map(|(entry, memory_gb)| LargeModel {
+                id: entry.id.clone(),
+                name: entry.name.clone(),
+                kind: kind(entry),
+                bytes: entry.bytes(),
+                description: entry
+                    .info
+                    .as_ref()
+                    .map_or_else(String::new, |info| info.description.clone()),
+                memory_gb,
+            })
+            .collect()
     }
 
     /// Runs on the caller's worker thread. A cancelled download returns false.
@@ -345,6 +371,14 @@ impl ModelRepository {
             return Err(MobileError::failed("the model has not passed verification"));
         }
         Ok(self.path(entry).to_string_lossy().into_owned())
+    }
+}
+
+fn kind(entry: &ModelEntry) -> ModelKind {
+    if entry.kind == catalog::ModelKind::Cleanup {
+        ModelKind::Cleanup
+    } else {
+        ModelKind::Speech
     }
 }
 
@@ -504,6 +538,13 @@ mod tests {
         assert!(repository.facts(catalog::SPEECH_NANO.into()).is_none());
         assert!((1..=5).contains(&details.speed) && (1..=5).contains(&details.accuracy));
         assert!(repository.download("s1-mini".into(), None).is_err());
+        let large = repository.too_large();
+        assert!(large.iter().any(|model| model.id == "s1-mini"));
+        for model in large {
+            assert!(model.memory_gb >= 4 && !model.description.is_empty());
+            assert!(repository.download(model.id.clone(), None).is_err());
+            assert!(models.iter().all(|offered| offered.id != model.id));
+        }
     }
 
     #[test]

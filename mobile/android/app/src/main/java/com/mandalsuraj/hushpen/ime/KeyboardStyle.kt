@@ -1,27 +1,35 @@
 package com.mandalsuraj.hushpen.ime
 
+import android.animation.ValueAnimator
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.ui.IosColors
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /** Colors after Apple's iOS 27 keyboard. The keys that type stand out from the board, and all the others share one quieter fill. */
@@ -49,7 +57,7 @@ internal class KeyboardStyle(
     val hint: Color,
     /** How much of the label's color the second sign of a tablet key has. */
     val sign: Float,
-    /** The blue of a filled key or pill, and what stands on it. Blue icons and words have the [tint]. */
+    /** The blue of a filled key, and what stands on it. Blue icons and words have the [tint]. */
     val action: Color,
     val onAction: Color,
     val error: Color,
@@ -63,9 +71,11 @@ internal class KeyboardStyle(
     val tabIcon: Color,
     val otherTab: Color,
     val field: Color,
-    /** The microphone of the voice key and the voice pill until the speech model is ready. */
+    /** The microphone until the speech model is ready. */
     val waiting: Color,
     val shimmer: Color,
+    /** What moves with the voice. */
+    val voice: Color,
     /** Switches, segments and grouped rows inside the keyboard. */
     val controls: IosColors,
 ) {
@@ -102,6 +112,7 @@ internal class KeyboardStyle(
             field = Color(0xFFEFF0F5),
             waiting = Color(0xFF76767B),
             shimmer = Color(0xCCFFFFFF),
+            voice = Color(0xFF6C8FBB),
             controls = IosColors.Light.copy(page = Color(0xFFE2E3E8)),
         )
         val Dark = KeyboardStyle(
@@ -131,6 +142,7 @@ internal class KeyboardStyle(
             field = Color(0xFF3B3B3C),
             waiting = Color(0xFF98989D),
             shimmer = Color(0xCCFFFFFF),
+            voice = Color(0xFF8FB0D8),
             controls = IosColors.Dark.copy(
                 page = Color(0xFF222223), item = Color(0xFF363638), fill = Color(0xFF48484B), separator = Color(0xFF4A4A4D),
                 track = Color(0xFF4A4A4D), off = Color(0xFF636366), chosen = Color(0xFF7C7C81),
@@ -159,6 +171,36 @@ internal fun Modifier.shimmer(on: Boolean, color: Color): Modifier {
         )
     }
 }
+
+/**
+ * One faint light that crosses an icon slowly and then rests. Each frame draws only this icon again. It stops while the keyboard is
+ * closed, and never starts when Android's animations are off.
+ */
+@Composable
+internal fun Modifier.shine(on: Boolean, color: Color): Modifier {
+    val moves = remember { ValueAnimator.areAnimatorsEnabled() }
+    if (!on || !moves) return this
+    val progress = remember { mutableFloatStateOf(1f) }
+    LaunchedEffect(progress) {
+        while (true) {
+            val start = withInfiniteAnimationFrameNanos { it }
+            do withInfiniteAnimationFrameNanos { progress.floatValue = ((it - start) / SHINE_NANOS).coerceAtMost(1f) } while (progress.floatValue < 1f)
+            delay(SHINE_REST)
+        }
+    }
+    return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithCache {
+        val band = size.width
+        val light = Brush.linearGradient(listOf(Color.Transparent, color, Color.Transparent), Offset.Zero, Offset(band, band * .3f))
+        onDrawWithContent {
+            drawContent()
+            val left = (size.width + band * 1.3f) * progress.floatValue - band * 1.3f
+            if (progress.floatValue < 1f) translate(left) { drawRect(light, Offset(-left, 0f), blendMode = BlendMode.SrcAtop) }
+        }
+    }
+}
+
+private const val SHINE_NANOS = 2.4e9f
+private const val SHINE_REST = 1_600L
 
 /** Screen size changes the key metrics, never the row order. */
 internal enum class KeyScreen {

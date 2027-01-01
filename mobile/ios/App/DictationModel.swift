@@ -544,7 +544,8 @@ final class DictationModel {
                        enabled != repository.choices.cleanup {
                         try await Task.detached { [repository] in try repository.setCleanup(enabled) }.value
                     }
-                    let cleaned = try await repository.cleanup(text: raw, keyboard: true)
+                    let language = self?.notes[session]?.language ?? ""
+                    let cleaned = try await repository.cleanup(text: raw, keyboard: true, language: language)
                     guard let self, self.generation == token, !Task.isCancelled else { return }
                     self.notes[session]?.cleanup = cleaned.outcome
                     self.send(.cleaned(session: session, text: cleaned.text))

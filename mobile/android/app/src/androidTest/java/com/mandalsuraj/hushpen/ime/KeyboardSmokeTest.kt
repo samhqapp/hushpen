@@ -401,8 +401,8 @@ class KeyboardSmokeTest {
         openEditor().use { scenario ->
             fun openSettings() {
                 click("Keyboard settings")
-                click("All Keyboard Settings")
-                waitFor("the keyboard settings screen") { find("Size and Layout", AccessibilityWindowInfo.TYPE_APPLICATION)?.isVisibleToUser == true }
+                click("Open all settings")
+                waitFor("the settings screen") { find("Read Aloud", AccessibilityWindowInfo.TYPE_APPLICATION)?.isVisibleToUser == true }
                 waitFor("a hidden keyboard") { instrumentation.uiAutomation.windows.none { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }
             }
             openSettings()
@@ -493,7 +493,7 @@ class KeyboardSmokeTest {
                     click("Keyboard settings")
                     click("Clean Up Selected Text")
                     waitFor("the first part") { pill("Cleaning up, 1 of 4") }
-                    assertTrue("Quick Settings closed.", find("All Keyboard Settings") == null)
+                    assertTrue("Quick Settings closed.", find("Open all settings") == null)
                     assertFalse("No dictation can start.", reveal("Voice key", enabled = false).isEnabled)
                     val before = page()
                     assertTrue(instrumentation.uiAutomation.setRotation(UiAutomation.ROTATION_FREEZE_90))

@@ -131,7 +131,6 @@ class KeyboardPartsTest {
     @Test fun cancelledCleanupShowsAtOnceAndItsControlsWaitUntilTheModelHasStopped() = runTest {
         val unloaded = CompletableDeferred<Unit>()
         val state = MutableStateFlow(KeyboardState(hasSelection = true, cleaning = true, voice = Voice.Ready))
-        val style = KeyboardStyle.Light
         val blocked = listOf(ToolbarItem.Presets, ToolbarItem.Edit)
         var shown = false
         var warmed = false
@@ -151,8 +150,7 @@ class KeyboardPartsTest {
         runCurrent()
         assertFalse("Speech must not warm while the cancelled cleanup still unloads.", warmed)
         assertFalse("A tap would be lost, so the voice keys take none.", canStart(state.value.voicePhase))
-        assertEquals(style.waiting, voiceLook(state.value, style).ink)
-        assertTrue(voiceLook(state.value, style).loading)
+        assertEquals(VoiceLook(VoiceGlyph.Mic, shines = true), voiceLook(state.value))
         for (tool in blocked) assertTrue(tool.name, tool.waits(state.value, Panel.None))
         assertFalse(ToolbarItem.Clipboard.waits(state.value, Panel.None))
         unloaded.complete(Unit)
@@ -160,7 +158,7 @@ class KeyboardPartsTest {
         assertTrue(warmed)
         assertFalse(cleanup.busy)
         assertTrue(canStart(state.value.voicePhase))
-        assertEquals(style.tint, voiceLook(state.value, style).ink)
+        assertEquals(VoiceLook(VoiceGlyph.Mic, filled = true), voiceLook(state.value))
         for (tool in blocked) assertFalse(tool.name, tool.waits(state.value, Panel.None))
     }
 
@@ -300,7 +298,7 @@ class KeyboardPartsTest {
         assertTrue(canStart(KeyboardState().voicePhase))
         for (phase in listOf("idle", "done", "cancelled", "failed")) assertEquals(Strip.Working, strip(works.copy(phase = phase), passing = false, search = false))
         assertEquals("Cleaning up", voiceState(works))
-        assertEquals("The microphone cannot start meanwhile.", VoiceGlyph.Busy, voiceLook(works, KeyboardStyle.Light).glyph)
+        assertEquals("The microphone cannot start meanwhile.", VoiceGlyph.Busy, voiceLook(works).glyph)
         assertEquals("Cleaned up", barNotice(CLEANED))
         assertEquals("Cleaning up", voiceState(works.copy(part = 1, parts = 1)))
         assertEquals("Cleaning up, 2 of 5", voiceState(works.copy(part = 2, parts = 5)))
@@ -317,6 +315,7 @@ class KeyboardPartsTest {
         assertEquals("The notice has a button to the models.", DownloadService.OPEN_MODELS, pageFor(missing))
         assertNull("Another computer has its own models.", pageFor(selectionProblem("unavailable", here = false, installed = true)!!))
         for (outcome in listOf("unavailable", "guard_rejected", "timeout", "error")) assertTrue(outcome, selectionProblem(outcome, here = true, installed = true)!!.endsWith("so the text was kept."))
+        assertEquals("This cleanup model reads English only, so the text was kept", barNotice(selectionProblem("unavailable", here = true, installed = true, otherLanguage = true)!!))
     }
 
     @Test fun theSearchTypesIntoItsFieldAndNeverIntoTheApp() {

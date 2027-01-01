@@ -165,6 +165,44 @@ fn a_search_of_one_or_two_letters_ignores_accents_and_capitals() {
     assert_eq!(found(&db, "ñ"), ["n"]);
     assert_eq!(found(&db, "an"), ["n"]);
     assert_eq!(found(&db, "юг"), ["x"]);
+    // A letter and its marks are one letter, so these are too short for the trigram index.
+    assert_eq!(found(&db, "e\u{301}v"), ["e"]);
+    history::save(&db, &dictation("m", 4, "m\u{1ead}t"), &[]).unwrap();
+    assert_eq!(found(&db, "a\u{302}\u{323}"), ["m", "n", "e"]);
+}
+
+#[test]
+fn a_short_search_finds_letters_whose_marks_stay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = open(tmp.path());
+    let rows = [
+        ("io", "е\u{308}лка", "е\u{308}л"),
+        ("breve", "И\u{306}горь", "и\u{306}г"),
+        ("tonos", "α\u{301}βγ", "α\u{301}β"),
+        ("dje", "đ\u{301}a", "đ\u{301}a"),
+    ];
+    for (at, (id, text, query)) in rows.into_iter().enumerate() {
+        history::save(&db, &dictation(id, at as i64, text), &[]).unwrap();
+        assert_eq!(found(&db, query), [id], "{query}");
+    }
+}
+
+#[test]
+fn a_short_search_finds_a_row_written_with_the_other_kind_of_letters() {
+    for (text, query) in [
+        ("ёлка", "е\u{308}л"),
+        ("Йгорь", "и\u{306}г"),
+        ("άβγ", "α\u{301}β"),
+        ("がっこう", "か\u{3099}っ"),
+        ("е\u{308}лка", "ёл"),
+        ("α\u{301}βγ", "άβ"),
+        ("か\u{3099}っこう", "がっ"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = open(tmp.path());
+        history::save(&db, &dictation("r", 1, text), &[]).unwrap();
+        assert_eq!(found(&db, query), ["r"], "{query}");
+    }
 }
 
 #[test]

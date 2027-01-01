@@ -1,10 +1,7 @@
 package com.mandalsuraj.hushpen.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -12,14 +9,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -32,7 +25,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -46,49 +38,30 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.shadow.Shadow
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInParent
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.mandalsuraj.hushpen.R
 
-/** How much the window holds: a page with the tabs at the bottom, a page with the tabs at the top, or a list beside its page. */
+/** How much the window holds: a phone's page, a page with wider sides, or a list beside its page. The tabs are at the bottom of each. */
 enum class Room {
     Phone, Tablet, Split;
 
@@ -104,15 +77,12 @@ enum class Room {
 val LocalRoom = staticCompositionLocalOf { Room.Phone }
 
 @Immutable
-class TabItem(val label: String, val icon: Int, val line: Int, val chosen: Boolean, val onClick: () -> Unit)
+class TabItem(val label: String, val icon: Int, val chosen: Boolean, val onClick: () -> Unit)
 
 /** Counts what takes the tabs' place. They are away while there is one. */
 class TabCover {
-    /** Pages with buttons of their own at the bottom, where a phone has its tabs. */
+    /** Pages with buttons of their own at the bottom, where the tabs are. */
     var pages by mutableIntStateOf(0)
-
-    /** Searches in the bar, where a tablet has its tabs. */
-    var searches by mutableIntStateOf(0)
 
     /** Taps on the tab that is open already. Its first page goes to its top, as on an iPhone. */
     var again by mutableIntStateOf(0)
@@ -120,7 +90,7 @@ class TabCover {
 
 val LocalTabCover = staticCompositionLocalOf { TabCover() }
 
-/** The sidebar and the list of a split view. As wide as each other, so an upright sidebar covers the whole list. */
+/** The list of a split view. */
 private val SideWidth = 320.dp
 private val TabBarHeight = 62.dp
 
@@ -136,44 +106,31 @@ private fun Modifier.holdsSpareFocus(): Modifier {
     return focusRequester(frame).onFocusChanged { spare = !it.hasFocus }.focusTarget()
 }
 
-/** Apple's app frame. A phone has the floating tab bar. A tablet has the tabs in a capsule at the top, or in a sidebar. */
+/**
+ * Apple's app frame: the page, and the floating tab bar over its bottom. A page that takes the whole height has no [tabBar].
+ * Beside a list it keeps its tabs, because the list does not leave.
+ */
 @Composable
 fun AppFrame(items: List<TabItem>, tabBar: Boolean, content: @Composable () -> Unit) {
     val cover = remember { TabCover() }
-    val tabs = items.map { tab -> if (tab.chosen) TabItem(tab.label, tab.icon, tab.line, true) { cover.again++; tab.onClick() } else tab }
-    var sidebar by rememberSaveable { mutableStateOf(false) }
-    val density = LocalDensity.current
+    val tabs = items.map { tab -> if (tab.chosen) TabItem(tab.label, tab.icon, true) { cover.again++; tab.onClick() } else tab }
     BoxWithConstraints(Modifier.fillMaxSize().holdsSpareFocus().background(LocalIos.current.page).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-        val width = maxWidth
-        val height = maxHeight
-        val phone = Room.of(width, height) == Room.Phone
-        // A tablet on its side makes room for the sidebar. Upright, the sidebar lies over the page.
-        val pushes = width > height
-        val open = sidebar && !phone
-        val part by animateFloatAsState(if (open) 1f else 0f, spring(dampingRatio = 1f, stiffness = 420f), label = "sidebar")
-        var capsule by remember { mutableStateOf(400.dp) }
+        val room = Room.of(maxWidth, maxHeight)
         // 21 above the edge as Apple has it, and clear of Android's own buttons.
         val below = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val lift = if (below > 30.dp) 8.dp else (21.dp - below).coerceAtLeast(4.dp)
+        val bottom = TabBarHeight + lift
         CompositionLocalProvider(
-            LocalRoom provides if (phone) Room.Phone else Room.of(if (open && pushes) width - SideWidth else width, height),
-            LocalPageFrame provides if (phone) PageFrame(bottom = TabBarHeight + lift) else PageFrame(side = 20.dp, inset = 20.dp, capsule = if (open && pushes) 0.dp else capsule),
+            LocalRoom provides room,
+            LocalPageFrame provides if (room == Room.Phone) PageFrame(bottom = bottom) else PageFrame(side = 20.dp, inset = 20.dp, bottom = bottom),
             LocalTabCover provides cover,
         ) {
-            Box(Modifier.fillMaxSize().padding(start = if (pushes) SideWidth * part else 0.dp)) {
-                content()
-                if (phone) {
-                    AnimatedVisibility(tabBar && cover.pages == 0, Modifier.align(Alignment.BottomCenter), slideInVertically(TabMove) { it } + fadeIn(), slideOutVertically(TabMove) { it } + fadeOut()) {
-                        TabBar(tabs, Modifier.padding(horizontal = 21.dp).padding(bottom = below + lift).widthIn(max = 400.dp))
-                    }
-                } else {
-                    AnimatedVisibility(!open && cover.searches == 0, Modifier.align(Alignment.TopCenter), fadeIn(), fadeOut()) {
-                        TabCapsule(tabs, { sidebar = true }, Modifier.statusBarsPadding().onSizeChanged { capsule = with(density) { it.width.toDp() } })
-                    }
-                }
-            }
+            content()
+            AnimatedVisibility(
+                (tabBar || room == Room.Split) && cover.pages == 0, Modifier.align(Alignment.BottomCenter),
+                slideInVertically(TabMove) { it } + fadeIn(), slideOutVertically(TabMove) { it } + fadeOut(),
+            ) { TabBar(tabs, Modifier.padding(horizontal = 21.dp).padding(bottom = below + lift).widthIn(max = 400.dp)) }
         }
-        if (part > 0f) Sidebar(tabs, { part }, over = !pushes) { sidebar = false }
     }
 }
 
@@ -214,102 +171,15 @@ private fun TabBar(tabs: List<TabItem>, modifier: Modifier) {
     }
 }
 
-/** The tabs of a tablet: words in a capsule at the top, with the button that opens the sidebar. */
-@Composable
-private fun TabCapsule(tabs: List<TabItem>, onSidebar: () -> Unit, modifier: Modifier) {
-    val ios = LocalIos.current
-    val tint = controlTint()
-    val spots = remember { mutableStateMapOf<Int, Rect>() }
-    val slide = remember { Animatable(Rect.Zero, Rect.VectorConverter) }
-    val spot = spots[tabs.indexOfFirst { it.chosen }]
-    LaunchedEffect(spot) {
-        if (spot == null) return@LaunchedEffect
-        if (slide.value == Rect.Zero) slide.snapTo(spot) else slide.animateTo(spot, spring(dampingRatio = .82f, stiffness = 420f))
-    }
-    Row(
-        modifier
-            .height(BarRow)
-            .glass()
-            .padding(4.dp)
-            .drawBehind { drawRoundRect(ios.glassChosen, slide.value.topLeft, slide.value.size, CornerRadius(size.height / 2)) },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.width(48.dp).fillMaxHeight().clip(CircleShape).clickable(role = Role.Button, onClick = onSidebar).semantics { contentDescription = "Show Sidebar" }, contentAlignment = Alignment.Center) {
-            Icon(painterResource(R.drawable.f7_sidebar_left), contentDescription = null, tint = ios.label, modifier = Modifier.size(22.dp).mirrored())
-        }
-        tabs.forEachIndexed { index, tab ->
-            val color by animateColorAsState(if (tab.chosen) tint else ios.label, label = "tab color")
-            Box(
-                Modifier
-                    .onPlaced { spots[index] = it.boundsInParent() }
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .selectable(tab.chosen, interactionSource = null, indication = FocusFill, role = Role.Tab, onClick = tab.onClick)
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                // The chosen word is bolder. Each has the room for that, so nothing moves.
-                Text(tab.label, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.alpha(0f).clearAndSetSemantics { })
-                Text(tab.label, color = color, fontWeight = if (tab.chosen) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
-            }
-        }
-    }
-}
-
-@Composable
-private fun Sidebar(tabs: List<TabItem>, part: () -> Float, over: Boolean, onClose: () -> Unit) {
-    val ios = LocalIos.current
-    val side = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
-    // Upright, the sidebar lies over the page: a tap beside it or Android's back closes it.
-    BackHandler(over, onClose)
-    if (over) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onClose() } })
-    Column(
-        Modifier
-            .width(SideWidth)
-            .fillMaxHeight()
-            .graphicsLayer { translationX = (part() - 1f) * size.width * side }
-            .then(if (over) Modifier.dropShadow(RectangleShape, Shadow(40.dp, Color.Black.copy(alpha = .22f))) else Modifier)
-            .background(ios.side)
-            .pointerInput(Unit) { }
-            .statusBarsPadding()
-            .padding(horizontal = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp),
-    ) {
-        CompositionLocalProvider(LocalIos provides ios.beside()) { GlassButton(R.drawable.tabs_top, "Hide Sidebar", Modifier.align(Alignment.End), onClick = onClose) }
-        Spacer(Modifier.height(19.dp))
-        tabs.forEach { tab ->
-            Row(
-                Modifier
-                    .padding(horizontal = 6.dp)
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .clip(CircleShape)
-                    .background(if (tab.chosen) ios.sideChosen else Color.Transparent)
-                    .selectable(tab.chosen, role = Role.Tab, onClick = tab.onClick)
-                    .padding(start = 18.dp, end = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(painterResource(tab.line), contentDescription = null, tint = ios.tint, modifier = Modifier.size(24.dp))
-                Text(tab.label, maxLines = 1, modifier = Modifier.padding(start = 12.dp))
-            }
-        }
-    }
-}
-
-/** Apple's split view: a list of 320 at the left, and the page of the chosen row beside it. Next to the sidebar the list has the page's color and a line. */
+/** Apple's split view: a list of 320 at the left on a ground of its own, and the page of the chosen row beside it. */
 @Composable
 fun SplitView(list: (@Composable () -> Unit)?, page: @Composable () -> Unit) {
     val frame = LocalPageFrame.current
-    val ios = LocalIos.current
-    val alone = frame.capsule > 0.dp
-    val pane = frame.copy(side = 16.dp, top = if (alone) BarRow + BarGap else 0.dp, pane = true, capsule = 0.dp)
+    val pane = frame.copy(side = 16.dp, pane = true)
     Row(Modifier.fillMaxSize()) {
-        if (list != null) {
-            // The open row takes its gray from what it lies on.
-            CompositionLocalProvider(LocalPageFrame provides pane.copy(inset = 16.dp, list = true), LocalIos provides if (alone) ios.beside() else ios.copy(sideChosen = ios.pressed)) {
-                Box(Modifier.width(SideWidth).fillMaxHeight()) { list() }
-            }
-            if (!alone) Box(Modifier.width(1.dp).fillMaxHeight().background(ios.separator))
+        // The open row takes its gray from what it lies on.
+        if (list != null) CompositionLocalProvider(LocalPageFrame provides pane.copy(inset = 16.dp, list = true), LocalIos provides LocalIos.current.beside()) {
+            Box(Modifier.width(SideWidth).fillMaxHeight()) { list() }
         }
         CompositionLocalProvider(LocalPageFrame provides if (list != null) pane else frame) {
             Box(Modifier.weight(1f).fillMaxHeight()) { page() }

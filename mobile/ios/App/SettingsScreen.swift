@@ -81,7 +81,7 @@ struct SettingsScreen: View {
                 }
             }
         }
-        .scrollEdgeFade()
+        .scrollEdgeFade(over: Color(.systemGroupedBackground))
         .background(Color(.systemGroupedBackground))
         .background { LargeTitleFirst() }
         .navigationTitle("Settings")
@@ -111,7 +111,7 @@ struct SettingsScreen: View {
             .containerValue(\.words, "Keyboard Full Access permission")
     }
 
-    /// Most used first. The setup comes first only while a part of it is missing.
+    /// What people change often comes first, what hardly anyone changes last. The setup comes first only while a part of it is missing.
     @ViewBuilder private var groups: some View {
         if !onboarding.setupDone {
             Section { setup } header: { Text("Finish setup") } footer: { Text("The keyboard needs Full Access to get the text from the Hushpen app.") }
@@ -123,33 +123,6 @@ struct SettingsScreen: View {
             }
             .accessibilityIdentifier("settings.models")
             .containerValue(\.words, "Models speech recognition download")
-        }
-        Section {
-            Toggle(isOn: Binding(get: { model.cleanupEnabled }, set: { enabled in Task { await model.setCleanup(enabled) } })) {
-                RowTitle(title: "Use Text Cleanup", symbol: "sparkles")
-            }
-            .disabled(model.busy)
-            .accessibilityIdentifier("settings.cleanup")
-            .containerValue(\.words, "Use Text Cleanup AI")
-            NavigationLink(value: Route.models) { Reading(title: "Cleanup model", symbol: "cpu", value: cleanupName) }
-                .accessibilityIdentifier("settings.cleanupModel")
-                .containerValue(\.words, "Cleanup model AI download")
-            NavigationLink { PresetsScreen(repository: runtime.repository) } label: { RowTitle(title: "Cleanup Preset", symbol: "text.quote") }
-                .accessibilityIdentifier("settings.preset")
-                .containerValue(\.words, "Cleanup Preset profile style prompt")
-            NavigationLink { DictionaryScreen(repository: runtime.repository) } label: { RowTitle(title: "Dictionary", symbol: "character.book.closed") }
-                .accessibilityIdentifier("settings.dictionary")
-                .containerValue(\.words, "Dictionary words names spelling")
-        } header: {
-            Text("Cleanup")
-        } footer: {
-            Text("Cleanup uses \(systemModelName) when this \(deviceKind) has one. If not, it uses the cleanup model you downloaded in Models. With neither, or with the switch off, Hushpen only removes filler words and fixes capitals and punctuation.")
-        }
-        .containerValue(\.words, "Cleanup")
-        Section {
-            ReadyPicker()
-                .padding(.vertical, 4)
-                .containerValue(\.words, "Keep microphone ready background session")
         }
         Section {
             // An iPad has no motor.
@@ -167,6 +140,9 @@ struct SettingsScreen: View {
             Toggle(isOn: $leftHanded) { RowTitle(title: "Left-handed keyboard", symbol: "hand.point.left") }
                 .accessibilityIdentifier("settings.leftHanded")
                 .containerValue(\.words, "Left-handed")
+            VoicePicturePicker()
+                .padding(.vertical, 4)
+                .containerValue(\.words, "Voice Picture dictation wave animation " + VoicePicture.allCases.map(\.title).joined(separator: " "))
         } header: {
             Text("Keyboard")
         } footer: {
@@ -174,6 +150,9 @@ struct SettingsScreen: View {
         }
         .containerValue(\.words, "Keyboard")
         Section {
+            ReadyPicker()
+                .padding(.vertical, 4)
+                .containerValue(\.words, "Keep microphone ready background session")
             NavigationLink { ReadAloudScreen(closeMicrophone: runtime.dictation.endReady) } label: { RowTitle(title: "Read Aloud", symbol: "speaker.wave.2") }
                 .accessibilityIdentifier("settings.readAloud")
                 .containerValue(\.words, "Read Aloud voice text")
@@ -196,12 +175,6 @@ struct SettingsScreen: View {
             NavigationLink(value: Route.storage) { RowTitle(title: "Storage", symbol: "internaldrive") }
                 .accessibilityIdentifier("settings.storage")
                 .containerValue(\.words, "Storage delete models recordings space")
-        } header: {
-            Text("History and storage")
-        } footer: {
-            Text("History stays on this \(deviceKind) and is never sent anywhere. Storage shows the downloaded models and the recordings, and deletes them.")
-        }
-        Section {
             // The stepper stays outside the label: inside one, a stepper takes the icon for the title and the title for small print.
             LabeledContent {
                 HStack(spacing: 12) {
@@ -210,13 +183,57 @@ struct SettingsScreen: View {
                 }
             } label: { RowTitle(title: "Typing speed", symbol: "timer") }
             .accessibilityIdentifier("settings.typingSpeed")
-            .containerValue(\.words, "Typing speed words a minute time saved")
+            .containerValue(\.words, "Typing speed words a minute time saved Statistics")
         } header: {
-            Text("Stats")
+            Text("History and storage")
         } footer: {
-            Text("The words you type in a minute. Stats compares your dictations with it for the time saved.")
+            Text("History stays on this \(deviceKind) and is never sent anywhere. Storage shows the downloaded models and the recordings, and deletes them. Typing speed is the words you type in a minute. Stats compares your dictations with it for the time saved.")
         }
-        .containerValue(\.words, "Statistics")
+        Section {
+            Toggle(isOn: Binding(get: { model.cleanupEnabled }, set: { enabled in Task { await model.setCleanup(enabled) } })) {
+                RowTitle(title: "Use Text Cleanup", symbol: "sparkles")
+            }
+            .disabled(model.busy)
+            .accessibilityIdentifier("settings.cleanup")
+            .containerValue(\.words, "Use Text Cleanup AI")
+            NavigationLink(value: Route.models) { Reading(title: "Cleanup model", symbol: "cpu", value: cleanupName) }
+                .accessibilityIdentifier("settings.cleanupModel")
+                .containerValue(\.words, "Cleanup model AI download")
+            NavigationLink { PresetsScreen(repository: runtime.repository) } label: { RowTitle(title: "Cleanup Preset", symbol: "text.quote") }
+                .accessibilityIdentifier("settings.preset")
+                .containerValue(\.words, "Cleanup Preset profile style prompt")
+            NavigationLink { DictionaryScreen(repository: runtime.repository) } label: { RowTitle(title: "Dictionary", symbol: "character.book.closed") }
+                .accessibilityIdentifier("settings.dictionary")
+                .containerValue(\.words, "Dictionary words names spelling")
+        } header: {
+            Text("Cleanup")
+        } footer: {
+            Text("Cleanup uses \(systemModelName) when this \(deviceKind) has one. If not, it uses the cleanup model you downloaded in Models. Kirinki Edit goes first for English. With neither, or with the switch off, Hushpen only removes filler words and fixes capitals and punctuation.")
+        }
+        .containerValue(\.words, "Cleanup")
+        // Once it is done there is nothing to do here, so it stands this far down.
+        Section {
+            if onboarding.setupDone { setup }
+            Button { onboarding.openSettings() } label: {
+                RowTitle(title: "Open Settings", symbol: "gearshape", detail: "Opens the page of Hushpen in the Settings app")
+            }
+            .foregroundStyle(.primary)
+            .containerValue(\.words, "Open Settings permission")
+        } header: {
+            Text("Setup")
+        }
+        .containerValue(\.words, "Setup")
+        Section {
+            NavigationLink(value: Route.licenses) {
+                RowTitle(title: "Open-source licenses", symbol: "doc.text", detail: "Hushpen is licensed under AGPL-3.0-or-later.")
+            }
+            .containerValue(\.words, "Open-source licenses About")
+            if !version.isEmpty {
+                Reading(title: "Version", symbol: "info.circle", value: version).containerValue(\.words, "Version About")
+            }
+        } header: {
+            Text("About")
+        }
         // Its rows carry their own explanations: a closed group has no place for a footer.
         Section {
             if Self.hasGifs {
@@ -243,19 +260,6 @@ struct SettingsScreen: View {
                 } message: { Text("Every dictation is removed from this \(deviceKind). This cannot be undone.") }
                 .accessibilityIdentifier("settings.clearHistory")
                 .containerValue(\.words, "Clear History delete")
-            if onboarding.setupDone { setup }
-            Button { onboarding.openSettings() } label: {
-                RowTitle(title: "Open Settings", symbol: "gearshape", detail: "Opens the page of Hushpen in the Settings app")
-            }
-            .foregroundStyle(.primary)
-            .containerValue(\.words, "Open Settings permission")
-            NavigationLink(value: Route.licenses) {
-                RowTitle(title: "Open-source licenses", symbol: "doc.text", detail: "Hushpen is licensed under AGPL-3.0-or-later.")
-            }
-            .containerValue(\.words, "Open-source licenses About")
-            if !version.isEmpty {
-                Reading(title: "Version", symbol: "info.circle", value: version).containerValue(\.words, "Version About")
-            }
         } header: {
             Text("Advanced")
         }

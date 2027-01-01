@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,10 +36,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -74,6 +74,7 @@ import com.mandalsuraj.hushpen.ui.CardShape
 import com.mandalsuraj.hushpen.ui.Chevron
 import com.mandalsuraj.hushpen.ui.CopyButton
 import com.mandalsuraj.hushpen.ui.EndListScreen
+import com.mandalsuraj.hushpen.ui.FadedLine
 import com.mandalsuraj.hushpen.ui.GlassButton
 import com.mandalsuraj.hushpen.ui.IosSheet
 import com.mandalsuraj.hushpen.ui.ListGroup
@@ -101,7 +102,7 @@ fun HomeScreen(
     val setup by onboarding.state.collectAsStateWithLifecycle()
     val catalog by models.models.collectAsStateWithLifecycle()
     val selected by models.selectedModel.collectAsStateWithLifecycle()
-    val download by models.download.collectAsStateWithLifecycle()
+    val download = models.download.collectAsStateWithLifecycle()
     val status by models.status.collectAsStateWithLifecycle()
     val notice by models.notice.collectAsStateWithLifecycle()
     val moved by models.moved.collectAsStateWithLifecycle()
@@ -110,8 +111,10 @@ fun HomeScreen(
     val storage by home.storage.collectAsStateWithLifecycle()
     val loaded by home.loaded.collectAsStateWithLifecycle()
     val typingSpeed = settings.historyPrefs.collectAsStateWithLifecycle().value.typingSpeed
-    val speech = catalog.filter { it.kind == ModelKind.SPEECH }
-    val model = speech.firstOrNull { it.id == selected } ?: speech.firstOrNull { it.recommended }
+    val model = remember(catalog, selected) {
+        val speech = catalog.filter { it.kind == ModelKind.SPEECH }
+        speech.firstOrNull { it.id == selected } ?: speech.firstOrNull { it.recommended }
+    }
     val missing = !setup.keyboardEnabled || !setup.keyboardSelected || !setup.microphoneGranted || model != null && model.status != ModelStatus.READY
     val ready = loaded && (catalog.isNotEmpty() || notice != null)
     val context = LocalContext.current
@@ -155,7 +158,7 @@ fun HomeScreen(
             }
         }
         if (days.isNotEmpty()) item(key = "all") {
-            Box(Modifier.fillMaxWidth().clip(CardShape).background(LocalIos.current.item).padding(CardGap)) { CardLink("All Dictations", Modifier.testTag("home.all")) { onTab(Tab.History) } }
+            Box(Modifier.fillMaxWidth().clip(CardShape).background(LocalIos.current.item).padding(CardGap)) { CardLink("All dictations in History", Modifier.testTag("home.all")) { onTab(Tab.History) } }
         }
     }
 
@@ -169,12 +172,12 @@ fun HomeScreen(
 
 /** What is still missing before dictation works: the keyboard, the microphone, a speech model. */
 @Composable
-private fun SetupCard(setup: OnboardingState, model: Model?, download: DownloadState, status: DownloadStatus, actions: SetupActions, onModels: () -> Unit) = Card(Modifier.testTag("home.setup")) {
+private fun SetupCard(setup: OnboardingState, model: Model?, download: State<DownloadState>, status: DownloadStatus, actions: SetupActions, onModels: () -> Unit) = Card(Modifier.testTag("home.setup")) {
     Text("Finish Setup", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp).semantics { heading() })
     if (!setup.keyboardEnabled) SetupRow("Keyboard", R.drawable.f7_keyboard, "Turn On", actions.turnOnKeyboard)
     else if (!setup.keyboardSelected) SetupRow("Keyboard", R.drawable.f7_keyboard, "Switch to Hushpen", actions.pickKeyboard)
     if (!setup.microphoneGranted) SetupRow("Microphone", R.drawable.f7_mic, "Allow", actions.allowMicrophone)
-    if (model?.status != ModelStatus.READY) SetupRow("Speech model", R.drawable.f7_waveform, modelState(model, download, status), onModels)
+    if (model?.status != ModelStatus.READY) SetupRow("Speech model", R.drawable.f7_waveform, modelState(model, download.value, status), onModels)
 }
 
 internal fun modelState(model: Model?, download: DownloadState, status: DownloadStatus): String = when {
@@ -226,7 +229,7 @@ private fun Numbers(activity: List<Activity>, typingSpeed: Int, onStats: () -> U
             RingStack(rings, Modifier.size(38.dp), still = true)
             Column(Modifier.weight(1f)) {
                 Text(wordCount(week.words), style = MaterialTheme.typography.titleMedium)
-                Text(if (week.savedSeconds > 0) "this week \u00B7 $saved $unit saved" else "this week", style = MaterialTheme.typography.bodySmall, color = ios.secondary)
+                Text(if (week.savedSeconds > 0) "this week \u00B7 $saved $unit saved" else "this week", style = MaterialTheme.typography.bodyMedium, color = ios.secondary)
             }
             Chevron(turn)
         }
@@ -255,7 +258,7 @@ private const val OPEN_MS = 200
 private fun CardLink(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) = Row(
     modifier.fillMaxWidth().clip(EntryShape).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically,
 ) {
-    Text(text, color = LocalIos.current.tint, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+    Text(text, color = LocalIos.current.tint, modifier = Modifier.weight(1f))
     Chevron()
 }
 
@@ -275,21 +278,21 @@ private fun Transcript(entry: HistoryItem, latest: Boolean, first: Boolean, last
                 .clickable(role = Role.Button, onClick = onClick)
                 .testTag("home.entry.${entry.id}"),
         ) {
-            if (latest) Column(Modifier.padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 8.dp)) {
-                Text(entry.text, fontSize = 19.sp, lineHeight = 26.sp, modifier = Modifier.padding(end = 4.dp))
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    EntryFacts(entry, Modifier.weight(1f))
+            if (latest) Column(Modifier.padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 6.dp)) {
+                Text(entry.text, fontSize = 20.sp, lineHeight = 25.sp, modifier = Modifier.padding(end = 6.dp))
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    EntryFacts(entry, Modifier.weight(1f), took = false)
                     CopyCapsule { copy(context, entry.text) }
                 }
-            } else Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+            } else Row(Modifier.padding(12.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(entry.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    EntryFacts(entry, Modifier.padding(top = 5.dp))
+                    EntryFacts(entry, Modifier.padding(top = 3.dp), took = false)
                 }
                 CopyButton { copy(context, entry.text) }
             }
         }
-        if (!last) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(Brush.horizontalGradient(0f to Color.Transparent, .12f to ios.separator, .88f to ios.separator, 1f to Color.Transparent)))
+        if (!last) FadedLine()
     }
 }
 
@@ -302,7 +305,7 @@ internal fun lastDays(recent: List<HistoryItem>, zone: ZoneId = ZoneId.systemDef
 private fun CopyCapsule(onCopy: () -> Unit) {
     val ios = LocalIos.current
     val copied = rememberFlash()
-    val part by animateFloatAsState(if (copied.on) 1f else 0f, tween(180), label = "copied")
+    val part = animateFloatAsState(if (copied.on) 1f else 0f, tween(180), label = "copied")
     Box(
         Modifier
             .testTag("home.copy")
@@ -316,10 +319,17 @@ private fun CopyCapsule(onCopy: () -> Unit) {
             .padding(start = 13.dp, end = 16.dp),
         Alignment.Center,
     ) {
-        listOf(Triple(R.drawable.f7_doc_on_doc, "Copy", 1f - part), Triple(R.drawable.f7_checkmark, "Copied", part)).forEach { (icon, word, shown) ->
-            Row(Modifier.graphicsLayer { alpha = shown }.blur(4.dp * (1f - shown)), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+        listOf(Triple(R.drawable.f7_doc_on_doc, "Copy", false), Triple(R.drawable.f7_checkmark, "Copied", true)).forEach { (icon, word, after) ->
+            val soft = Modifier.graphicsLayer {
+                val shown = if (after) part.value else 1f - part.value
+                alpha = shown
+                // Only while one turns into the other. At rest the word that is away would be blurred in every picture of a scroll.
+                val blur = 4.dp.toPx() * (1f - shown)
+                renderEffect = if (shown > 0f && blur > .1f) BlurEffect(blur, blur, TileMode.Decal) else null
+            }
+            Row(soft, Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
                 Icon(painterResource(icon), contentDescription = null, tint = ios.tint, modifier = Modifier.size(18.dp))
-                Text(word, color = ios.tint, fontWeight = FontWeight.Medium, maxLines = 1)
+                Text(word, color = ios.tint, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, maxLines = 1)
             }
         }
     }

@@ -9,12 +9,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -68,21 +67,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mandalsuraj.hushpen.R
-import com.mandalsuraj.hushpen.ui.appleFling
-import com.mandalsuraj.hushpen.ui.edgeFade
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private val SlotWidth = 44.dp
-
-/** Tools spread over the bar, but never this far apart. */
-private val WidestSlot = 72.dp
-private val WidestPadSlot = 180.dp
-
-/** From either end of the tools to the middle of the gear or the voice pill beside them. */
-private val EndReach = 30.dp
 private val TrayRow = 56.dp
 private const val TRAY_COLUMNS = 4
 private const val SAVE_MS = 1_000L
@@ -112,7 +102,7 @@ internal class ToolDrag(private val scope: CoroutineScope) {
     var bar = Rect.Zero
     var slot = 1f
 
-    /** The room before the first tool. Few tools stand in the middle of the bar. */
+    /** The room before the first tool. The gear stands there. */
     var lead = 0f
     private val places = mutableMapOf<ToolbarItem, LayoutCoordinates>()
     private var owner: PointerId? = null
@@ -203,7 +193,7 @@ internal fun ToolbarItem.active(state: KeyboardState, panel: Panel): Boolean = w
 
 /**
  * Taps, holds and drags for every tool, in the bar and in the tray. One listener around both, so a
- * drag goes on while the tools under it change places. A sideways swipe scrolls the closed bar.
+ * drag goes on while the tools under it change places.
  */
 internal fun Modifier.toolTouch(
     board: Board,
@@ -274,7 +264,7 @@ private suspend fun AwaitPointerEventScope.follow(drag: ToolDrag, id: PointerId)
     }
 }
 
-/** The tools of the bar, spread evenly over it. When there are too many they are 44 wide and scroll; with the quick settings open they all fit. */
+/** The tools of the bar between the gear and the microphone, all of them a [step] apart. */
 @Composable
 internal fun ToolStrip(
     state: KeyboardState,
@@ -283,8 +273,8 @@ internal fun ToolStrip(
     drag: ToolDrag,
     pins: List<ToolbarItem>,
     panel: Panel,
+    step: Dp,
     run: (ToolbarItem) -> Unit,
-    modifier: Modifier,
 ) {
     val shown = drag.order ?: pins
     val density = LocalDensity.current
@@ -294,24 +284,14 @@ internal fun ToolStrip(
         if (drag.order != pins) delay(SAVE_MS)
         drag.settled()
     }
-    BoxWithConstraints(modifier.onGloballyPositioned { drag.bar = it.boundsInRoot() }) {
-        // The gear and the voice pill count as neighbors, so the icons at both ends are as far from them as from each other.
-        val share = minOf(maxWidth / shown.size.coerceAtLeast(1), (maxWidth + EndReach * 2) / (shown.size + 1)).coerceAtMost(if (board.metrics.pad == null) WidestSlot else WidestPadSlot)
-        val slot = if (drag.editing) share else share.coerceAtLeast(SlotWidth)
-        val lead = ((maxWidth - slot * shown.size) / 2).coerceAtLeast(0.dp)
-        val tall = maxHeight
-        SideEffect {
-            drag.slot = with(density) { slot.toPx() }
-            drag.lead = with(density) { lead.toPx() }
-        }
-        val scroll = rememberScrollState()
-        LaunchedEffect(drag.editing) { if (drag.editing) scroll.scrollTo(0) }
-        Box(Modifier.edgeFade(scroll, vertical = false).horizontalScroll(scroll, enabled = !drag.editing, flingBehavior = appleFling())) {
-            Box(Modifier.padding(start = lead).size(slot * shown.size, tall)) {
-                shown.forEachIndexed { index, item ->
-                    key(item) { Tool(state, model, board, drag, item, true, panel, IntOffset(index, 0), slot, tall, run) }
-                }
-            }
+    val lead = toolLead(step)
+    SideEffect {
+        drag.slot = with(density) { step.toPx() }
+        drag.lead = with(density) { lead.toPx() }
+    }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { drag.bar = it.boundsInRoot() }.padding(start = lead)) {
+        shown.forEachIndexed { index, item ->
+            key(item) { Tool(state, model, board, drag, item, true, panel, IntOffset(index, 0), step, board.metrics.barHeight, run) }
         }
     }
 }

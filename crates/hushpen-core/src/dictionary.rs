@@ -149,9 +149,19 @@ fn folded(text: &str) -> String {
     fold(text).collect()
 }
 
+/// How long a query is for the trigram index, which drops accent marks on letters of any script:
+/// the characters that are not marks.
+pub fn search_len(query: &str) -> usize {
+    search_fold(query)
+        .chars()
+        .filter(|&c| !is_combining_mark(c))
+        .count()
+}
+
 /// Lower case without the accents of Latin letters, for a text search. It matches what the
 /// trigram index of the history does from three characters on, so a shorter search can do the
-/// same. Marks of other scripts stay: they change which letter it is.
+/// same. Marks of other scripts stay: they change which letter it is. The result is composed, so
+/// that a letter and its mark find the single character, and the other way round.
 pub fn search_fold(text: &str) -> String {
     if text.is_ascii() {
         return text.to_ascii_lowercase();
@@ -170,7 +180,7 @@ pub fn search_fold(text: &str) -> String {
         let kept = if latin { base } else { ch };
         out.extend(kept.to_lowercase().map(|c| if c == 'ς' { 'σ' } else { c }));
     }
-    out
+    out.nfc().collect()
 }
 
 // Normalize each base with all its marks so accent order is canonical.

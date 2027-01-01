@@ -103,16 +103,12 @@ data class PageFrame(
     val inset: Dp = 16.dp,
     /** From a group to what follows it. */
     val after: Dp = GroupGap,
-    /** The room a bar over all columns takes above the page's own bar. */
-    val top: Dp = 0.dp,
     /** The room the floating tab bar takes at the bottom. */
     val bottom: Dp = 0.dp,
     /** The page is one half of a split view: its title stays small and in the bar. */
     val pane: Boolean = false,
-    /** The page is the list half: its rows lie on the sidebar color, and the open one is on a capsule. */
+    /** The page is the list half: its rows lie on a ground of their own, and the open one is on a capsule. */
     val list: Boolean = false,
-    /** The width the tab capsule takes in the middle of the page's bar. */
-    val capsule: Dp = 0.dp,
 )
 
 val LocalPageFrame = compositionLocalOf { PageFrame() }
@@ -205,28 +201,26 @@ fun EndListScreen(title: String, state: LazyListState, actions: @Composable RowS
     val frame = LocalPageFrame.current
     val cover = LocalTabCover.current
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + frame.bottom
+    val ground = LocalIos.current.page
     val scroll = rememberScrollState()
     val below = remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
     val clear = remember(density, bottom) { with(density) { ClearOfBars({ EdgeDepth.toPx() }) { (bottom + BarGap).toPx() } } }
     LaunchedEffect(cover, state) { snapshotFlow { cover.again }.drop(1).collect { launch { state.animateScrollToItem(0) } } }
-    BoxWithConstraints(Modifier.fillMaxSize().background(LocalIos.current.page).statusBarsPadding().padding(top = frame.top)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(LocalIos.current.page).statusBarsPadding()) {
         // A line of text as wide as a tablet is hard to read.
         val side = maxOf(CardSide, (maxWidth - EndListWidth) / 2)
         val most = maxHeight * .6f
         Column(Modifier.fillMaxSize()) {
-            // A tablet has its tabs in the middle of the bar, so the title goes under it.
-            val barred = frame.capsule > 0.dp
-            if (barred) Row(Modifier.fillMaxWidth().padding(horizontal = frame.side).padding(bottom = BarGap).height(BarRow), Arrangement.spacedBy(8.dp, Alignment.End), content = actions)
             Row(Modifier.fillMaxWidth().padding(start = side + 4.dp, end = side, top = 4.5.dp, bottom = 12.dp).heightIn(min = 46.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Text(title, style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).semantics { heading() })
-                if (!barred) actions()
+                actions()
             }
             // On a small screen with large text it scrolls by itself, so the list always has some room.
-            Box(Modifier.heightIn(max = most).edgeFade(scroll).verticalScroll(scroll, flingBehavior = appleFling()).padding(horizontal = side)) { top() }
+            Box(Modifier.heightIn(max = most).edgeFade(scroll, ground = ground).verticalScroll(scroll, flingBehavior = appleFling()).padding(horizontal = side)) { top() }
             CompositionLocalProvider(LocalBringIntoViewSpec provides clear) {
                 LazyColumn(
-                    Modifier.weight(1f).fillMaxWidth().edgeFade(state, end = bottom, reversed = true).deafWhereHidden(below, bottom), state,
+                    Modifier.weight(1f).fillMaxWidth().edgeFade(state, end = bottom, reversed = true, ground = ground).deafWhereHidden(below, bottom), state,
                     PaddingValues(start = side, end = side, top = 12.dp, bottom = bottom + 20.dp), reverseLayout = true, verticalArrangement = Arrangement.Bottom, flingBehavior = appleFling(),
                     content = content,
                 )
@@ -243,7 +237,7 @@ private class PageList(val scroll: ScrollableState, val drags: InteractionSource
 /** A page whose content scrolls by itself, such as a web view. Its title stays small and in the bar. */
 @Composable
 fun PlainScreen(title: String, onBack: (() -> Unit)?, content: @Composable BoxScope.() -> Unit) {
-    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + LocalPageFrame.current.top
+    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Box(Modifier.fillMaxSize().background(LocalIos.current.page)) {
         Box(Modifier.fillMaxSize().padding(top = top + BarRoom), content = content)
         PageBar(title, null, shown = true, Modifier.padding(top = top), onBack?.let { { BackButton(it) } }) { }
@@ -253,17 +247,19 @@ fun PlainScreen(title: String, onBack: (() -> Unit)?, content: @Composable BoxSc
 /** The height of the buttons over a page's end. */
 val ActionSize = 58.dp
 
-/** A page with buttons that float over its end. The phone's tab bar gives them its place, as in Apple's apps. */
+/** A page with buttons that float over its end. The phone's tab bar gives them its place, as in Apple's apps. Beside a list the tabs are the only way out, so they stay under the buttons. */
 @Composable
 fun WithActions(shown: Boolean, actions: @Composable RowScope.() -> Unit, page: @Composable () -> Unit) {
     val frame = LocalPageFrame.current
     val cover = LocalTabCover.current
-    DisposableEffect(shown) {
-        if (shown) cover.pages++
-        onDispose { if (shown) cover.pages-- }
+    val split = LocalRoom.current == Room.Split
+    val covers = shown && !split
+    DisposableEffect(covers) {
+        if (covers) cover.pages++
+        onDispose { if (covers) cover.pages-- }
     }
     // They end 42 above the edge as Apple's do, and clear of Android's own buttons.
-    val lift = (42.dp - WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()).coerceAtLeast(8.dp)
+    val lift = if (split) frame.bottom + 12.dp else (42.dp - WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()).coerceAtLeast(8.dp)
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalPageFrame provides if (shown) frame.copy(bottom = ActionSize + lift) else frame, page)
         AnimatedVisibility(shown, Modifier.align(Alignment.BottomCenter), slideInVertically { it } + fadeIn(), slideOutVertically { it } + fadeOut()) {
@@ -297,7 +293,7 @@ private fun Page(
 ) {
     val frame = LocalPageFrame.current
     val density = LocalDensity.current
-    val bar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + frame.top
+    val bar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val row = BarRoom
     // Nothing of the page shows under the tab bar or under its own buttons.
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + frame.bottom
@@ -336,11 +332,6 @@ private fun Page(
         if (barred) PageBar(title, subtitle, frame.pane || subtitle != null || under, Modifier.zIndex(1f).padding(top = bar).then(fades), leading ?: onBack?.let { { BackButton(it) } }, actions)
         if (search != null) {
             val scope = rememberCoroutineScope()
-            val hides = open && frame.capsule > 0.dp
-            DisposableEffect(hides) {
-                if (hides) cover.searches++
-                onDispose { if (hides) cover.searches-- }
-            }
             fun ask(query: String) {
                 search.onQuery(query)
                 scope.launch { list.toTop(false) }
@@ -366,7 +357,7 @@ private fun Page(
             }
         }
         Box(
-            Modifier.fillMaxSize().edgeFade(list.scroll, start = { fade.value }, end = bottom).deafWhereHidden(fade, bottom).layout { page, room ->
+            Modifier.fillMaxSize().edgeFade(list.scroll, start = { fade.value }, end = bottom, ground = LocalIos.current.page).deafWhereHidden(fade, bottom).layout { page, room ->
                 val up = rise().roundToInt()
                 val shown = page.measure(room.copy(minHeight = room.minHeight + up, maxHeight = room.maxHeight + up))
                 layout(shown.width, shown.height - up) { shown.place(0, -up) }
@@ -427,12 +418,11 @@ private fun PageBar(title: String, subtitle: String?, shown: Boolean, modifier: 
         val right = end.first().measure(loose)
         val gap = 12.dp.roundToPx()
         val before = if (left == null) 0 else left.width + gap
-        // The tab capsule takes the middle on a tablet, and two buttons take it in a narrow list. The title then moves beside the back button.
-        val capsule = frame.capsule.roundToPx()
+        // Two buttons take the middle in a narrow list. The title then moves beside the back button.
         val centered = constraints.maxWidth - max(left?.width ?: 0, right.width) * 2 - gap * 2
         val label = middle.firstOrNull()
-        val beside = capsule > 0 || label != null && label.maxIntrinsicWidth(constraints.maxHeight) > centered
-        val room = if (capsule > 0) (constraints.maxWidth - capsule) / 2 - gap - before else if (beside) constraints.maxWidth - before - right.width - gap else centered
+        val beside = label != null && label.maxIntrinsicWidth(constraints.maxHeight) > centered
+        val room = if (beside) constraints.maxWidth - before - right.width - gap else centered
         val text = label?.measure(loose.copy(maxWidth = room.coerceAtLeast(0)))
         layout(constraints.maxWidth, constraints.maxHeight) {
             left?.placeRelative(0, (constraints.maxHeight - left.height) / 2)

@@ -70,6 +70,33 @@ fn phone_models_use_physical_memory_and_keep_the_desktop_catalog() {
 }
 
 #[test]
+fn a_phone_names_every_model_it_has_too_little_memory_for() {
+    let large = |memory| {
+        phone_models_too_large(memory)
+            .into_iter()
+            .map(|(entry, size)| (entry.id.as_str(), size))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        large(3_000_000_000),
+        [
+            (SPEECH_NANO, 4),
+            (SPEECH_UNIFIED, 6),
+            (LLM_EDIT, 6),
+            (LLM_CLEANUP, 6)
+        ]
+    );
+    assert_eq!(large(4_000_000_000), []);
+    // Together with the offered ones they are the whole phone catalog, on every phone.
+    for memory in [0, 1_000_000_000, 2_500_000_000, 3_700_000_000, u64::MAX] {
+        assert_eq!(
+            phone_models(memory).len() + large(memory).len(),
+            phone_models(u64::MAX).len()
+        );
+    }
+}
+
+#[test]
 fn the_phone_default_follows_the_preferred_languages() {
     assert_eq!(PHONE_SPEECH_DEFAULT, "tinyasr-en");
     let pick = |memory, codes: &[&str]| {
