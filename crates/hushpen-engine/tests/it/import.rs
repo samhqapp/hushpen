@@ -1,8 +1,9 @@
 //! Imports through the real engine child: every format symphonia reads, the 10 minute file
 //! across its windows, and the files that must be refused.
 //!
-//! Fixtures come from `HUSHPEN_TEST_FIXTURES` (the AIFF and ALAC files) and
-//! `HUSHPEN_TEST_ASSETS/fixtures` (the rest). The long file uses `ggml-base.en`.
+//! Fixtures come from `HUSHPEN_TEST_FIXTURES` or `HUSHPEN_TEST_ASSETS/fixtures`.
+//! Video fixtures pair the short recording with a picture. MP4, MOV and MKV use AAC,
+//! and the two WebM files use Vorbis and Opus. The long file uses `ggml-base.en`.
 
 use super::child::{Started, load_spec, start_client};
 use super::{assert_expected_words, model_path};
@@ -69,6 +70,10 @@ fn every_supported_format_gives_the_expected_words() {
         "speech-short.ogg",
         "speech-short.aiff",
         "speech-short-alac.m4a",
+        "speech-short.mp4",
+        "speech-short.mov",
+        "speech-short.mkv",
+        "speech_short_vorbis.webm",
     ] {
         let result = done(client.import(spec(fixture(name)), None).wait());
         eprintln!("{name}: {}", result.text);
@@ -173,18 +178,17 @@ fn a_10_minute_file_keeps_every_word_across_the_windows() {
 }
 
 #[test]
-fn opus_webm_and_video_are_refused_with_a_named_format() {
+fn opus_is_named_in_audio_and_video_and_a_missing_sound_track_is_reported() {
     let Started { client, .. } = started_with_tiny();
-    for (name, named) in [
-        ("speech-short.opus", "Opus"),
-        ("speech-short.webm", "WebM"),
-        ("speech-short.mp4", "Video"),
-        ("speech-short.mkv", "Matroska"),
+    for (name, expected, reason) in [
+        ("speech-short.opus", error::IMPORT_UNSUPPORTED_CODEC, "Opus"),
+        ("speech-short.webm", error::IMPORT_UNSUPPORTED_CODEC, "Opus"),
+        ("no_sound.mp4", error::IMPORT_DECODE_FAILED, "no sound"),
     ] {
         let started = Instant::now();
         let (code, detail) = failure_code(client.import(spec(fixture(name)), None).wait());
-        assert_eq!(code, error::IMPORT_UNSUPPORTED_CODEC, "{name}");
-        assert!(detail.contains(named), "{name}: {detail}");
+        assert_eq!(code, expected, "{name}");
+        assert!(detail.contains(reason), "{name}: {detail}");
         assert!(started.elapsed() < Duration::from_secs(10), "{name} hung");
     }
     let still_works = done(
