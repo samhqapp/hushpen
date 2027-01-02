@@ -35,6 +35,7 @@
 
 ### Improved
 
+- Android tabs open more smoothly. On a Galaxy Tab S9 FE, the longest pause on first opening fell from **305 to 113 ms** in Settings, **109 to 55 ms** in History and **166 to 63 ms** in Stats.
 - Long dictations on Linux and long readings at a different speed use less memory.
 - Read Aloud gives back more memory after it finishes speaking on ARM devices.
 - **Settings on phones and tablets start with what you change often.** Language,
