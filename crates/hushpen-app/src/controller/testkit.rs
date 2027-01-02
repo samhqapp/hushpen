@@ -344,6 +344,14 @@ pub fn rig(cx: &mut TestAppContext, files: &[&str], chosen: &str) -> Rig {
     }
 }
 
+/// Runs the two jobs of a stopped dictation: the end of its recording, and its transcription.
+pub fn run_speech(rig: &Rig) {
+    for _ in 0..2 {
+        let job = rig.work.borrow_mut().pop_front().unwrap();
+        job();
+    }
+}
+
 /// Runs the queued worker jobs on this thread and applies their events.
 pub fn settle(cx: &mut TestAppContext, rig: &Rig) {
     loop {

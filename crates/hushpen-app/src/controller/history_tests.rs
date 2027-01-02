@@ -62,8 +62,7 @@ fn remote_timings_and_progress_follow_one_run(cx: &mut TestAppContext) {
         });
         assert_eq!(progress(cx), Some(0.75 * fraction.max(0.95)));
     }
-    let decode = rig.work.borrow_mut().pop_front().unwrap();
-    decode();
+    run_speech(&rig);
     cx.run_until_parked();
     assert_eq!(machine_state(cx, &rig), State::Cleaning);
     assert!((0.75..0.9875).contains(&progress(cx).unwrap()));
