@@ -206,7 +206,7 @@ struct HistoryDetail: View {
         .navigationTitle(entry.date.formatted(date: .omitted, time: .shortened))
         .navigationSubtitle(entry.date.formatted(.dateTime.weekday(.wide).day().month(.wide)))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarVisibility(.hidden, for: .tabBar)
+        .hidesTabBar()
         .safeAreaInset(edge: .bottom) { actions }
         .sensoryFeedback(.success, trigger: copied) { _, now in now }
     }

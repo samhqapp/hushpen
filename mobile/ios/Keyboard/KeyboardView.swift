@@ -200,10 +200,8 @@ private struct Strip: View {
             HStack(spacing: 0) {
                 even { tool("gearshape", label: "Keyboard settings", id: "keyboard.settings") { model.open(.settings) } }
                 if model.fullAccess && !model.hasSelection {
-                    even {
-                        PasteTool { model.controller?.insertVerbatim($0) }
-                            .frame(width: 44, height: model.metrics.tool)
-                    }
+                    // The plain copy icon: as tall as the gear, with the same line. The clipboard with a sheet is too heavy here.
+                    even { tool("square.on.square", label: "Paste", id: "keyboard.paste", enabled: model.clipboard.hasText) { model.controller?.paste() } }
                 }
                 even { tool("arrow.uturn.backward", label: "Undo typing", id: "keyboard.edit.undo", enabled: model.canUndoEdit, action: model.undoEdit) }
                 even { tool("arrow.uturn.forward", label: "Redo typing", id: "keyboard.edit.redo", enabled: model.canRedoEdit, action: model.redoEdit) }
@@ -266,7 +264,8 @@ private struct Strip: View {
     }
 }
 
-/// Three words with hairlines between them, as over Apple's keys. The one that goes in with the next space is marked.
+/// Three words with hairlines between them, as over Apple's keys. The one that goes in with the next space is bold.
+/// Nothing in the bar has a shape behind it.
 private struct WordsRow: View {
     let model: KeyboardModel
 
@@ -277,13 +276,12 @@ private struct WordsRow: View {
                 if index > 0 { Palette.separator.frame(width: 1, height: 22) }
                 Button { model.pick(word) } label: {
                     Text(word == words.typed && words.correction != nil ? "\u{201C}\(word)\u{201D}" : word)
-                        .font(.system(size: 17))
+                        .font(.system(size: 17, weight: word == words.correction ? .bold : .regular))
                         .foregroundStyle(Palette.label)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                         .padding(.horizontal, 6)
                         .frame(maxWidth: .infinity, minHeight: 34)
-                        .background(word == words.correction ? Palette.key.opacity(0.75) : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                         .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
                 }
@@ -488,10 +486,11 @@ private struct Shine: View {
 private struct QuickSettings: View {
     let model: KeyboardModel
     @AppStorage(KeyboardSetting.presetKey, store: KeyboardSetting.defaults) private var preset = ""
+    @AppStorage(KeyboardSetting.readyMinutesKey, store: KeyboardSetting.defaults) private var ready = KeyboardSetting.readyDefault
     @State private var snippets: [KeyboardSnippet] = []
     @State private var presets: [[String: String]] = []
 
-    private var list: some View {
+    var body: some View {
         ScrollView {
             VStack(spacing: 0) {
                 if !model.fullAccess {
@@ -540,21 +539,22 @@ private struct QuickSettings: View {
                         .accessibilityLabel("Insert snippet \(snippet.name)")
                         .accessibilityIdentifier("keyboard.snippet.\(snippet.id)")
                     }
+                    choice("Keep microphone ready", "mic.badge.plus", shows: KeyboardSetting.readyName(ready), id: "ready") {
+                        Picker("Keep microphone ready", selection: $ready) {
+                            ForEach(KeyboardSetting.readyChoices, id: \.self) { Text(KeyboardSetting.readyName($0)).tag($0) }
+                        }
+                    }
+                    .overlay(alignment: .top) { Divider().padding(.leading, 38) }
+                    // The app holds the microphone: Off closes it now, and another time starts from now.
+                    .onChange(of: ready) { FlowTouch.post() }
                 }
+                allSettings
             }
             .modifier(SettingsCard())
         }
         .scrollIndicators(.hidden)
         .scrollEdgeEffectHidden(true, for: .all)
         .scrollEdgeFade()
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            list
-            // Under the list and not in it, so it is always in sight.
-            allSettings
-        }
         .onAppear {
             guard model.fullAccess else { return }
             snippets = KeyboardSnippet.read(root: KeyboardStatus.groupRoot)
@@ -581,8 +581,8 @@ private struct QuickSettings: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(TapStyle(onPress: model.keyFeedback))
+        .overlay(alignment: .top) { Divider().padding(.leading, 38) }
         .accessibilityIdentifier("keyboard.settings.all")
-        .modifier(SettingsCard())
     }
 
     private static func name(of language: String) -> String { Locale.current.localizedString(forIdentifier: language) ?? language }
