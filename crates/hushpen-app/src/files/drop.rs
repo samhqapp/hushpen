@@ -172,8 +172,8 @@ fn target(
     line: String,
 ) -> impl StatefulInteractiveElement + Styled + IntoElement + use<> {
     let (calm, over) = (
-        theme::faded(palette.accent, 0.06),
-        theme::faded(palette.accent, 0.14),
+        theme::faded(palette.accent_mark, 0.06),
+        theme::faded(palette.accent_mark, 0.14),
     );
     div()
         .id(id)
@@ -189,7 +189,7 @@ fn target(
         .rounded(px(radius::GROUP))
         .border_1()
         .border_dashed()
-        .border_color(palette.accent)
+        .border_color(palette.accent_mark)
         .bg(calm)
         // A cursor gives the place a hitbox; a drag style applies only to an element with one.
         .cursor_default()
@@ -223,7 +223,7 @@ fn fan(palette: Palette, icon: IconName, count: usize) -> impl IntoElement {
             let icon = svg()
                 .path(icon.path())
                 .size(px(size::DROP_STACK_ICON))
-                .text_color(palette.accent)
+                .text_color(palette.accent_text)
                 .with_transformation(Transformation::rotate(turn));
             match index {
                 0 => icon,

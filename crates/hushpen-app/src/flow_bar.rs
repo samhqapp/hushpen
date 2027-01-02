@@ -446,6 +446,7 @@ impl FlowBar {
         let target = if wanted {
             let work = self.work.filter(|_| state == BarState::Transcribing);
             let mut target = Props {
+                appearance: crate::theme::appearance(cx),
                 state,
                 progress: self.controller.read(cx).work_progress(),
                 message: shown.message,

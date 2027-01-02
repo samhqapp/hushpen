@@ -5,13 +5,14 @@
 
 use super::Shortcuts;
 use crate::hook;
-use crate::theme::{self, BUTTON, Palette, StyledType, radius, size, space};
+use crate::theme::{self, BUTTON, Palette, SECONDARY, StyledType, radius, size, space};
 use crate::ui::{self, Kind, Notice};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Entity, FocusHandle, InteractiveElement, IntoElement as _,
-    ParentElement, Role, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, BoxShadow, ClickEvent, Div, Entity, FocusHandle, InteractiveElement,
+    IntoElement as _, ParentElement, Role, StatefulInteractiveElement, Styled, Window, div, point,
+    px,
 };
 use hushpen_core::shortcut::Slot;
 
@@ -44,6 +45,18 @@ fn text_of(slot: Slot) -> (&'static str, &'static str) {
         Slot::Command => ("Edit by voice", "Say what to change"),
         Slot::ReadAloud => ("Read aloud", ""),
         Slot::CleanSelection => ("Clean up selection", "Undo brings it back"),
+    }
+}
+
+/// The word on the button that opens Permissions next to `message`: it names what the message asks
+/// for, or the page that may help.
+pub fn permissions_word(message: &str) -> &'static str {
+    if message == hushpen_platform::keys::NEEDS_PERMISSION
+        || message == crate::mic::NEEDS_PERMISSION
+    {
+        "Allow"
+    } else {
+        "Open Permissions"
     }
 }
 
@@ -190,6 +203,107 @@ pub fn reset_button(shortcuts: &Entity<Shortcuts>, cx: &App) -> AnyElement {
     .into_any_element()
 }
 
+/// A part of a shortcut as it is shown: a key, or a small word between keys.
+#[derive(Debug, PartialEq, Eq)]
+enum Part {
+    Key(String),
+    Word(String),
+}
+
+/// The keys of each shortcut in `shown`, such as "Right \u{2325} ×2 or Right \u{2325}+Space".
+fn parts_of(shown: &str) -> Vec<Vec<Part>> {
+    let one = |shortcut: &str| {
+        let (keys, twice) = match shortcut.strip_suffix(" ×2") {
+            Some(keys) => (keys, true),
+            None => (shortcut, false),
+        };
+        let mut parts = Vec::new();
+        for key in keys.split('+') {
+            // The Mac writes its signs with nothing between them, such as ⌃⌘V.
+            let mut rest = key;
+            while let Some(sign) = rest.chars().next().filter(|sign| "⌃⌥⇧⌘".contains(*sign))
+            {
+                parts.push(Part::Key(sign.to_string()));
+                rest = &rest[sign.len_utf8()..];
+            }
+            if !rest.is_empty() {
+                parts.push(Part::Key(rest.to_owned()));
+            }
+        }
+        if twice {
+            parts.push(Part::Word("twice".to_owned()));
+        }
+        parts
+    };
+    shown.split(" or ").map(one).collect()
+}
+
+/// The face of a key: a fill with a darker lip under it.
+fn key_shape<T: Styled>(face: T, palette: Palette, on: bool) -> T {
+    let strength = if on { 1.0 } else { 0.25 };
+    face.rounded(px(radius::BUTTON))
+        .bg(theme::faded(palette.key_face, strength))
+        .shadow(vec![BoxShadow {
+            color: theme::faded(palette.key_lip, strength).into(),
+            offset: point(px(0.0), px(-2.0)),
+            blur_radius: px(0.0),
+            spread_radius: px(0.0),
+            inset: true,
+        }])
+}
+
+/// The keys of a shortcut, each in a shape of its own. Two shortcuts stand on two lines.
+fn key_caps(shown: &str, palette: Palette, on: bool) -> Div {
+    let tone = if on {
+        palette.label
+    } else {
+        palette.label_secondary
+    };
+    let quiet = palette.label_secondary;
+    let word = |text: String| {
+        div()
+            .text_token(SECONDARY)
+            .text_color(quiet)
+            .child(text)
+            .into_any_element()
+    };
+    let lines = parts_of(shown)
+        .into_iter()
+        .enumerate()
+        .map(|(index, line)| {
+            let parts = line.into_iter().map(|part| match part {
+                Part::Word(text) => word(text),
+                Part::Key(text) => {
+                    let face = div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .h(px(22.0))
+                        .min_w(px(22.0))
+                        .px(px(space::SM - 2.0))
+                        .pb(px(2.0))
+                        .text_color(tone)
+                        .child(text);
+                    key_shape(face, palette, on).into_any_element()
+                }
+            });
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(space::XS))
+                .children((index > 0).then(|| word("or".to_owned())))
+                .children(parts)
+        });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(space::XXS))
+        .py(px(space::XXS))
+        .children(lines)
+}
+
 fn shortcut_row(
     palette: Palette,
     shortcuts: &Entity<Shortcuts>,
@@ -211,6 +325,9 @@ fn shortcut_row(
         }
     };
     let usable = row.enabled && row.on;
+    // Dark shows each key in a shape of its own. Light shows the shortcut as words.
+    let keys = palette.appearance.is_dark();
+    let caps = keys && !row.recording;
     let field_id = hook::id("settings", &format!("shortcut.{key}"));
     let hover = usable.then(|| ui::hover_fill(&field_id, palette.hover(), radius::BUTTON));
     let mut field = div()
@@ -240,9 +357,12 @@ fn shortcut_row(
             palette.control
         })
         .text_token(BUTTON)
-        .text_color(if !row.enabled || !row.on {
+        // A key the system keeps from Hushpen is still the key, so only a switch dims it.
+        .text_color(if !usable && !keys {
             palette.label_tertiary
         } else if row.recording {
+            palette.label_selected
+        } else if !row.on {
             palette.label_secondary
         } else {
             palette.label
@@ -252,7 +372,9 @@ fn shortcut_row(
         .id(hook::id("settings", &format!("shortcut.{key}.text")))
         .test_support()
         .min_w_0();
-    shown = if look.narrow {
+    shown = if caps {
+        shown.child(key_caps(&row.shown, palette, row.on))
+    } else if look.narrow {
         // "Right Alt ×2 or Right Alt+Space" breaks between the two shortcuts, not inside one.
         shown
             .text_center()
@@ -261,7 +383,7 @@ fn shortcut_row(
     } else {
         shown.truncate_tight().child(row.shown.clone())
     };
-    if !row.recording && !look.narrow {
+    if !row.recording && !look.narrow && !caps {
         shown = ui::tooltip_if_cut(shown, row.shown.clone());
     }
     if usable {
@@ -353,4 +475,27 @@ fn shortcut_row(
         .child(switch);
     let detail = look.help.then_some(row.detail);
     ui::labeled_row(palette, id, row.title, detail, controls)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Part, parts_of};
+
+    #[test]
+    fn a_shortcut_comes_apart_into_its_keys() {
+        let key = |text: &str| Part::Key(text.to_owned());
+        assert_eq!(parts_of("Right ⌥"), [[key("Right ⌥")]]);
+        assert_eq!(parts_of("⌃⌘V"), [[key("⌃"), key("⌘"), key("V")]]);
+        assert_eq!(
+            parts_of("Ctrl+Alt+V"),
+            [[key("Ctrl"), key("Alt"), key("V")]]
+        );
+        assert_eq!(
+            parts_of("Right ⌥ ×2 or Right ⌥+Space"),
+            [
+                [key("Right ⌥"), Part::Word("twice".to_owned())],
+                [key("Right ⌥"), key("Space")],
+            ]
+        );
+    }
 }

@@ -720,12 +720,7 @@ fn panel(
                     .w_full()
                     .my(px(space::XS))
                     .px(px(space::SM))
-                    .child(
-                        div()
-                            .h(theme::hairline())
-                            .bg(palette.separator)
-                            .opacity(0.5),
-                    )
+                    .child(div().h(theme::hairline()).bg(palette.line).opacity(0.5))
                     .into_any_element(),
             );
         }
@@ -762,7 +757,7 @@ fn panel(
         .p(px(sizes.padding))
         .rounded(px(radius::MENU))
         .border(theme::hairline())
-        .border_color(palette.separator)
+        .border_color(palette.menu_edge)
         .bg(if actions {
             Rgba {
                 a: 1.0,
@@ -797,7 +792,7 @@ fn panel(
 }
 
 /// An option with its size at the right end and a line under both on what it can do. The chosen
-/// one has a soft blue fill.
+/// one has a soft blue fill in Light and the fill of a selected row in Dark.
 fn tall_option(
     palette: Palette,
     option: impl Styled + ParentElement + IntoElement,
@@ -806,6 +801,7 @@ fn tall_option(
     (bytes, about): (String, &'static str),
     selected: bool,
 ) -> AnyElement {
+    let palette = palette.in_row(selected);
     let muted = || {
         div()
             .text_token(HELP)
@@ -824,7 +820,11 @@ fn tall_option(
         .px(px(size::MENU_TALL_ROW_PADDING))
         .gap(px(space::SM));
     if selected {
-        option = option.bg(theme::faded(palette.accent, 0.1));
+        option = option.bg(if palette.appearance.is_dark() {
+            palette.selection
+        } else {
+            theme::faded(palette.accent, 0.1)
+        });
     }
     option
         .child(check)
@@ -889,7 +889,7 @@ fn option_row(
         .size(px(size::GLYPH))
         .flex_none()
         .text_color(if selected && about.is_some() {
-            palette.accent
+            palette.accent_text
         } else if selected {
             palette.label
         } else {

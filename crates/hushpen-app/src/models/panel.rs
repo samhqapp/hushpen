@@ -591,11 +591,11 @@ impl Etch {
         let rgba = theme::rgba_of;
         if dark {
             Self {
-                light: rgba(0x363636FF),
-                shadow: rgba(0x161616FF),
-                plate: (rgba(0x2E2E2EFF), rgba(0x383838FF)),
+                light: rgba(0x4C4C50FF),
+                shadow: rgba(0x2A2A2DFF),
+                plate: (rgba(0x3A3A3DFF), rgba(0x414145FF)),
                 text,
-                engrave: (rgba(0x000000B3), -1.0),
+                engrave: (rgba(0x00000066), -1.0),
             }
         } else {
             Self {
@@ -815,7 +815,7 @@ fn meters(palette: Palette, index: usize, accuracy: u8, speed: u8) -> AnyElement
             id_of("accuracy", index),
             ("Accuracy", ACCURACY),
             accuracy,
-            palette.accent,
+            palette.accent_mark,
             (true, line_height(BODY)),
         ))
         .child(meter(
@@ -841,7 +841,7 @@ pub(super) fn meter(
 ) -> impl IntoElement + use<> {
     let text = format!("{label}: {}", scale(halves, words));
     // Much dimmer than a filled gray Speed dot, so 3 of 5 never reads as 5 in Dark.
-    let empty = palette.separator;
+    let empty = palette.dot_empty;
     let dots = (0..5u8).map(|dot| {
         let background: Background = match halves.saturating_sub(dot * 2) {
             0 => empty.into(),

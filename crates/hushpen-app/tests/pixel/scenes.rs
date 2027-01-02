@@ -126,6 +126,8 @@ pub enum Scene {
     HomeRecent,
     /// Home on first run: no history and no speech model.
     HomeEmpty,
+    /// The system does not let Hushpen see the shortcut key.
+    HomeBlocked,
     Onboarding(Step),
     Capabilities(Platform),
     /// Onboarding reopened by a revoked macOS permission.
@@ -260,6 +262,9 @@ pub enum SettingsShot {
     NoMatch,
     /// The bar turned off, with its ghost on the small screen.
     BarOff,
+    /// General and Shortcuts while the system does not let Hushpen see the shortcut key.
+    Blocked,
+    KeysBlocked,
     /// A page with the rows few people change open too. No picture is kept of it.
     Unfolded(SettingsPage),
 }
@@ -512,7 +517,7 @@ impl TalkShot {
 }
 
 impl SettingsShot {
-    pub const ALL: [SettingsShot; 14] = [
+    pub const ALL: [SettingsShot; 16] = [
         SettingsShot::Page(SettingsPage::General),
         SettingsShot::Page(SettingsPage::Shortcuts),
         SettingsShot::Page(SettingsPage::Sound),
@@ -527,6 +532,8 @@ impl SettingsShot {
         SettingsShot::SearchOnPage,
         SettingsShot::NoMatch,
         SettingsShot::BarOff,
+        SettingsShot::Blocked,
+        SettingsShot::KeysBlocked,
     ];
 
     fn key(self) -> &'static str {
@@ -537,6 +544,8 @@ impl SettingsShot {
             SettingsShot::SearchOnPage => "search-page",
             SettingsShot::NoMatch => "search-empty",
             SettingsShot::BarOff => "dictation-bar-off",
+            SettingsShot::Blocked => "general-blocked",
+            SettingsShot::KeysBlocked => "shortcuts-blocked",
         }
     }
 }
@@ -548,6 +557,7 @@ impl Scene {
             Scene::Home => "home".into(),
             Scene::HomeRecent => "home-recent".into(),
             Scene::HomeEmpty => "home-empty".into(),
+            Scene::HomeBlocked => "home-blocked".into(),
             Scene::Onboarding(step) => format!("onboarding-{}", step.key()),
             Scene::Capabilities(Platform::Windows) => "onboarding-windows-permissions".into(),
             Scene::Capabilities(_) => "onboarding-wayland-permissions".into(),
@@ -604,7 +614,12 @@ impl Scene {
     }
 
     pub fn shell_and_onboarding() -> Vec<Scene> {
-        let mut scenes = vec![Scene::Shell, Scene::Home, Scene::HomeEmpty];
+        let mut scenes = vec![
+            Scene::Shell,
+            Scene::Home,
+            Scene::HomeEmpty,
+            Scene::HomeBlocked,
+        ];
         scenes.extend(Step::ALL.into_iter().map(Scene::Onboarding));
         scenes.push(Scene::PermissionsChanged);
         scenes.extend([
@@ -661,6 +676,14 @@ impl Scene {
         scenes
     }
 
+    /// The system keeps the shortcut keys from Hushpen.
+    fn no_keys(self) -> bool {
+        matches!(
+            self,
+            Scene::HomeBlocked | Scene::Settings(SettingsShot::Blocked | SettingsShot::KeysBlocked)
+        )
+    }
+
     /// Talk back in each of its states.
     pub fn talk() -> Vec<Scene> {
         TalkShot::ALL.into_iter().map(Scene::Talk).collect()
@@ -710,6 +733,7 @@ impl Scene {
                 | Scene::Home
                 | Scene::HomeRecent
                 | Scene::HomeEmpty
+                | Scene::HomeBlocked
                 | Scene::Menu(_)
                 | Scene::Onboarding(_)
                 | Scene::Capabilities(_)
@@ -745,6 +769,14 @@ impl Scene {
                 | Scene::Agents(AgentsShot::All)
         )
     }
+}
+
+/// What the keys report while the system does not allow them.
+fn denied() -> hushpen_platform::keys::Unavailable {
+    hushpen_platform::keys::Unavailable::new(
+        hushpen_platform::keys::Reason::Permission,
+        hushpen_platform::keys::NEEDS_PERMISSION,
+    )
 }
 
 /// The text of the transcripts a History scene shows, newest first. An empty one is a failure.
@@ -1874,6 +1906,9 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                     controller.attach_permissions(Arc::new(Revoked), cx);
                 }
                 controller.attach_keys(KeysStatus::Available, Rc::new(|_| {}));
+                if scene.no_keys() {
+                    controller.attach_keys(KeysStatus::Unavailable(denied()), Rc::new(|_| {}));
+                }
                 if matches!(scene, Scene::Capabilities(_)) {
                     controller.attach_keys(
                         KeysStatus::Unavailable(hushpen_platform::keys::Unavailable::new(
@@ -1918,7 +1953,12 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
                     let shortcuts =
                         cx.new(|cx| Shortcuts::new(Rc::clone(&storage), Platform::Linux, cx));
                     shortcuts.update(cx, |shortcuts, cx| {
-                        shortcuts.attach_keys(Ok(Rc::new(QuietKeys)), cx)
+                        let keys: Result<Rc<dyn KeyControl>, String> = if scene.no_keys() {
+                            Err(denied().message)
+                        } else {
+                            Ok(Rc::new(QuietKeys))
+                        };
+                        shortcuts.attach_keys(keys, cx)
                     });
                     let settings = cx.new(|cx| {
                         Settings::new(
@@ -2416,7 +2456,11 @@ fn talk(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, shot: Ta
 fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: Scene) {
     match scene {
         Scene::Shell => click(cx, handle, "sidebar.history"),
-        Scene::Home | Scene::HomeEmpty | Scene::Onboarding(_) | Scene::Capabilities(_) => {}
+        Scene::Home
+        | Scene::HomeEmpty
+        | Scene::HomeBlocked
+        | Scene::Onboarding(_)
+        | Scene::Capabilities(_) => {}
         Scene::HomeRecent => scroll_by(cx, handle, -5_000.0),
         Scene::PermissionsChanged => {
             // A stored grant that reads missing counts as lost only after the start reads
@@ -2633,6 +2677,8 @@ fn drive(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, scene: 
                 type_search(cx, handle, "audio");
             }
             SettingsShot::BarOff => open_place(cx, handle, "dictation"),
+            SettingsShot::Blocked => click(cx, handle, "sidebar.settings"),
+            SettingsShot::KeysBlocked => open_place(cx, handle, "shortcuts"),
         },
         Scene::ShortcutRecorder => {
             open_place(cx, handle, "shortcuts");
