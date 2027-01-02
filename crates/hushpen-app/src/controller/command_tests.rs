@@ -334,8 +334,7 @@ fn esc_while_the_model_edits_leaves_the_selection_alone(cx: &mut TestAppContext)
     let calls = answered(cx, &rig, Attempt::Done(EDITED.into()));
     chord_down(cx, &rig, 1_000).unwrap();
     chord_up(cx, &rig, 3_000);
-    let transcribe = rig.work.borrow_mut().pop_front().unwrap();
-    transcribe();
+    run_speech(&rig);
     cx.run_until_parked();
     assert_eq!(machine_state(cx, &rig), State::Cleaning);
 
