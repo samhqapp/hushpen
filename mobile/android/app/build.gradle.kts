@@ -57,6 +57,8 @@ android {
     }
     buildTypes {
         release {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "native_bindings.pro")
             if (signingPath.isPresent) signingConfig = signingConfigs.getByName("release")
         }
     }
