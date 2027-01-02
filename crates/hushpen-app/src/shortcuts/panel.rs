@@ -217,6 +217,14 @@ fn parts_of(shown: &str) -> Vec<Vec<Part>> {
             Some(keys) => (keys, true),
             None => (shortcut, false),
         };
+        // A plus at the end, and the one of the keypad, is the key itself and not a join.
+        const PLUS: &str = "\u{1}";
+        let keypad = format!("Keypad {PLUS}");
+        let mut keys = keys.replace("Keypad +", &keypad);
+        if keys.ends_with('+') {
+            keys.pop();
+            keys.push_str(PLUS);
+        }
         let mut parts = Vec::new();
         for key in keys.split('+') {
             // The Mac writes its signs with nothing between them, such as ⌃⌘V.
@@ -227,7 +235,7 @@ fn parts_of(shown: &str) -> Vec<Vec<Part>> {
                 rest = &rest[sign.len_utf8()..];
             }
             if !rest.is_empty() {
-                parts.push(Part::Key(rest.to_owned()));
+                parts.push(Part::Key(rest.replace(PLUS, "+")));
             }
         }
         if twice {
@@ -490,6 +498,11 @@ mod tests {
             parts_of("Ctrl+Alt+V"),
             [[key("Ctrl"), key("Alt"), key("V")]]
         );
+        assert_eq!(parts_of("⌘+"), [[key("⌘"), key("+")]]);
+        assert_eq!(parts_of("Fn++"), [[key("Fn"), key("+")]]);
+        assert_eq!(parts_of("+"), [[key("+")]]);
+        assert_eq!(parts_of("⌃+Keypad +"), [[key("⌃"), key("Keypad +")]]);
+        assert_eq!(parts_of("Ctrl+Plus"), [[key("Ctrl"), key("Plus")]]);
         assert_eq!(
             parts_of("Right ⌥ ×2 or Right ⌥+Space"),
             [
