@@ -109,7 +109,8 @@ void MelKernel::frame_logmel(const double* frame_in, float* out_col, int out_str
     }
 }
 
-MelFrontend::MelFrontend(const ModelLoader& ml) : k_(ml), tdt_(!ml.config().tdt_durations.empty()) {}
+MelFrontend::MelFrontend(const ModelLoader& ml)
+    : k_(ml), parallel_(ml.config().unified.present || !ml.config().tdt_durations.empty()) {}
 
 void trim_mel_frames(std::vector<float>& feats, int n_mels, int& T, int keep) {
     if (keep >= T) return;
@@ -177,7 +178,7 @@ void MelFrontend::compute(const std::vector<float>& samples,
         }
     };
 #if defined(__APPLE__) && defined(__aarch64__) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)
-    if (tdt_ && T >= 256) {
+    if (parallel_ && T >= 256) {
         constexpr int parts = 4;
         auto process = [&](size_t i) {
             frames(int(i * T / parts), int((i + 1) * T / parts));

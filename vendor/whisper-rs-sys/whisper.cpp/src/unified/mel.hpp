@@ -50,7 +50,7 @@ public:
     void compute(const std::vector<float>& samples, std::vector<float>& feats, int& n_mels, int& T) const;
 private:
     MelKernel k_;
-    bool tdt_;
+    bool parallel_;
 };
 
 // Incremental (frame-local) log-mel for the streaming front end. Produces mel
