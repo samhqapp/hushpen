@@ -7,7 +7,6 @@ use crate::motion;
 use crate::settings::{Settings, slots};
 use crate::theme::{self, Palette, SECONDARY, StyledType, hud, radius, size, space};
 use gpui_kit::TestSupportExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, Entity, FocusHandle, InteractiveElement, IntoElement,
     ParentElement, RenderOnce, Rgba, Role, StatefulInteractiveElement, Styled, Toggled, Window,
@@ -36,7 +35,6 @@ struct Paint {
     text: Rgba,
     words: Rgba,
     pill: Rgba,
-    pill_edge: Option<Rgba>,
     wave: Rgba,
     ghost: Rgba,
     ghost_edge: Rgba,
@@ -52,7 +50,6 @@ impl Paint {
                 text: rgba(0x3A3D44FF),
                 words: rgba(0xB4BCC8FF),
                 pill: rgb(hud::color::DARK_SURFACE),
-                pill_edge: Some(rgb(hud::color::DARK_EDGE)),
                 wave: rgba(0xEEEEEEFF),
                 ghost: rgba(0xFFFFFF14),
                 ghost_edge: rgba(0x8A94A3FF),
@@ -65,7 +62,6 @@ impl Paint {
                 text: rgba(0xE3E4E8FF),
                 words: rgba(0x4B5463FF),
                 pill: rgba(0x1F1F1FFF),
-                pill_edge: None,
                 wave: rgba(0xEEEEEEFF),
                 ghost: rgba(0xFFFFFF59),
                 ghost_edge: rgba(0x5C6675FF),
@@ -269,9 +265,6 @@ fn pill(paint: &Paint, shown: bool, top: f32) -> Div {
         .rounded(px(radius::FULL));
     let pill = if shown {
         pill.bg(paint.pill)
-            .when_some(paint.pill_edge, |pill, edge| {
-                pill.border_1().border_color(edge)
-            })
             .children(WAVE.map(|high| div().w(px(2.0)).h(px(high)).rounded(px(1.0)).bg(paint.wave)))
     } else {
         pill.bg(paint.ghost)
