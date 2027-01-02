@@ -327,11 +327,19 @@ jobs:
         run: |
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
           "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$((Get-Command link.exe).Source)" >> $env:GITHUB_ENV
+      # The same Xcode as release.yml: hushpen_nano needs the macOS 26 SDK.
+      - name: Use the macOS 26 SDK
+        if: runner.os == 'macOS'
+        run: |
+          export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+          xcrun --sdk macosx --show-sdk-version | grep '^26\.'
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain || echo "::warning::no Metal toolchain"
       - name: Install the pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          key: package-${{ matrix.target }}
+          key: package-${{ matrix.target }}${{ runner.os == 'macOS' && '-sdk26' || '' }}
           cache-on-failure: true
       - name: Install the GPUI build libraries and the packaging tools
         if: runner.os == 'Linux'
