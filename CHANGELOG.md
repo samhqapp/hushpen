@@ -13,7 +13,6 @@
   up text with Hushpen. The Agents page has the address and the key, a switch and a
   test for each part, and the requests of the last 7 days. Asking you by voice and
   looking in your history stay off until you allow them.
-<!-- 2.9.0 wait #452 answer formats: one sentence at the end of the Agents line above -->
 - **A new main window.** Cards with round corners, more room in each row, and a calmer
   sidebar. It opens at 1175 x 750 instead of 940 x 600, and Settings, App & updates,
   Window size makes it smaller or larger.
@@ -97,9 +96,8 @@
   four more seconds after you cancelled a dictation.
 - **Parakeet 110M finishes dictation on the first try.** Hushpen could start the
   recording over after you stopped speaking, leaving you waiting for the text.
-<!-- 2.9.0 wait #486
-- **The microphone stays off on Linux until you dictate,** also with ALSA.
--->
+- **On Linux without PulseAudio the microphone is on only while you dictate.** It used
+  to be on from the start of the app.
 - **Your practice dictation from the first steps is kept** in Home and History.
 - **Quiet voices work better.** Noise reduction no longer takes parts of the words away,
   and quiet recordings play at a normal loudness in History.
