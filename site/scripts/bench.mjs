@@ -43,7 +43,7 @@ export function results(data, release = data.release) {
   // How many times faster our quickest model is than another app: the smallest ratio over 5, 10 and 30 minutes.
   const ratio = p => Math.min(...['5 min', '10 min', '30 min'].map(l => p.t[at(l)] / lead.t[at(l)]));
   const wins = others.filter(p => p.t[MIN30] && down(ratio(p)) > 1).sort((a, b) => ratio(b) - ratio(a));
-  return { release, over: r.over, newer: Object.keys(r.models), updated: r.updated, tested: data.tested, us, them, all, apps, quick, lead, others, ratio, wins, exact: all.filter(p => p.exact), of: id => us.find(p => p.id === id) };
+  return { release, over: r.over, timingBuild: r.timingBuild, memoryBuild: r.memoryBuild, newer: Object.keys(r.models), updated: r.updated, tested: data.tested, us, them, all, apps, quick, lead, others, ratio, wins, exact: all.filter(p => p.exact), of: id => us.find(p => p.id === id) };
 }
 
 const full = p => p.us ? p.n : p.app === 'Apple' ? `Apple ${p.m}` : p.app;
@@ -100,8 +100,8 @@ function accents(R) {
 
 const PAGE_APPS = ['Hushpen', 'Handy', 'FluidVoice', 'Buzz']; // the apps of the offline page that are in this test
 const SLOTS = {
-  version: R => 'Hushpen ' + (R.over ?? R.release),
-  versions: R => R.over ? `${and(R.newer.map(id => 'Hushpen ' + id))} ran in ${R.release === 'next' ? 'a build of the next version' : 'version ' + R.release}. ` : '',
+  version: R => R.over ? 'Hushpen' : 'Hushpen ' + R.release,
+  versions: R => R.timingBuild ? `We measured speed and accuracy in Hushpen ${R.over}, except for C Nano, which ran in build ${R.timingBuild}. We measured memory in build ${R.memoryBuild}. ` : R.over ? `${and(R.newer.map(id => 'Hushpen ' + id))} ran in ${R.release === 'next' ? 'a build of the next version' : 'version ' + R.release}. ` : '',
   updated: R => day(R.updated),
   tested: R => R.tested.label,
   pairs: R => R.all.length,
@@ -161,8 +161,8 @@ export function script(R) {
   return `// Written by site/scripts/bench.mjs from site/bench.json. Do not edit by hand.\n// t: seconds for each length in x. acc: words right in %. mem: the memory word and its color. front and quick: what the main charts show.\nwindow.BENCH = {\n  x: ${JSON.stringify(LEN.map(l => l[1]))},\n  versus: ${JSON.stringify(R.wins[0]?.n ?? 'all')},\n  apps: [\n    ${R.all.map(row).join(',\n    ')},\n  ],\n};\n`;
 }
 function llms(text, R) {
-  const line = /^- (.+?) \((?:shown as )?Hushpen ([^)]+)\), (.+ memory), [\d.]+, [\d.]+ s, /gm;
-  return text.replace(line, (m, real, id, size) => m.slice(0, m.indexOf(size) + size.length) + `, ${pct(R.of(id).ted)}, ${sec(R.of(id).t[MIN1])}, `);
+  const line = /^(- .+? \((?:shown as )?Hushpen ([^)]+)\), [^,]+), [^,]*, [\d.]+, [\d.]+ s, /gm;
+  return text.replace(line, (_, label, id) => `${label}, ${R.of(id).peak == null ? '' : mem(R.of(id).peak) + ' memory'}, ${pct(R.of(id).ted)}, ${sec(R.of(id).t[MIN1])}, `);
 }
 function dataset(html, R) {
   return html.replace(/^\{"@type":"Dataset".*$/m, line => {
@@ -188,12 +188,16 @@ function importRun(data, summary, apps) {
     const p = { t: LEN.map(([k]) => e.speed_ms[k] ? +(e.speed_ms[k].middle / 1000).toFixed(4) : null), ted: e.ted.right_pct, book: e.libri.right_pct };
     const accent = Object.fromEntries(Object.entries(e.ted.by_accent).map(([a, v]) => [a, v.right_pct])), isNext = e.version.startsWith('next');
     if (e.app !== 'Hushpen') { others.push({ app: e.app, version: e.version, model: real, ...p, ...of.get(key(e.app, e.model)), accent }); continue; }
-    (next[isNext ? 'next' : e.version] ??= {})[e.model] = { ...p, ...of.get(key(e.app, e.model) + (isNext ? '|next' : '')), accent };
+    const release = isNext ? Object.keys(data.hushpen).find(v => data.hushpen[v].timingBuild && e.version.includes(data.hushpen[v].timingBuild)) ?? 'next' : e.version;
+    (next[release] ??= {})[e.model] = { ...p, ...of.get(key(e.app, e.model) + (isNext ? '|next' : '')), accent };
   }
   for (const [v, models] of Object.entries(next)) { data.hushpen[v] ??= { updated: data.tested.to, ...(v === 'next' && { over: data.release }), models: {} }; Object.assign(data.hushpen[v].models, models); }
   if (others.length) data.others = others;
-  if (data.hushpen.next && apps.next_speech_memory) {
-    data.hushpen.next.speech = Object.fromEntries(Object.entries(apps.next_speech_memory).map(([id, row]) => [id, row.mb]));
+  if (apps.next_speech_memory) {
+    const rows = Object.entries(apps.next_speech_memory);
+    const target = Object.values(data.hushpen).find(r => r.memoryBuild && rows.length && rows.every(([, row]) => row.revision.startsWith(r.memoryBuild))) ?? data.hushpen.next;
+    if (rows.length && !target) throw new Error('No matching speech build in bench.json');
+    if (target) target.speech = Object.fromEntries(rows.map(([id, row]) => [id, row.mb]));
   }
 }
 // One line for each pair of app and model, so a new result is a one-line change.

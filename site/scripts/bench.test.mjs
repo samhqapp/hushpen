@@ -32,9 +32,15 @@ test('the memory word follows the peak, and apps on the Neural Engine are not co
   assert.deepEqual(gray, ['Apple, DictationTranscriber', 'Apple, SpeechTranscriber', 'FluidVoice, Parakeet v3', 'OpenSuperWhisper, Parakeet v3', 'TypeWhisper, Parakeet v3']);
 });
 
+test('the release page identifies the builds that produced its measurements', () => {
+  const page = render(results(data, '2.9.0'))['benchmarks-method.html'];
+  assert.match(page, /speed and accuracy in Hushpen 2\.8\.0, except for C Nano, which ran in build 34273141/);
+  assert.match(page, /memory in build 2280bc5e/);
+});
+
 test('a preview never borrows speech memory from its base release', () => {
   const draft = structuredClone(data);
-  draft.hushpen.next.speech = { TinyASR: 150 };
+  draft.hushpen.next = { over: '2.8.0', models: {}, speech: { TinyASR: 150 } };
   const result = results(draft, 'next');
   assert.equal(result.of('TinyASR').peak, 150);
   assert.equal(result.of('P').peak, null);
@@ -42,6 +48,8 @@ test('a preview never borrows speech memory from its base release', () => {
   assert.match(files['benchmarks-method.html'], /X Low <span class="speech-mb">150 MB<\/span>/);
   assert.match(files['benchmarks-method.html'], /<td data-l="Memory"><\/td>/);
   assert.ok(!files['benchmarks.html'].includes('class="speech-mb"'));
+  assert.match(files['llms.txt'], /Hushpen TinyASR\), 33 MB, 150 MB memory,/);
+  assert.match(files['llms.txt'], /Hushpen P\), 416 MB, ,/);
   assert.match(files['bench.js'], /"n":"Hushpen P".*"mem":null,"id":"P","ram":null/);
 });
 
