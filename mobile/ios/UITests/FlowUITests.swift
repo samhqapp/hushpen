@@ -368,7 +368,9 @@ final class FlowUITests: XCTestCase {
         // The app does the cleaning, so it takes the keyboard's choice over.
         gear.tap()
         flip("keyboard.settings.textCleanup", in: editor)
-        element("keyboard.settings.all", in: editor).tap()
+        let all = element("keyboard.settings.all", in: editor)
+        for _ in 0..<5 where !all.isHittable { element("keyboard.settings.language", in: editor).swipeUp(velocity: .slow) }
+        all.tap()
         let cleanup = phone.switches["settings.cleanup"]
         XCTAssertTrue(phone.navigationBars["Settings"].waitForExistence(timeout: 20), "Open all settings opens the app's Settings page")
         scroll(to: cleanup)
