@@ -95,6 +95,17 @@ ModelLoader::~ModelLoader(){
 #endif
     if(gguf_) gguf_free(gguf_); if(ctx_) ggml_free(ctx_);
 }
+// The caller consumes the bytes before reading another tensor.
+const void* ModelLoader::weight(const ggml_tensor* t, std::vector<uint8_t>& scratch) {
+    if (t->data) return t->data;
+    const int64_t id = gguf_find_tensor(gguf_, t->name);
+    if (!source_ || id < 0 || gguf_get_tensor_size(gguf_, id) != ggml_nbytes(t)) return nullptr;
+    const size_t offset = gguf_get_data_offset(gguf_) + gguf_get_tensor_offset(gguf_, id);
+    scratch.resize(ggml_nbytes(t));
+    if (pk_fseek64(source_.get(), offset, SEEK_SET) ||
+        fread(scratch.data(), 1, scratch.size(), source_.get()) != scratch.size()) return nullptr;
+    return scratch.data();
+}
 #ifdef HUSHPEN_CPU_DECODER
 bool ModelLoader::make_cpu_decoder(std::unordered_map<std::string, ggml_tensor*>& map){
     // The English TDT decoder has one extra output per duration. Its
@@ -137,12 +148,15 @@ bool ModelLoader::make_cpu_decoder(std::unordered_map<std::string, ggml_tensor*>
     host_ctx_ = ggml_init({bytes, nullptr, /*no_alloc=*/false});
     if (!host_ctx_) { PK_LOG("realize_weights: decoder ctx init failed"); return false; }
 
+    std::vector<uint8_t> scratch;
     for (const std::string& name : names) {
         const ggml_tensor* s = tensor(name);
+        const void* bytes = weight(s, scratch);
+        if (!bytes) return false;
         ggml_tensor* d = ggml_new_tensor(host_ctx_, GGML_TYPE_F32, GGML_MAX_DIMS, s->ne);
         ggml_set_name(d, name.c_str());
-        if (s->type == GGML_TYPE_F32) std::memcpy(d->data, s->data, ggml_nbytes(s));
-        else ggml_get_type_traits(s->type)->to_float(s->data, (float*)d->data, ggml_nelements(s));
+        if (s->type == GGML_TYPE_F32) std::memcpy(d->data, bytes, ggml_nbytes(s));
+        else ggml_get_type_traits(s->type)->to_float(bytes, (float*)d->data, ggml_nelements(s));
         map[name] = d;
     }
 
@@ -195,12 +209,7 @@ bool ModelLoader::realize_weights(ggml_backend_t backend){
     }
 
     // Device path (CUDA/Metal/Vulkan/...): weights must live in a backend buffer.
-    // ctx_ was created no_alloc=false (host-resident data), which
-    // ggml_backend_alloc_ctx_tensors rejects (it asserts the ctx is no_alloc).
-    // So mirror every weight into a no_alloc=true ctx, allocate THAT on the
-    // backend, upload each tensor's bytes from the host source, and repoint the
-    // name->tensor map at the device tensors. The host context is only a staging
-    // allocation and can be released after all uploads complete.
+    // Source tensors remain valid until all uploads finish.
     // A five-value linear is stored as three small tensors that only the CPU
     // kernels read. On a device it becomes one ordinary <base>.weight (F16, or F32 for
     // the pointwise convolutions), the same values and types a dequantized file holds, so the graph takes the dense path.
@@ -228,9 +237,9 @@ bool ModelLoader::realize_weights(ggml_backend_t backend){
     device_ctx_ = ggml_init(dp);
     if(!device_ctx_){ PK_LOG("realize_weights: device ctx init failed"); return false; }
 
-    std::vector<std::pair<ggml_tensor*, const void*>> ups; ups.reserve(n);
+    std::vector<std::pair<ggml_tensor*, const ggml_tensor*>> ups; ups.reserve(n);
     std::unordered_map<std::string, ggml_tensor*> devmap; devmap.reserve(n);
-    std::vector<std::pair<ggml_tensor*, const float*>> convs;
+    std::vector<std::pair<ggml_tensor*, const ggml_tensor*>> convs;
 #ifdef HUSHPEN_CPU_DECODER
     if (!make_cpu_decoder(devmap)) return false;
 #endif
@@ -245,14 +254,14 @@ bool ModelLoader::realize_weights(ggml_backend_t backend){
             ggml_tensor* d = ggml_new_tensor_2d(device_ctx_, GGML_TYPE_F16, s->ne[1], s->ne[2]);
             ggml_set_name(d, kv.first.c_str());
             devmap.emplace(kv.first, d);
-            convs.emplace_back(d, (const float*)s->data);
+            convs.emplace_back(d, s);
             continue;
         }
 #endif
         ggml_tensor* d = ggml_new_tensor(device_ctx_, s->type, GGML_MAX_DIMS, s->ne);
         ggml_set_name(d, kv.first.c_str());
         devmap.emplace(kv.first, d);
-        ups.emplace_back(d, s->data);   // host source (valid in ctx_ mem buffer)
+        ups.emplace_back(d, s);
     }
     std::vector<std::pair<ggml_tensor*, std::string>> five_dev;   // F16 weight, base name
     for (const std::string& base : five_bases) {
@@ -267,16 +276,24 @@ bool ModelLoader::realize_weights(ggml_backend_t backend){
         devmap.emplace(wname, d);
         five_dev.emplace_back(d, base);
     }
-    ggml_backend_buffer_t wb = ggml_backend_alloc_ctx_tensors(device_ctx_, backend);
+    std::unique_ptr<ggml_backend_buffer, decltype(&ggml_backend_buffer_free)> wb(
+        ggml_backend_alloc_ctx_tensors(device_ctx_, backend), ggml_backend_buffer_free);
     if(!wb){ PK_LOG("realize_weights: alloc_ctx_tensors failed"); return false; }
-    for (auto& pr : ups)
-        ggml_backend_tensor_set(pr.first, pr.second, 0, ggml_nbytes(pr.first));
+    std::vector<uint8_t> scratch;
+    for (auto& pr : ups) {
+        const void* bytes = weight(pr.second, scratch);
+        if (!bytes) return false;
+        ggml_backend_tensor_set(pr.first, bytes, 0, ggml_nbytes(pr.first));
+    }
     for (auto& pr : convs) {
         ggml_tensor* t = pr.first;
         std::vector<uint8_t> packed(ggml_nbytes(t));
-        ggml_quantize_chunk(t->type, pr.second, packed.data(), 0, t->ne[1], t->ne[0], nullptr);
+        const auto* bytes = static_cast<const float*>(weight(pr.second, scratch));
+        if (!bytes) return false;
+        ggml_quantize_chunk(t->type, bytes, packed.data(), 0, t->ne[1], t->ne[0], nullptr);
         ggml_backend_tensor_set(t, packed.data(), 0, packed.size());
     }
+    source_.reset();
     // Expand the five-value linears a few at a time on worker threads and upload each.
     {
         std::atomic<size_t> next{0};
@@ -303,7 +320,6 @@ bool ModelLoader::realize_weights(ggml_backend_t backend){
         for (std::thread& th : pool) th.join();
         if (!err.empty()) {
             PK_LOG("realize_weights: five-value expand failed: %s", err.c_str());
-            ggml_backend_buffer_free(wb);
             return false;
         }
     }
@@ -315,10 +331,10 @@ bool ModelLoader::realize_weights(ggml_backend_t backend){
     // model) for the lifetime of the process.
     ggml_free(ctx_);
     ctx_ = nullptr;
-    weights_buf_.store(wb, std::memory_order_release);
+    weights_buf_.store(wb.release(), std::memory_order_release);
     return true;
 }
-bool ModelLoader::load(const std::string& path){
+bool ModelLoader::load(const std::string& path, bool device){
     // A bundle holds several models. Say so instead of failing later on a
     // missing key, and do not read its tensors.
     if(gguf_is_bundle(path)){
@@ -326,6 +342,23 @@ bool ModelLoader::load(const std::string& path){
                "(load_component, parakeet_capi_load_component, or --component)", path.c_str());
         return false;
     }
+#if defined(__APPLE__) && defined(HUSHPEN_CPU_DECODER)
+    if (device) {
+        source_.reset(fopen(path.c_str(), "rb"));
+        if (!source_) return false;
+        gguf_ = gguf_init_from_file_ptr(source_.get(), {true, &ctx_});
+        if (!gguf_ || !parse_config(KvView{gguf_, ""})) return false;
+        if (!has_tensor_with_suffix(".fvcodes")) return true;
+        // Five-value expansion reads several source tensors together.
+        source_.reset();
+        tensors_.clear();
+        ggml_free(ctx_); ctx_ = nullptr;
+        gguf_free(gguf_); gguf_ = nullptr;
+        cfg_ = {};
+    }
+#else
+    (void)device;
+#endif
     struct gguf_init_params p{ /*no_alloc*/false, /*ctx*/&ctx_ };
     gguf_ = gguf_init_from_file(path.c_str(), p);
     if(!gguf_){ PK_LOG("gguf open failed: %s", path.c_str()); return false; }

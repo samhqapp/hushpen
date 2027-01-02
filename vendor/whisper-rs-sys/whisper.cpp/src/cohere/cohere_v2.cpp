@@ -2425,9 +2425,9 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     return c;
 }
 
-extern "C" void cohere_v2_free(struct cohere_v2_context* c) {
-    if (!c)
-        return;
+extern "C" void cohere_v2_release_scratch(struct cohere_v2_context* c) {
+    c->step_cache.clear();
+    c->kstep_cache.clear();
     free_cross(c);
     free_batch(c);
     if (c->dec_cache.g)
@@ -2440,6 +2440,17 @@ extern "C" void cohere_v2_free(struct cohere_v2_context* c) {
         ggml_free(c->kv_ctx);
     if (c->sched)
         ggml_backend_sched_free(c->sched);
+    c->dec_cache = {};
+    c->kv_buf = nullptr;
+    c->kv_ctx = nullptr;
+    c->kv_k = c->kv_v = nullptr;
+    c->sched = nullptr;
+}
+
+extern "C" void cohere_v2_free(struct cohere_v2_context* c) {
+    if (!c)
+        return;
+    cohere_v2_release_scratch(c);
     if (c->m.fold_buf)
         ggml_backend_buffer_free(c->m.fold_buf);
     if (c->m.fold_ctx)
@@ -2592,6 +2603,8 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
         double mel_ms = 0, enc_ms = 0, dec_ms = 0;
     };
     for (size_t g0 = 0; g0 < spans.size(); g0 += group) {
+        // No decoder reads the previous batch during encoding.
+        free_batch(c);
         const size_t g1 = std::min(spans.size(), g0 + group);
         std::vector<chunk_state> cs(g1 - g0);
         for (size_t k = 0; k < cs.size(); k++) {
