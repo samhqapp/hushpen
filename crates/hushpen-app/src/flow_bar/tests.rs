@@ -888,8 +888,7 @@ fn the_still_wave_tracks_transcription_and_cleanup_until_idle(cx: &mut TestAppCo
     assert!(props.still);
     assert!((0.0..0.75).contains(&props.progress.unwrap()));
 
-    let decode = bar.rig.work.borrow_mut().pop_front().unwrap();
-    decode();
+    run_speech(&bar.rig);
     cx.run_until_parked();
     bar.tick(cx);
     let props = bar.props(cx);
