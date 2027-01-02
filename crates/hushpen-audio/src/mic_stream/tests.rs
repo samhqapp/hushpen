@@ -537,6 +537,16 @@ fn a_microphone_that_cannot_rest_opens_for_each_recording_and_closes_after_it() 
         hub.warm("default");
     }
 
+    // A start right behind a stop opens the stream again, and is not lost with the old one.
+    let (one, two) = (session(), session());
+    let first = hub.attach("default", &one.tx, &one.sink).unwrap();
+    assert_eq!(next_event(&one), CaptureEvent::Started);
+    first.stop.send(Command::Detach(first.id)).unwrap();
+    let second = hub.attach("default", &two.tx, &two.sink).unwrap();
+    assert_eq!(next_event(&two), CaptureEvent::Started);
+    second.shut_down();
+    assert_eq!(*lock(&world.log), ["play", "close", "play", "close"]);
+
     *lock(&world.fail) = Some(CaptureError::unavailable("gone"));
     let session = session();
     let _handle = hub.attach("default", &session.tx, &session.sink).unwrap();

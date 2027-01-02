@@ -383,19 +383,35 @@ fn now_ms(epoch: Instant) -> u64 {
     epoch.elapsed().as_millis() as u64
 }
 
-/// The thread of one stream: opens it paused, then resumes and pauses it on command until the
-/// device changes or the hub lets it go.
+/// The thread of one microphone, until it changes or the hub lets it go.
 fn run(selection: &str, queue: &Receiver<Command>, phase: &Mutex<Phase>, factory: &Factory) {
     let mut backend = factory();
-    let rests = backend.rests();
-    let mut first = None;
-    if !rests {
+    if backend.rests() {
+        return serve(selection, queue, phase, &mut *backend, None);
+    }
+    // One stream for each recording. A start that comes while the last one closes waits here.
+    while *lock(phase) != Phase::Dead {
         match queue.recv() {
-            Ok(Command::Attach(attachment)) => first = Some(attachment),
-            // Nothing is attached, so there is nothing else to end.
-            _ => return,
+            Ok(Command::Attach(first)) => {
+                serve(selection, queue, phase, &mut *backend, Some(first));
+            }
+            Ok(Command::Detach(_)) => {}
+            Ok(Command::Close) | Err(_) => return,
         }
     }
+}
+
+/// Opens one stream paused, then resumes and pauses it on command until the device changes or the
+/// hub lets it go. With a `first` recording the stream cannot rest: it starts with that one and
+/// closes after the last one.
+fn serve(
+    selection: &str,
+    queue: &Receiver<Command>,
+    phase: &Mutex<Phase>,
+    backend: &mut dyn Backend,
+    mut first: Option<Attachment>,
+) {
+    let rests = first.is_none();
     let epoch = Instant::now();
     let last_data = Arc::new(AtomicU64::new(0));
     let route = Arc::new(Route::default());
@@ -461,13 +477,8 @@ fn run(selection: &str, queue: &Receiver<Command>, phase: &Mutex<Phase>, factory
                         continue;
                     }
                     if !rests {
-                        drop(stream);
                         route.detach();
-                        retire(
-                            phase,
-                            queue,
-                            &CaptureError::unavailable("the microphone closed"),
-                        );
+                        drop(stream);
                         let _ = attachment.done.send(());
                         return;
                     }
