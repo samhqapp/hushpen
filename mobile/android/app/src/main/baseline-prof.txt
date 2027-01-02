@@ -1,0 +1,10 @@
+# App and input service entry points share the same process.
+HSPLcom/mandalsuraj/hushpen/PhoneApplication**;->**(**)**
+HSPLcom/mandalsuraj/hushpen/MainActivity**;->**(**)**
+HSPLcom/mandalsuraj/hushpen/PhoneRepository**;->**(**)**
+HSPLcom/mandalsuraj/hushpen/ime/HushpenInputMethod**;->**(**)**
+HSPLcom/mandalsuraj/hushpen/ime/Keyboard**;->**(**)**
+
+# Both tablet panes, the four tabs and Settings destinations share these controls.
+HSPLcom/mandalsuraj/hushpen/ui/**;->**(**)**
+HSPLcom/mandalsuraj/hushpen/screens/**;->**(**)**

@@ -268,8 +268,19 @@ pub(crate) fn c_path(path: &Path) -> Result<CString, String> {
 
 // sherpa-onnx 2.0 reads CPU options from "cpu:<file>" during creation.
 // The arena otherwise keeps the largest sentence's temporary tensors alive.
-fn cpu_options() -> Option<(tempfile::NamedTempFile, CString)> {
-    let mut file = tempfile::NamedTempFile::new().ok()?;
+fn cpu_options(model: &Path) -> Option<(tempfile::NamedTempFile, CString)> {
+    // Android's global temp directory can be inaccessible to apps. Hushpen
+    // already writes the prepared voice model in its private model directory.
+    let directory = if cfg!(target_os = "android") {
+        model.parent()?.to_owned()
+    } else {
+        std::env::temp_dir()
+    };
+    cpu_options_in(&directory)
+}
+
+fn cpu_options_in(directory: &Path) -> Option<(tempfile::NamedTempFile, CString)> {
+    let mut file = tempfile::NamedTempFile::new_in(directory).ok()?;
     file.write_all(b"EnableCpuMemArena=0\n").ok()?;
     let provider = CString::new(format!("cpu:{}", file.path().to_str()?)).ok()?;
     Some((file, provider))
@@ -292,7 +303,9 @@ impl Tts {
         // Core ML stops the process on this int8 model: ONNX Runtime throws a C++ exception
         // (a dynamic shape it does not support), which no Rust code can catch.
         // On x86-64 the model's crash workaround replaces provider options.
-        let options = (!cfg!(target_arch = "x86_64")).then(cpu_options).flatten();
+        let options = (!cfg!(target_arch = "x86_64"))
+            .then(|| cpu_options(files.model))
+            .flatten();
         config.model.provider = options
             .as_ref()
             .map_or(c"cpu".as_ptr(), |(_, provider)| provider.as_ptr());
@@ -482,8 +495,11 @@ mod tests {
 
     #[test]
     fn cpu_options_last_only_through_session_creation() {
-        let (file, provider) = cpu_options().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        assert!(cpu_options_in(&folder.path().join("missing")).is_none());
+        let (file, provider) = cpu_options_in(folder.path()).unwrap();
         let path = Path::new(provider.to_str().unwrap().strip_prefix("cpu:").unwrap());
+        assert_eq!(path.parent(), Some(folder.path()));
         assert_eq!(std::fs::read(path).unwrap(), b"EnableCpuMemArena=0\n");
         drop(file);
         assert!(!path.exists());
