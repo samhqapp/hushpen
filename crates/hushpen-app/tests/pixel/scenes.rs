@@ -719,6 +719,8 @@ impl Scene {
         scenes.extend(Self::views());
         // Only the test of Home captures it.
         scenes.push(Scene::HomeRecent);
+        // Agents has a test of its own.
+        scenes.extend(AgentsShot::ALL.into_iter().map(Scene::Agents));
         scenes
     }
 
