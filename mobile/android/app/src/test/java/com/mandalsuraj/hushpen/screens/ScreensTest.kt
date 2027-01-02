@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
@@ -527,6 +528,23 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         compose.onAllNodesWithText("Stats").assertCountEquals(if (room.startsWith("tablet")) 1 else 0)
         if (room.startsWith("tablet")) assertTrue(compose.onNodeWithTag("copy").getBoundsInRoot().bottom < compose.onNodeWithText("Stats").getBoundsInRoot().top)
         picture("actions")
+    }
+
+    @Test fun aNarrowPhoneShowsAllFourTabNamesInFull() {
+        val chosen = mutableStateOf(Tab.Home)
+        show {
+            Box(Modifier.width(320.dp)) {
+                AppFrame(Tab.entries.map { TabItem(it.root.title, it.icon, it == chosen.value) { } }, tabBar = true) { }
+            }
+        }
+        // The name of the chosen tab is bolder, so it is wider.
+        for (tab in Tab.entries) {
+            chosen.value = tab
+            compose.waitForIdle()
+            checkLayout()
+            for (name in Tab.entries.map { it.root.title }) assertEquals(name, 1, linesOf(name))
+        }
+        picture("tabs-narrow")
     }
 
     companion object {
