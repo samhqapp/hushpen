@@ -48,7 +48,10 @@
   Apple silicon, 24 GB of memory and macOS 14 or later. It is 446 MB. A 30 minute
   recording took 4.0 seconds instead of 11.1 in our test.
 - **Cohere Transcribe 2 Nano is faster** on an M3, M4 or M5 Mac with macOS 26 or later.
-<!-- 2.9.0 wait #368 Mac speed (pull requests 471, 475, 478, 480, 489, 496): short recordings on Mac -->
+- **Short recordings become text sooner on Macs with Apple silicon.** On an M4 Pro, 5
+  seconds of speech take 231 ms instead of 335 with Whisper Small and 82 instead of 115
+  with Base. One minute takes 640 ms instead of 689 with Nemotron and 230 instead of 250
+  with Parakeet 110M. The words were the same in all 53 test recordings.
 - **Whisper Base finishes short dictations faster on Android.** On our tablet, five
   seconds of speech took 2.5 seconds, down from 4.8, with the same words.
 - **The phone apps scroll with less work, and Android tabs open faster.** On a Galaxy
@@ -77,9 +80,7 @@
   often. All TinyASR languages are in one card, and models that need more memory than
   your phone has are gray and say so.
 - **The Android app looks closer to the iPhone app,** with the tab bar at the bottom.
-<!-- 2.9.0 wait #493
 - **Home on an upright tablet shows this week's numbers at once,** with the rings.
--->
 - **A tidier bar over the phone keyboard.** The icons have one size and even gaps, and the
   microphone is filled once the speech model is loaded.
 - **More times for "Keep microphone ready" on iPhone,** from 5 minutes to 1 hour, or Off.
