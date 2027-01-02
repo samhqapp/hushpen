@@ -170,7 +170,9 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         home.refresh()
         val quick = SettingsViewModel(settings)
         val tabs = Tab.entries.map { TabItem(it.root.title, it.icon, it == Tab.Home) { } }
-        show { AppFrame(tabs, tabBar = true) { HomeScreen(onboarding, home, modelsPage, quick, actions, { asked += it.name }, { asked += it.name }) { asked += it.id } } }
+        val page = @Composable { HomeScreen(onboarding, home, modelsPage, quick, actions, { asked += it.name }, { asked += it.name }) { asked += it.id } }
+        // The frame tells the page that it is on a tablet.
+        show { if (room.startsWith("tablet")) AppFrame(tabs, tabBar = true, page) else page() }
     }
 
     private fun openQuickSettings() {
