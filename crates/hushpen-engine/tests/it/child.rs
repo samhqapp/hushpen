@@ -232,6 +232,7 @@ impl Raw {
 
     fn load(&mut self, model: &Path) {
         self.send(&Request::LoadModel {
+            auto_language: false,
             path: model.to_string_lossy().into_owned(),
             gpu: false,
             threads: 2,

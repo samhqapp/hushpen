@@ -67,9 +67,9 @@ check_failures "hint lock restores" "an overwritten WM_NORMAL_HINTS (max 16384) 
 echo "== token colors"
 read -r ox oy < <(settled_origin "$wid")
 at() { echo $((ox + $1)) $((oy + $2)); }
-# The sidebar rows are 28 px high, 2 px apart, from y 48; the selection is white 10% over the sidebar.
-SELECTED="#404042"
-SIDEBAR="#2B2B2D"
+# The sidebar rows are 28 px high, 2 px apart, from y 48; the selection is white 12% over the sidebar.
+SELECTED="#313131"
+SIDEBAR="#141415"
 row_y() { echo $((48 + 30 * $1 + 14)); }
 # The first frame can land a moment after the window maps: wait for the selected Home fill.
 rendered() { shot first && near "$(pixel "$RUN_OUT/first.png" $(at 200 "$(row_y 0)"))" "$SELECTED"; }
@@ -81,7 +81,7 @@ sample() { # <label> <x> <y> <want> [tolerance]
   got=$(pixel "$RUN_OUT/first.png" $(at "$2" "$3"))
   near "$got" "$4" "${5:-2}" || failures+="$1 at ($2,$3) is $got, want $4; "
 }
-sample content 925 300 "#1E1E1E"
+sample content 925 300 "#0D0D0E"
 sample sidebar 100 450 "$SIDEBAR"
 sample "selected Home fill" 200 "$(row_y 0)" "$SELECTED"
 sample "close light" 26 26 "#FF5F57"
@@ -96,10 +96,10 @@ read -r fr fg fb <<<"$(printf '%d %d %d' 0x${fill:1:2} 0x${fill:3:2} 0x${fill:5:
 # No toolbar bottom line: between the title and the first group every row is the content color.
 for line_x in 300 586 900; do
   for line_y in $(seq 38 54); do
-    sample "toolbar band" "$line_x" "$line_y" "#1E1E1E" 4
+    sample "toolbar band" "$line_x" "$line_y" "#0D0D0E" 4
   done
 done
-check_failures "token colors" "content #1E1E1E, sidebar $SIDEBAR to x 231 and not at 234, selected Home fill neutral $fill, drawn lights, no line in the toolbar band, at origin $ox,$oy" "$failures"
+check_failures "token colors" "content #0D0D0E, sidebar $SIDEBAR to x 231 and not at 234, selected Home fill neutral $fill, drawn lights, no line in the toolbar band, at origin $ox,$oy" "$failures"
 
 echo "== window controls and solid sidebar"
 failures=$(chrome_problems "Home")

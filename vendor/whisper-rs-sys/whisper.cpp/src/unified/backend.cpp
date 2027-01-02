@@ -152,11 +152,18 @@ Backend::Backend(int n_threads, bool cpu_only) : impl_(new Impl()) {
     set_n_threads(n_threads);
 }
 
+void Backend::release_scratch() {
+    if (impl_->sched) ggml_backend_sched_free(impl_->sched);
+    if (impl_->galloc) ggml_gallocr_free(impl_->galloc);
+    impl_->sched = nullptr;
+    impl_->galloc = nullptr;
+    impl_->alloc_bytes.store(0, std::memory_order_relaxed);
+}
+
 Backend::~Backend() {
     if (impl_) {
         // Free allocators/scheduler BEFORE the backends they reference.
-        if (impl_->sched)       ggml_backend_sched_free(impl_->sched);
-        if (impl_->galloc)      ggml_gallocr_free(impl_->galloc);
+        release_scratch();
         if (impl_->cpu_backend) ggml_backend_free(impl_->cpu_backend);
         if (impl_->backend)     ggml_backend_free(impl_->backend);
         delete impl_;

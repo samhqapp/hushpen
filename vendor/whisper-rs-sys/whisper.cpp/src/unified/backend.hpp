@@ -66,6 +66,7 @@ public:
     // for graph intermediates). It grows to the largest graph run so far and
     // stays there. 0 before the first compute. Safe to call from any thread.
     size_t graph_alloc_bytes() const;
+    void release_scratch();
 
     // The underlying CPU ggml backend. Exposed so the loader can give its weight
     // tensors a backend buffer over the SAME backend graphs run on (see

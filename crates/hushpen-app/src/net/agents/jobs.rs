@@ -168,7 +168,7 @@ impl Desktop {
             if started.is_err() || !c.agent_listening() || c.phase() != Phase::Listening {
                 return Err(CANCEL);
             }
-            Ok(vec![])
+            Ok(Body::default())
         })
     }
     fn answer(&self, cancel: bool, cx: &mut App) -> Option<Answer> {
@@ -200,7 +200,7 @@ impl Desktop {
             return Err(WAIT);
         }
         match request {
-            Request::Audio(bytes, ext, language) => {
+            Request::Audio(bytes, ext, language, format) => {
                 let engine = self.engine.clone();
                 let root = self.storage.data.root().to_owned();
                 Ok(Box::new(move || {
@@ -228,7 +228,9 @@ impl Desktop {
                     let id = handle.id();
                     token.on_cancel(move || engine.cancel(id));
                     match handle.wait_timeout(Duration::from_secs(300)) {
-                        Some(JobOutcome::Done(done)) => text_answer(done.text.trim().into()),
+                        Some(JobOutcome::Done(done)) => {
+                            format.answer(done.text.trim(), &done.language, done.audio_ms)
+                        }
                         Some(JobOutcome::Cancelled) => Err(CANCEL),
                         Some(JobOutcome::Failed(f)) if f.code == "IMPORT_AGENT_LIMIT" => {
                             Err(error(413, "Agent audio is limited to ten minutes."))
@@ -308,7 +310,7 @@ impl Desktop {
                     }
                     if ask {
                         play(samples, &token)?;
-                        Ok(vec![])
+                        Ok(Body::default())
                     } else {
                         wav(samples)
                     }
@@ -364,5 +366,8 @@ fn wav(samples: Vec<f32>) -> Answer {
             .map_err(|_| UNAVAILABLE)?;
     }
     writer.finalize().map_err(|_| UNAVAILABLE)?;
-    Ok(buf.into_inner())
+    Ok(Body {
+        kind: "audio/wav",
+        bytes: buf.into_inner(),
+    })
 }

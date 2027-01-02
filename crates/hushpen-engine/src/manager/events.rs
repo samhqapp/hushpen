@@ -84,6 +84,7 @@ impl Manager {
                 self.model = Some(model.clone());
                 self.gpu = gpu;
                 self.current = Some(entry.spec);
+                self.current_auto_language = entry.auto_language;
                 self.held_back = None;
                 let now = Instant::now();
                 self.shared.update(|status| {
@@ -208,6 +209,7 @@ impl Manager {
                 Some(why) => self.log.write(Level::Warn, "RELOAD_HELD", why),
                 None => self.send_load(LoadEntry {
                     spec,
+                    auto_language: self.current_auto_language,
                     sent: now,
                     discarded: false,
                     reply: None,

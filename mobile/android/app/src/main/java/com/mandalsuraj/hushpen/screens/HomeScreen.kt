@@ -1,5 +1,6 @@
 package com.mandalsuraj.hushpen.screens
 
+import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -28,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +43,7 @@ import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -81,7 +84,9 @@ import com.mandalsuraj.hushpen.ui.IosSheet
 import com.mandalsuraj.hushpen.ui.ListGroup
 import com.mandalsuraj.hushpen.ui.LocalIos
 import com.mandalsuraj.hushpen.ui.LocalPageFrame
+import com.mandalsuraj.hushpen.ui.LocalRoom
 import com.mandalsuraj.hushpen.ui.Notices
+import com.mandalsuraj.hushpen.ui.Room
 import com.mandalsuraj.hushpen.ui.rememberFlash
 import com.mandalsuraj.hushpen.ui.tap
 import java.time.Instant
@@ -93,7 +98,7 @@ private val CardGap = 4.dp
 
 /**
  * The opening page: one list of the latest dictations that starts at its end, so the newest one and its Copy button are at the thumb.
- * This week's numbers stay over it, closed until a tap. Setup shows only while something is missing. The settings of every day are behind the button at the top.
+ * This week's numbers stay over it, closed until a tap. An upright tablet has room for them, so there they are always open. Setup shows only while something is missing. The settings of every day are behind the button at the top.
  */
 @Composable
 fun HomeScreen(
@@ -206,17 +211,46 @@ private fun SetupRow(title: String, icon: Int, action: String, onClick: () -> Un
     }
 }
 
-/** This week in one row. A tap opens the three rings of Stats under it. */
+/** This week in one row. A tap opens the three rings of Stats under it. On an upright tablet they are always there. */
 @Composable
 private fun Numbers(activity: List<Activity>, typingSpeed: Int, onStats: () -> Unit) {
-    val ios = LocalIos.current
     val today = LocalDate.now()
     val week = remember(activity, typingSpeed, today) { StatsSummary(activity, StatsRange.Week, typingSpeed = typingSpeed) }
     val rings = ringsOf(week)
-    var open by rememberSaveable { mutableStateOf(false) }
-    val turn by animateFloatAsState(if (open) -90f else 90f, tween(OPEN_MS), label = "numbers")
+    // It lives here, so a turn of the tablet and back keeps what was open.
+    val open = rememberSaveable { mutableStateOf(false) }
+    val upright = LocalRoom.current != Room.Phone && LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+    Column(Modifier.fillMaxWidth().clip(CardShape).background(LocalIos.current.item).padding(CardGap)) {
+        // Large text needs the room for the dictations.
+        if (upright && LocalDensity.current.fontScale <= LARGE_TEXT) OpenNumbers(week, rings, onStats) else FoldedNumbers(week, rings, open, onStats)
+    }
+}
+
+@Composable
+private fun WeekWords(week: StatsSummary, modifier: Modifier) {
     val (saved, unit) = durationParts(week.savedSeconds)
-    Column(Modifier.fillMaxWidth().clip(CardShape).background(ios.item).padding(CardGap)) {
+    Column(modifier) {
+        Text(wordCount(week.words), style = MaterialTheme.typography.titleMedium)
+        Text(if (week.savedSeconds > 0) "this week \u00B7 $saved $unit saved" else "this week", style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary)
+    }
+}
+
+/** The numbers with nothing to tap open. The three of them stand side by side and fill the width. */
+@Composable
+private fun OpenNumbers(week: StatsSummary, rings: List<Ring>, onStats: () -> Unit) {
+    WeekWords(week, Modifier.fillMaxWidth().semantics(mergeDescendants = true) { }.testTag("home.numbers").padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp))
+    Row(Modifier.testTag("home.rings").fillMaxWidth().padding(12.dp), Arrangement.spacedBy(32.dp), Alignment.CenterVertically) {
+        RingStack(rings, Modifier.size(144.dp), still = true)
+        LegendRow(rings, Modifier.weight(1f))
+    }
+    CardLink("Open Stats", onClick = onStats)
+}
+
+@Composable
+private fun FoldedNumbers(week: StatsSummary, rings: List<Ring>, opened: MutableState<Boolean>, onStats: () -> Unit) {
+    var open by opened
+    val turn by animateFloatAsState(if (open) -90f else 90f, tween(OPEN_MS), label = "numbers")
+    Column {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -229,10 +263,7 @@ private fun Numbers(activity: List<Activity>, typingSpeed: Int, onStats: () -> U
             Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
         ) {
             RingStack(rings, Modifier.size(38.dp), still = true)
-            Column(Modifier.weight(1f)) {
-                Text(wordCount(week.words), style = MaterialTheme.typography.titleMedium)
-                Text(if (week.savedSeconds > 0) "this week \u00B7 $saved $unit saved" else "this week", style = MaterialTheme.typography.bodyMedium, color = ios.secondary)
-            }
+            WeekWords(week, Modifier.weight(1f))
             Chevron(turn)
         }
         AnimatedVisibility(
@@ -240,7 +271,7 @@ private fun Numbers(activity: List<Activity>, typingSpeed: Int, onStats: () -> U
         ) {
             Column(Modifier.testTag("home.rings")) {
                 // Large text needs the whole width.
-                if (LocalDensity.current.fontScale > 1.3f) Column(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
+                if (LocalDensity.current.fontScale > LARGE_TEXT) Column(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
                     RingStack(rings, Modifier.size(128.dp), still = true)
                     Legend(rings, Modifier.fillMaxWidth())
                 } else Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.spacedBy(22.dp), Alignment.CenterVertically) {
@@ -254,6 +285,7 @@ private fun Numbers(activity: List<Activity>, typingSpeed: Int, onStats: () -> U
 }
 
 private const val OPEN_MS = 200
+private const val LARGE_TEXT = 1.3f
 
 /** A row of a card that leads to another tab. */
 @Composable

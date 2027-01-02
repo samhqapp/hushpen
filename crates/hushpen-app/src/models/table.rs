@@ -747,7 +747,7 @@ fn tile(palette: Palette, name: &str, side: f32) -> impl IntoElement + use<> {
         .justify_center()
         .size(px(side))
         .rounded(px(radius::SELECTION))
-        .bg(palette.control)
+        .bg(palette.tile)
         .child(
             svg()
                 .path(crate::assets::model_icon(name))
@@ -931,10 +931,10 @@ pub(super) fn slot(
     let text = offer.text();
     let main = best && offer == Offer::Get;
     // As the default button does it: a deeper accent under a press and the keyboard.
-    let pressed = if main {
-        theme::faded(palette.accent, 0.7)
+    let (pressed, under_pointer) = if main {
+        (theme::faded(palette.accent, 0.7), palette.hover_accent)
     } else {
-        palette.focus()
+        (palette.focus(), palette.hover())
     };
     let element = div()
         .id(id.clone())
@@ -991,7 +991,7 @@ pub(super) fn slot(
         let models = models.clone();
         let cancel = matches!(offer, Offer::Cancel { .. });
         element = element
-            .child(ui::hover_fill(&id, palette.hover(), radius::BUTTON))
+            .child(ui::hover_fill(&id, under_pointer, radius::BUTTON))
             .cursor_pointer()
             .active(move |style| style.bg(pressed))
             .on_click(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -1048,7 +1048,7 @@ pub(super) fn dots(
     halves: u8,
 ) -> impl IntoElement + use<> {
     let (names, fill) = match meter {
-        Meter::Accuracy => (("Accuracy", ACCURACY), palette.accent),
+        Meter::Accuracy => (("Accuracy", ACCURACY), palette.accent_mark),
         Meter::Speed => (("Speed", SPEED), palette.label_secondary),
     };
     super::panel::meter(palette, id, names, halves, fill, (false, size::QUIET_ICON))

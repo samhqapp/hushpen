@@ -410,6 +410,11 @@ impl Shortcuts {
         }
     }
 
+    /// The system keeps the keys from Hushpen, and the person can allow them.
+    pub fn needs_permission(&self) -> bool {
+        self.why_off() == Some(hushpen_platform::keys::NEEDS_PERMISSION)
+    }
+
     pub fn keys_available(&self) -> bool {
         self.why_off().is_none()
     }

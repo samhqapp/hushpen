@@ -31,6 +31,7 @@ pub struct LoadProblem {
 /// The load the engine was asked for last.
 struct Asked {
     spec: Arc<LoadSpec>,
+    auto_language: bool,
     /// When it failed, or `None` while it runs and after it worked.
     failed: Option<Instant>,
     /// How many times in a row it failed.
@@ -153,10 +154,20 @@ impl EngineHost {
         else {
             return;
         };
+        let auto_language = wanted.path.to_string_lossy().ends_with(".tzf.gz")
+            && settings
+                .get("dictation.language")
+                .and_then(Value::as_str)
+                .is_none_or(|code| {
+                    code == hushpen_core::language::AUTO
+                        || hushpen_core::language::auto_preferences(code).is_some()
+                });
         let wanted = Arc::new(wanted);
         {
             let mut asked = lock(&self.asked);
-            let same = asked.as_ref().filter(|asked| *asked.spec == *wanted);
+            let same = asked
+                .as_ref()
+                .filter(|asked| *asked.spec == *wanted && asked.auto_language == auto_language);
             if let Some(same) = same {
                 let again = match same.failed {
                     Some(_) => by_user || same.retry_due(Instant::now()),
@@ -171,13 +182,16 @@ impl EngineHost {
                 *lock(&self.problem) = None;
             }
             *asked = Some(Asked {
+                auto_language,
                 failures: same.map_or(0, |same| same.failures),
                 spec: wanted.clone(),
                 failed: None,
                 refused: false,
             });
         }
-        let handle = self.client.load_model((*wanted).clone());
+        let handle = self
+            .client
+            .load_for_dictation((*wanted).clone(), auto_language);
         let asked = Arc::clone(&self.asked);
         let problem = Arc::clone(&self.problem);
         // The wait must not block the UI thread; the outcome needs a log line and the problem.
@@ -436,6 +450,7 @@ mod tests {
     fn the_wait_before_a_retry_doubles_up_to_ten_minutes() {
         let now = Instant::now();
         let mut asked = Asked {
+            auto_language: false,
             spec: Arc::new(wanted(&settings("base", json!("auto"), false), 2).unwrap()),
             failed: Some(now),
             failures: 1,

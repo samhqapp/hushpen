@@ -240,6 +240,11 @@ fn agents_model_names() {
         ("prompt", "Hushpen"),
     ];
     assert_eq!(send(&openai, &names), Ok(()));
+    for name in ["json", "text", "verbose_json"] {
+        assert_eq!(send(&[("response_format", name)], &names), Ok(()), "{name}");
+    }
+    let refused = send(&[("response_format", "srt")], &names).unwrap_err();
+    assert!(refused.0 == 400 && refused.1.contains("json, text, verbose_json"));
     assert_eq!(
         send(&[("model", "small")], &names).unwrap_err(),
         error(
@@ -250,6 +255,26 @@ fn agents_model_names() {
     assert!(model_names("transcribe").contains(&"whisper-1".into()));
     assert!(model_names("speak").contains(&"tts-1".into()));
     assert!(model_names("history").is_empty());
+}
+#[test]
+fn agents_answer_in_the_format_the_tool_asks_for() {
+    let answer = |format: Format, language| {
+        let body = format.answer("RIFF is a word", language, 1_500).unwrap();
+        (body.kind, String::from_utf8(body.bytes).unwrap())
+    };
+    let json = |text: String| serde_json::from_str::<Value>(&text).unwrap();
+    let (kind, text) = answer(Format::Json, "en");
+    assert_eq!((kind, json(text)), (JSON, json!({"text":"RIFF is a word"})));
+    assert_eq!(
+        answer(Format::Text, "en"),
+        ("text/plain; charset=utf-8", "RIFF is a word".to_owned())
+    );
+    let full = json!({"task":"transcribe","text":"RIFF is a word","duration":1.5,"language":"en"});
+    assert_eq!(json(answer(Format::Verbose, "en").1), full);
+    assert!(json(answer(Format::Verbose, "und").1)["language"].is_null());
+    let mp3 = json!({"input":"a","response_format":"mp3"}).to_string();
+    let refused = parse("speak", JSON, mp3.as_bytes(), &[]).err().unwrap();
+    assert!(refused.0 == 400 && refused.1.contains("Only wav"));
 }
 /// The user's own dictation ends a request with "busy", and a new key ends it with "cancelled".
 #[test]

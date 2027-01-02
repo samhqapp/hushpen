@@ -862,8 +862,7 @@ impl Shell {
             .h_full()
             .overflow_hidden()
             .rounded_l(px(look.window_radius()));
-        // No fill where the sidebar is see-through: the native material on macOS, what is
-        // behind the window on a composited Linux.
+        // No fill where the native material of macOS shows, which is in Light only.
         let panel = match look.fill(palette.appearance.is_dark()) {
             Some(fill) => panel.bg(fill),
             None => panel,
@@ -909,7 +908,7 @@ fn nav_row(
     let picked = motion::toward(format!("{id}.picked"), picked, motion::SLIDE, window, cx);
     let fill = motion::blend(
         theme::faded(palette.hover(), over),
-        palette.selection,
+        palette.nav_selection,
         picked,
     );
     let tone = if active {

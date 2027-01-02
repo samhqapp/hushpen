@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
@@ -73,6 +74,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -88,6 +90,7 @@ import org.robolectric.annotation.GraphicsMode
 class ScreensTest(private val room: String, private val qualifiers: String, private val dark: Boolean, private val fontScale: Float) {
     @get:Rule val compose = createComposeRule()
 
+    private val upright = room.startsWith("tablet") && "-port" in qualifiers
     private val now = System.currentTimeMillis()
     private val models = ScreenViewModelsTest.FakeModels().apply { models.value = listOf(model(ModelStatus.READY)) }
     private val downloads = ScreenViewModelsTest.FakeDownloads()
@@ -166,7 +169,10 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         })
         home.refresh()
         val quick = SettingsViewModel(settings)
-        show { HomeScreen(onboarding, home, modelsPage, quick, actions, { asked += it.name }, { asked += it.name }) { asked += it.id } }
+        val tabs = Tab.entries.map { TabItem(it.root.title, it.icon, it == Tab.Home) { } }
+        val page = @Composable { HomeScreen(onboarding, home, modelsPage, quick, actions, { asked += it.name }, { asked += it.name }) { asked += it.id } }
+        // The frame tells the page that it is on a tablet.
+        show { if (room.startsWith("tablet")) AppFrame(tabs, tabBar = true, page) else page() }
     }
 
     private fun openQuickSettings() {
@@ -196,7 +202,20 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         assertEquals(listOf("History"), asked)
     }
 
+    @Test fun anUprightTabletHasTheNumbersOpenAndNothingToFold() {
+        assumeTrue(upright)
+        onboarding.update(true, true, true)
+        home()
+        compose.onNodeWithTag("home.rings").assertIsDisplayed()
+        compose.onNodeWithTag("home.numbers").assertHasNoClickAction()
+        assertTrue(SemanticsProperties.StateDescription !in compose.onNodeWithTag("home.numbers").fetchSemanticsNode().config)
+        compose.onNodeWithTag("home.copy").assertIsDisplayed()
+        compose.onNodeWithText("Open Stats").performClick()
+        assertEquals(listOf("Stats"), asked)
+    }
+
     @Test fun theNumbersOpenInPlaceAndTheNewestDictationKeepsItsPlace() {
+        assumeTrue(!upright)
         onboarding.update(true, true, true)
         home()
         fun place() = compose.onNodeWithTag("home.copy").fetchSemanticsNode().positionInRoot.y

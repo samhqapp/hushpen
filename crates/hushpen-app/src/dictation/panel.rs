@@ -109,13 +109,13 @@ fn notices(
         rows.push(ui::notice_row(
             palette,
             hook::id("home", "keys-notice"),
-            message,
+            message.clone(),
             Notice::Info,
             Some(open_settings(
                 palette,
                 shell,
                 "keys-notice.permissions",
-                "Open Permissions",
+                crate::shortcuts::panel::permissions_word(&message),
                 SettingsPage::Permissions,
                 keys_focus,
             )),

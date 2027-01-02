@@ -472,7 +472,7 @@ impl Home {
     /// One column a week, Monday on top, this week last, in cells of `side` pixels. `elapsed` is
     /// how far the draw-in has come, in milliseconds.
     fn map(&self, palette: Palette, side: f32, elapsed: f32) -> impl IntoElement {
-        let empty = palette.control;
+        let empty = palette.map_empty;
         let dark = palette.appearance.is_dark();
         let level = |words: i64| -> Rgba {
             let alpha = match LEVELS.iter().position(|limit| words < *limit) {
@@ -499,7 +499,7 @@ impl Home {
                 }
                 None => 1.0,
             };
-            faded(palette.accent, alpha)
+            faded(palette.accent_mark, alpha)
         };
         // 1970-01-01 was a Thursday, so day + 3 counts from a Monday.
         let start = self.today - (self.today + 3).rem_euclid(7) - (WEEKS - 1) * 7;
@@ -585,7 +585,7 @@ impl Home {
             .flex_none()
             .cursor_pointer()
             .text_token(BUTTON)
-            .text_color(palette.accent)
+            .text_color(palette.accent_text)
             .hover(|style| style.underline())
             .focus_visible(|style| style.underline())
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(HomeRequest::ShowHistory)))

@@ -872,7 +872,7 @@ fn entry_row(
                         .child(headline),
                 )
                 .child(
-                    ui::secondary(palette)
+                    ui::secondary(palette.in_row(filled))
                         .id(hook::indexed("history", "meta", index))
                         .test_support()
                         .aria_label(meta.clone())

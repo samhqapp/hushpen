@@ -12,7 +12,7 @@ use super::working::{self, BEAD_GAP, BEAD_WIDTH, Bead, Mix, Stage};
 use crate::assets::pill as icon;
 use crate::hook;
 use crate::theme::hud::{BODY_SM, color, radius, size};
-use crate::theme::{FONT_FAMILY, StyledType, space};
+use crate::theme::{Appearance, FONT_FAMILY, StyledType, space};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
     AnyElement, App, Bounds, BoxShadow, ClickEvent, Corners, Div, Entity, FillOptions, FontWeight,
@@ -78,6 +78,8 @@ pub struct WaveBar {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Props {
+    /// The appearance of the app, which picks the fill of the pill.
+    pub appearance: Appearance,
     pub state: BarState,
     /// The height of each waveform bar, 0 to 1. Only the listening state draws them.
     pub levels: Vec<f32>,
@@ -121,6 +123,7 @@ pub struct Props {
 impl Props {
     pub fn new(state: BarState) -> Self {
         Self {
+            appearance: Appearance::Light,
             state,
             levels: Vec::new(),
             stage: Stage::Transcribing,
@@ -664,7 +667,11 @@ pub fn content(
         .font_family(FONT_FAMILY)
         .border(px(0.5))
         .cursor_pointer();
-    let (surface, edge) = (rgb(color::SURFACE_ELEVATED), rgb(color::BAR_EDGE));
+    let (surface, edge) = if props.appearance.is_dark() {
+        (rgb(color::DARK_SURFACE), rgb(color::DARK_EDGE))
+    } else {
+        (rgb(color::SURFACE_ELEVATED), rgb(color::BAR_EDGE))
+    };
     pill = if margin(props) > 0.0 {
         pill.shadow(soft_fill(surface, blur))
             .border_color(edge.alpha(ink(blur).0))

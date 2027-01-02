@@ -479,12 +479,13 @@ fn entry_row(
     let mut container = ui::row(palette)
         .id(hook::indexed("dictionary", "row", index))
         .test_support();
-    if editing == Some(row.id) {
+    let selected = editing == Some(row.id);
+    if selected {
         container = container.bg(palette.selection);
     }
     container
         .child(ui::named_lines(
-            palette,
+            palette.in_row(selected),
             hook::indexed("dictionary", "name", index),
             row.phrase,
             Some((hook::indexed("dictionary", "detail", index), detail)),

@@ -189,7 +189,7 @@ fn drop_zone(palette: Palette, import: &Entity<Import>, view: &Snapshot) -> impl
         .bg(palette.group)
         .border_1()
         .border_dashed()
-        .border_color(palette.label_tertiary)
+        .border_color(palette.connector)
         .child(
             svg()
                 .path(IconName::AudioLines.path())
@@ -477,7 +477,7 @@ impl Render for DragOut {
             .rounded(px(radius::GROUP))
             .bg(self.palette.group)
             .border_1()
-            .border_color(self.palette.separator)
+            .border_color(self.palette.card_edge)
             .text_token(BODY)
             .text_color(self.palette.label)
             .child(
@@ -583,12 +583,12 @@ fn item_row(
                 .child(
                     ProgressCircle::new(hook::indexed("import", "ring", index))
                         .value(line.fraction * 100.0)
-                        .color(palette.accent)
+                        .color(palette.accent_mark)
                         .with_size(Size::Size(px(size::QUEUE_RING))),
                 )
         }))
         .child(ui::named_lines(
-            palette,
+            palette.in_row(selected),
             hook::indexed("import", "name", index),
             line.name.clone(),
             Some((hook::indexed("import", "detail", index), line.detail)),

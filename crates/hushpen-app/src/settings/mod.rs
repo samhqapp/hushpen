@@ -100,9 +100,11 @@ pub(crate) mod slots {
     /// The five steps of the path, then the ten rows of All other settings.
     pub const PATH: usize = 50;
     pub const LIST: usize = 55;
+    /// The button of the line under the path that fixes a step.
+    pub const PATH_FIX: usize = 65;
     /// The switch of Agents in the list.
-    pub const AGENTS: usize = 65;
-    pub const COUNT: usize = 66;
+    pub const AGENTS: usize = 66;
+    pub const COUNT: usize = 67;
     /// The options of the open picker. One picker is open at a time, so they share a pool.
     pub const OPTIONS: usize = 12;
 }

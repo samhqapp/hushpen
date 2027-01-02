@@ -125,7 +125,7 @@ impl Render for DragPreview {
             .py(px(space::SM))
             .rounded(px(theme::radius::GROUP))
             .border_1()
-            .border_color(palette.accent)
+            .border_color(palette.accent_mark)
             .bg(Rgba {
                 a: 1.0,
                 ..palette.menu
@@ -419,7 +419,9 @@ fn route_section(
         group = group
             .drag_over::<DeviceDrag>(move |style, drag, _, _| {
                 if drag.accepts(kind, &ids) {
-                    style.border_color(palette.accent).bg(palette.selection)
+                    style
+                        .border_color(palette.accent_mark)
+                        .bg(palette.selection)
                 } else {
                     style
                 }

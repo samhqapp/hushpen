@@ -6,6 +6,9 @@
 //! resumes it. A start that finds no ready stream queues behind the open: the caller never
 //! waits, and a failed open is reported through the session's event sink.
 //!
+//! Not every sound system can rest: a stream of ALSA runs from the open on. There the thread
+//! waits for the first recording before it opens the stream, and closes it after each one.
+//!
 //! A stream that reports a failure (an error callback, a stall, a removed device) is torn
 //! down, so the next recording opens a fresh one instead of reusing a dead audio unit. A
 //! stream that only delivered exact zeros is not reported (a muted microphone does the same,
@@ -190,6 +193,8 @@ pub(crate) struct Opened {
 /// What the mic thread needs from the audio system. The hub builds one on the thread that
 /// uses it.
 pub(crate) trait Backend {
+    /// Whether an open stream can rest, with the microphone off.
+    fn rests(&mut self) -> bool;
     /// Opens a paused stream for `selection` that sends its audio to `route`.
     fn open(
         &mut self,
@@ -378,16 +383,47 @@ fn now_ms(epoch: Instant) -> u64 {
     epoch.elapsed().as_millis() as u64
 }
 
-/// The thread of one stream: opens it paused, then resumes and pauses it on command until the
-/// device changes or the hub lets it go.
+/// The thread of one microphone, until it changes or the hub lets it go.
 fn run(selection: &str, queue: &Receiver<Command>, phase: &Mutex<Phase>, factory: &Factory) {
     let mut backend = factory();
+    if backend.rests() {
+        return serve(selection, queue, phase, &mut *backend, None);
+    }
+    // One stream for each recording. A start that comes while the last one closes waits here.
+    while *lock(phase) != Phase::Dead {
+        match queue.recv() {
+            Ok(Command::Attach(first)) => {
+                serve(selection, queue, phase, &mut *backend, Some(first));
+            }
+            Ok(Command::Detach(_)) => {}
+            Ok(Command::Close) | Err(_) => return,
+        }
+    }
+}
+
+/// Opens one stream paused, then resumes and pauses it on command until the device changes or the
+/// hub lets it go. With a `first` recording the stream cannot rest: it starts with that one and
+/// closes after the last one.
+fn serve(
+    selection: &str,
+    queue: &Receiver<Command>,
+    phase: &Mutex<Phase>,
+    backend: &mut dyn Backend,
+    mut first: Option<Attachment>,
+) {
+    let rests = first.is_none();
     let epoch = Instant::now();
     let last_data = Arc::new(AtomicU64::new(0));
     let route = Arc::new(Route::default());
     let Opened { stream, device } = match backend.open(selection, &route, &last_data, epoch) {
         Ok(opened) => opened,
-        Err(error) => return retire(phase, queue, &error),
+        Err(error) => {
+            retire(phase, queue, &error);
+            if let Some(attachment) = first {
+                attachment.fail(error);
+            }
+            return;
+        }
     };
     *lock(phase) = Phase::Ready;
     let mut attached: Option<Attachment> = None;
@@ -395,7 +431,11 @@ fn run(selection: &str, queue: &Receiver<Command>, phase: &Mutex<Phase>, factory
     let mut handed: Vec<Attachment> = Vec::new();
     let mut next_poll = Instant::now() + DEVICE_POLL;
     loop {
-        match queue.recv_timeout(COMMAND_WAIT) {
+        let command = match first.take() {
+            Some(attachment) => Ok(Command::Attach(attachment)),
+            None => queue.recv_timeout(COMMAND_WAIT),
+        };
+        match command {
             Ok(Command::Attach(attachment)) if attached.is_some() => {
                 // The stream is playing already, so the new session starts at once.
                 if let Some(previous) = attached.take() {
@@ -435,6 +475,12 @@ fn run(selection: &str, queue: &Receiver<Command>, phase: &Mutex<Phase>, factory
                         attached = Some(previous);
                         let _ = attachment.done.send(());
                         continue;
+                    }
+                    if !rests {
+                        route.detach();
+                        drop(stream);
+                        let _ = attachment.done.send(());
+                        return;
                     }
                     let paused = stream.pause();
                     route.detach();
@@ -538,6 +584,13 @@ impl CpalBackend {
 }
 
 impl Backend for CpalBackend {
+    fn rests(&mut self) -> bool {
+        #[cfg(target_os = "linux")]
+        return self.host().id() != cpal::HostId::Alsa;
+        #[cfg(not(target_os = "linux"))]
+        true
+    }
+
     fn open(
         &mut self,
         selection: &str,

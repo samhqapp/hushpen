@@ -6,7 +6,7 @@ use super::{Page, settings_id};
 use crate::motion;
 use crate::settings::pages::{Place, SettingsPage};
 use crate::settings::{AiStatus, Settings, slots};
-use crate::theme::{self, BODY, Palette, SECONDARY, StyledType, size, space};
+use crate::theme::{self, BODY, HEADING, Palette, SECONDARY, StyledType, size, space};
 use crate::ui;
 use crate::views::View;
 use gpui_kit::TestSupportExt as _;
@@ -96,15 +96,30 @@ impl Step {
             State::On | State::Off => self.home(),
         }
     }
+
+    /// What a click on the step does about a fault there, in one word.
+    fn remedy(self, state: State) -> &'static str {
+        match (self, state) {
+            (_, State::Broken(PERMISSIONS)) => "Allow",
+            (Step::Key, _) => "Change",
+            (Step::Cleanup, _) => "Download",
+            _ => "Choose",
+        }
+    }
 }
 
 const PERMISSIONS: Place = Place::Page(SettingsPage::Permissions);
 
+/// What a step says while the system keeps its part from Hushpen.
+const DENIED: &str = "Needs permission";
+
 /// What the settings and the system say about the path now.
 #[derive(Debug, Clone, Default)]
 struct Facts {
-    /// The system keeps the keys from Hushpen.
-    keys_blocked: bool,
+    /// Why the shortcut keys do not work, in the words the Shortcuts page shows too.
+    keys_off: Option<String>,
+    /// The person can fix that by allowing it.
+    keys_denied: bool,
     /// Another app has the shortcut.
     key_taken: bool,
     /// The keys that start a dictation, or `None` while no shortcut does.
@@ -131,13 +146,14 @@ impl Facts {
         let on = |value: &str| (State::On, value.to_owned());
         let broken = |fix: Place, value: &str| (State::Broken(fix), value.to_owned());
         match step {
-            Step::Key if self.keys_blocked => broken(PERMISSIONS, "Blocked. Allow it"),
+            Step::Key if self.keys_denied => broken(PERMISSIONS, DENIED),
+            Step::Key if self.keys_off.is_some() => broken(PERMISSIONS, "Not working"),
             Step::Key if self.key_taken => broken(step.home(), "Used by another app"),
             Step::Key => match &self.key {
                 Some(key) => on(key),
                 None => (State::Off, "Off".to_owned()),
             },
-            Step::Microphone if self.mic_blocked => broken(PERMISSIONS, "Blocked. Allow it"),
+            Step::Microphone if self.mic_blocked => broken(PERMISSIONS, DENIED),
             Step::Microphone if self.mic_missing => broken(step.home(), "Not connected"),
             Step::Microphone => on(&self.mic),
             Step::Model if self.speech_elsewhere => on("On another device"),
@@ -152,6 +168,17 @@ impl Facts {
             Step::App if !self.bar => (State::Off, "Bar is off".to_owned()),
             Step::App if self.bar_on_top => on("Bar at the top"),
             Step::App => on("Bar at the bottom"),
+        }
+    }
+}
+
+impl Facts {
+    /// What to do about the broken `step`, in the words its own page uses.
+    fn why(&self, step: Step, state: State, value: &str) -> String {
+        match (step, state) {
+            (Step::Key, State::Broken(PERMISSIONS)) => self.keys_off.clone().unwrap_or_default(),
+            (Step::Microphone, State::Broken(PERMISSIONS)) => crate::mic::NEEDS_PERMISSION.into(),
+            _ => format!("{}: {}", step.name(), value.to_lowercase()),
         }
     }
 }
@@ -196,7 +223,8 @@ fn facts(page: &Page, cx: &App) -> Facts {
         let slot = [Slot::Hold, Slot::HandsFree]
             .into_iter()
             .find(|slot| shortcuts.is_on(*slot));
-        facts.keys_blocked = shortcuts.why_off().is_some();
+        facts.keys_off = shortcuts.why_off().map(str::to_owned);
+        facts.keys_denied = shortcuts.needs_permission();
         facts.key_taken = slot.is_some_and(|slot| !shortcuts.is_live(slot));
         facts.key = slot.map(|slot| shortcuts.display(slot));
     }
@@ -242,13 +270,65 @@ pub(super) fn path(page: &Page, cx: &mut App) -> AnyElement {
         after: read.get(index + 1).map(|(next, _)| *next == State::Off),
         compact: !page.wide,
     });
-    ui::group_frame(settings_id("path"), page.palette)
+    let frame = ui::group_frame(settings_id("path"), page.palette);
+    let fault = Step::ALL
+        .into_iter()
+        .zip(read.iter())
+        .find(|(_, (state, _))| matches!(state, State::Broken(_)))
+        .filter(|_| page.palette.appearance.is_dark());
+    if let Some((step, (state, value))) = fault {
+        let steps = div()
+            .flex()
+            .px(px(space::SM + space::XXS))
+            .pt(px(space::MD + space::XXS))
+            .pb(px(space::SM))
+            .children(stops);
+        return frame
+            .child(steps)
+            .child(ui::line(page.palette))
+            .child(fault_line(
+                page,
+                facts.why(step, *state, value),
+                step,
+                *state,
+            ))
+            .into_any_element();
+    }
+    frame
         .flex_row()
         .px(px(space::SM + space::XXS))
         .pt(px(space::MD + space::XXS))
         .pb(px(space::MD))
         .children(stops)
         .into_any_element()
+}
+
+/// The line under the path: what to do about the step that does not work, and the button for it.
+fn fault_line(page: &Page, words: String, step: Step, state: State) -> Div {
+    let palette = page.palette;
+    let button = super::open_button(
+        page,
+        "path.fix",
+        step.remedy(state),
+        slots::PATH_FIX,
+        step.opens(state),
+    );
+    div()
+        .flex()
+        .items_center()
+        .gap(px(ui::ROW_GAP))
+        .px(px(size::ROW_PADDING))
+        .py(px(space::SM))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_token(BODY)
+                .text_color(palette.label)
+                .child(words),
+        )
+        .child(button)
 }
 
 /// The room of a tile, and the space a line leaves on each side of it.
@@ -278,7 +358,20 @@ impl RenderOnce for Stop {
         let name = self.step.name();
         let broken = matches!(self.state, State::Broken(_));
         let (place, settings) = (self.step.opens(self.state), self.settings);
-        let word = if broken { "Fix it" } else { "Change" };
+        // In Dark the line under the path says what to do, so only a small sign is red.
+        let calm = palette.appearance.is_dark();
+        let word = if broken {
+            self.step.remedy(self.state)
+        } else {
+            "Change"
+        };
+        // With no line under the path, the words of the step name the action too.
+        let words = match self.state {
+            State::Broken(PERMISSIONS) if !calm && self.value == DENIED => {
+                format!("{DENIED}. Allow it")
+            }
+            _ => self.value.clone(),
+        };
         let value = div()
             .w_full()
             .text_center()
@@ -287,9 +380,10 @@ impl RenderOnce for Stop {
             .text_color(match self.state {
                 State::On => palette.label,
                 State::Off => palette.label_secondary,
+                State::Broken(_) if calm => palette.label,
                 State::Broken(_) => palette.error,
             })
-            .child(self.value.clone());
+            .child(words);
         div()
             .id(id)
             .test_support()
@@ -350,14 +444,16 @@ fn tile(palette: Palette, step: Step, state: State, at: f32) -> Div {
         .justify_center()
         .size(px(TILE))
         .rounded(px(11.0));
+    let calm = palette.appearance.is_dark();
     // Pointed at, the tile gets as dark as a control with the keyboard focus.
     let (rest, tone) = match state {
-        State::On => (palette.control, palette.label),
-        State::Off => (theme::faded(palette.control, 0.0), palette.label_secondary),
+        State::On => (palette.tile, palette.label),
+        State::Off => (theme::faded(palette.tile, 0.0), palette.label_secondary),
+        State::Broken(_) if calm => (palette.tile, palette.label),
         State::Broken(_) => (theme::faded(palette.error, 0.12), palette.error),
     };
     let pointed = match state {
-        State::Broken(_) => theme::faded(palette.error, 0.2),
+        State::Broken(_) if !calm => theme::faded(palette.error, 0.2),
         _ => palette.focus(),
     };
     let tile = tile.bg(motion::blend(rest, pointed, at)).child(
@@ -369,22 +465,80 @@ fn tile(palette: Palette, step: Step, state: State, at: f32) -> Div {
     if state == State::Off {
         tile.border(px(LINE))
             .border_dashed()
-            .border_color(palette.label_tertiary)
+            .border_color(palette.connector)
+    } else if calm && matches!(state, State::Broken(_)) {
+        tile.relative().child(mark(palette))
     } else {
         tile
     }
 }
 
+/// The small red sign at the corner of the tile of a step that cannot work.
+fn mark(palette: Palette) -> Div {
+    const MARK: f32 = 16.0;
+    div()
+        .absolute()
+        .top(px(-5.0))
+        .right(px(-5.0))
+        .size(px(MARK + 2.0 * 2.0))
+        .rounded_full()
+        // A ring in the color of the card cuts the sign out of the tile.
+        .bg(palette.group)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(MARK))
+                .rounded_full()
+                .bg(palette.error_sign)
+                .text_token(HEADING)
+                .line_height(px(MARK))
+                .text_size(px(12.0))
+                .text_color(palette.content)
+                .child("!"),
+        )
+}
+
 /// The half of a line between two tiles that lies in the cell of one of them: from the edge of
 /// the cell to the tile, `before` it or after it. The half that arrives has the arrow head.
 fn half_line(palette: Palette, dashed: bool, before: bool) -> Div {
-    let tone = palette.label_tertiary;
-    let line = div()
-        .flex_1()
-        .h(px(0.0))
-        .border_t(px(LINE))
-        .border_color(tone);
-    let line = if dashed { line.border_dashed() } else { line };
+    /// A dot of a dashed line, and the space after it.
+    const DOT: f32 = 3.0;
+    let tone = palette.connector;
+    let plain = palette.appearance.is_dark();
+    // The thin head needs a stronger color than the line to look the same.
+    let (head, gap) = if plain {
+        (palette.label_secondary, LINE_GAP - space::XS)
+    } else {
+        (tone, LINE_GAP)
+    };
+    let line = if plain {
+        // A line with no height of its own is not drawn on a screen with one pixel per point.
+        let line = div().flex().flex_1().min_w_0().h(px(2.0)).overflow_hidden();
+        if dashed {
+            // Whole dots, so none is blurred. They count from the middle between the tiles.
+            let line = line.gap(px(DOT));
+            let line = if before {
+                line
+            } else {
+                line.justify_end().pr(px(DOT))
+            };
+            line.children((0..40).map(|_| div().flex_none().w(px(DOT)).h_full().bg(tone)))
+        } else {
+            line.bg(tone)
+        }
+    } else {
+        let line = div()
+            .flex_1()
+            .h(px(0.0))
+            .border_t(px(LINE))
+            .border_color(tone);
+        if dashed { line.border_dashed() } else { line }
+    };
     let half = div()
         .absolute()
         .top(px(0.0))
@@ -393,13 +547,13 @@ fn half_line(palette: Palette, dashed: bool, before: bool) -> Div {
         .flex()
         .items_center();
     if before {
-        half.left_0().pr(px(LINE_GAP)).child(line).child(
+        half.left_0().pr(px(gap)).child(line).child(
             svg()
                 .path(IconName::ChevronRight.path())
                 .flex_none()
                 .size(px(size::GLYPH))
                 .ml(px(-space::SM))
-                .text_color(tone),
+                .text_color(head),
         )
     } else {
         half.right_0().pl(px(LINE_GAP)).child(line)
@@ -469,13 +623,13 @@ mod tests {
     #[test]
     fn a_blocked_step_opens_permissions_and_another_fault_opens_where_it_is_set() {
         let blocked = Facts {
-            keys_blocked: true,
+            keys_denied: true,
             mic_blocked: true,
             ..working()
         };
         for step in [Step::Key, Step::Microphone] {
             let (state, value) = blocked.step(step);
-            assert_eq!(value, "Blocked. Allow it");
+            assert_eq!(value, DENIED);
             assert_eq!(step.opens(state), PERMISSIONS, "{step:?}");
         }
         let broken = Facts {

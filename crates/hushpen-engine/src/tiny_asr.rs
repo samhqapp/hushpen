@@ -11,7 +11,7 @@ use crate::asr::{
 use crate::windows::{self, Windows};
 use flate2::read::GzDecoder;
 use hushpen_core::language;
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::io::Read;
 use std::path::Path;
 use tinyasr::{DEFAULT_BEAM, Files, Models, Transcription, lid};
@@ -41,12 +41,15 @@ pub(crate) fn is_tiny_asr(model: &Path) -> bool {
         .is_some_and(|name| name.to_string_lossy().ends_with(".tzf.gz"))
 }
 
+type Detector = Result<lid::Model, EngineError>;
+
 pub(crate) struct TinyAsr {
     models: Models,
     /// Hushpen's code of each language of the pack, with the code the pack gives it.
     languages: Vec<(String, String)>,
     /// Fixed-language requests and single-language packs never need this.
-    detector: OnceCell<Result<lid::Model, EngineError>>,
+    detector: OnceCell<Detector>,
+    preparing: Cell<Option<std::thread::JoinHandle<Detector>>>,
 }
 
 impl TinyAsr {
@@ -64,14 +67,23 @@ impl TinyAsr {
             models,
             languages,
             detector: OnceCell::new(),
+            preparing: Cell::new(None),
         })
+    }
+
+    fn load_detector() -> Result<lid::Model, EngineError> {
+        lid::Model::from_bytes(&unpack(LANGUAGE_DETECTOR)?)
+            .map_err(|error| EngineError::LoadFailed(error.to_owned()))
     }
 
     fn detector(&self) -> Result<&lid::Model, EngineError> {
         self.detector
             .get_or_init(|| {
-                let mut detector = lid::Model::from_bytes(&unpack(LANGUAGE_DETECTOR)?)
-                    .map_err(|error| EngineError::LoadFailed(error.to_owned()))?;
+                let mut detector = self
+                    .preparing
+                    .take()
+                    .and_then(|job| job.join().ok())
+                    .unwrap_or_else(Self::load_detector)?;
                 detector.share_resources(&self.models);
                 Ok(detector)
             })
@@ -155,6 +167,18 @@ impl TinyAsr {
 }
 
 impl AsrEngine for TinyAsr {
+    fn prepare_auto_language(&mut self) {
+        if self.languages.len() > 1
+            && self.detector.get().is_none()
+            && self.preparing.get_mut().is_none()
+        {
+            *self.preparing.get_mut() = std::thread::Builder::new()
+                .name("tinyasr-language".into())
+                .spawn(Self::load_detector)
+                .ok();
+        }
+    }
+
     fn gpu_in_use(&self) -> bool {
         false
     }
@@ -259,6 +283,38 @@ fn languages(own: &[&str]) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires HUSHPEN_MEM_MODEL pointing to the English TinyASR pack"]
+    fn only_multilingual_auto_prepares_one_detector() {
+        let file = std::env::var_os("HUSHPEN_MEM_MODEL").unwrap();
+        let mut engine = TinyAsr::load(
+            Path::new(&file),
+            LoadOptions {
+                gpu: false,
+                threads: 4,
+            },
+        )
+        .unwrap();
+        assert!(engine.choose(&[], "en").unwrap().is_some());
+        assert!(engine.detector.get().is_none());
+        assert!(engine.preparing.get_mut().is_none());
+        let languages = engine.languages.clone();
+        engine.languages.truncate(1);
+        engine.prepare_auto_language();
+        assert!(engine.preparing.get_mut().is_none());
+        engine.languages = languages;
+        engine.prepare_auto_language();
+        let id = engine.preparing.get_mut().as_ref().unwrap().thread().id();
+        engine.prepare_auto_language();
+        assert_eq!(
+            engine.preparing.get_mut().as_ref().unwrap().thread().id(),
+            id
+        );
+        assert!(engine.detector().unwrap().has_vad());
+        engine.prepare_auto_language();
+        assert!(engine.preparing.get_mut().is_none());
+    }
 
     #[test]
     fn only_tinyasr_files_use_this_engine() {
