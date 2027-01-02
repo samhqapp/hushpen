@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, App, ParentElement as _, Styled as _, Window, div, px
 const MINUTE_CHOICES: [i64; 10] = [2, 4, 6, 10, 15, 30, 60, 120, 180, 240];
 
 /// Leaves room for the title beside the Adjust button of Custom.
-const ENHANCE_SEGMENT: f32 = 56.0;
+const ENHANCE_SEGMENT: f32 = 64.0;
 
 /// The boost slider runs from 100% at the left end to 200% at the right.
 pub fn input_gain(page: &Page, cx: &mut App) -> AnyElement {
