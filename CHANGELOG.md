@@ -49,8 +49,7 @@
 - **Cohere Transcribe 2 Nano is faster** on an M3, M4 or M5 Mac with macOS 26 or later.
 - **Short recordings become text sooner on Macs with Apple silicon.** On an M4 Pro, 5
   seconds of speech take 231 ms instead of 335 with Whisper Small and 82 instead of 115
-  with Base. One minute takes 640 ms instead of 689 with Nemotron and 230 instead of 250
-  with Parakeet 110M. The words were the same in all 53 test recordings.
+  with Base. The words were the same in all 53 test recordings.
 - **Whisper Base finishes short dictations faster on Android.** On our tablet, five
   seconds of speech took 2.5 seconds, down from 4.8, with the same words.
 - **The phone apps scroll with less work, and Android tabs open faster.** On a Galaxy
