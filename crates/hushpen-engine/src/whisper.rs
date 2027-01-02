@@ -147,8 +147,7 @@ pub struct WhisperEngine {
     threads: usize,
     gpu: bool,
     multilingual: bool,
-    /// Whisper Turbo was trained without the translate task, like the English-only models.
-    translates: bool,
+    turbo: bool,
     vad_model: String,
     /// The mappings that hold the weights, for a page-out. Empty where none is possible.
     weights: Vec<std::ops::Range<usize>>,
@@ -208,7 +207,7 @@ impl WhisperEngine {
         Ok(Self {
             state: Some(state),
             multilingual,
-            translates: multilingual && !crate::server::model_name(model).contains("turbo"),
+            turbo: multilingual && crate::server::model_name(model).contains("turbo"),
             _context: context,
             threads: options.threads.max(1),
             gpu: options.gpu && gpu_backend_present(),
@@ -221,7 +220,9 @@ impl WhisperEngine {
 impl AsrEngine for WhisperEngine {
     #[cfg(target_os = "macos")]
     fn release_scratch(&mut self) {
-        self.state = None;
+        if !self.turbo {
+            self.state = None;
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -267,7 +268,8 @@ impl AsrEngine for WhisperEngine {
         {
             return Err(EngineError::BadLanguage(code.to_owned()));
         }
-        if options.translate && !self.translates {
+        // Turbo and the English-only models were trained without translation.
+        if options.translate && (!self.multilingual || self.turbo) {
             return Err(EngineError::TranslateUnsupported);
         }
 
@@ -306,7 +308,7 @@ impl AsrEngine for WhisperEngine {
             }
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             if window.keep_to != usize::MAX && detected.is_some() && self.gpu
-                && self.multilingual && !self.translates
+                && self.turbo
                 // SAFETY: reads only host memory statistics.
                 && unsafe { hushpen_turbo_headroom() }
             {
@@ -513,6 +515,41 @@ mod tests {
     use super::*;
 
     #[cfg(target_os = "macos")]
+    fn load_for_pause(file: &str) -> WhisperEngine {
+        let root = std::path::PathBuf::from(std::env::var_os("HUSHPEN_MEM_MODELS").unwrap());
+        WhisperEngine::load_with_detector(
+            &root.join(file),
+            LoadOptions {
+                gpu: true,
+                threads: 8,
+            },
+            &root.join("ggml-silero-v5.1.2.bin"),
+        )
+        .unwrap()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires HUSHPEN_MEM_MODELS with Whisper Turbo and Small"]
+    fn a_pause_keeps_turbo_and_releases_small() {
+        let mut turbo = load_for_pause("ggml-large-v3-turbo-q5_0.bin");
+        turbo.release_scratch();
+        assert!(turbo.state.is_some(), "keep Turbo ready across pauses");
+        let translate = TranscribeOptions {
+            translate: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            turbo.transcribe(&[], &translate, &CancelFlag::new()),
+            Err(EngineError::TranslateUnsupported)
+        ));
+        drop(turbo);
+        let mut small = load_for_pause("ggml-small-q5_1.bin");
+        small.release_scratch();
+        assert!(small.state.is_none(), "release Small during a long pause");
+    }
+
+    #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "requires HUSHPEN_MEM_MODELS with a Whisper Base model"]
     fn live_restores_released_state_before_the_first_samples() {
@@ -526,16 +563,7 @@ mod tests {
             }
         }
 
-        let root = std::path::PathBuf::from(std::env::var_os("HUSHPEN_MEM_MODELS").unwrap());
-        let mut engine = WhisperEngine::load_with_detector(
-            &root.join("ggml-base-q5_1.bin"),
-            LoadOptions {
-                gpu: true,
-                threads: 8,
-            },
-            &root.join("ggml-silero-v5.1.2.bin"),
-        )
-        .unwrap();
+        let mut engine = load_for_pause("ggml-base-q5_1.bin");
         engine.release_scratch();
         assert!(engine.state.is_none());
         let result = engine.transcribe_live(
