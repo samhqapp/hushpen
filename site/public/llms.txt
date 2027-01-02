@@ -16,7 +16,7 @@
 - Optional AI cleanup with a local model (S1-mini by Superwhisper for English, Kirinki Edit 14M, or Qwen3.5 2B) or your own OpenAI-compatible endpoint. Off until you turn it on.
 - Read Aloud uses local Phonon (30 English voices), Kokoro 82M (English), and NeuTTS Mini 1 (22 voices in nine languages, plus custom local voices on desktop) in 2.9.0. Chatterbox is no longer available.
 - Call recording on macOS 14.6 or later and Linux with PipeWire or PulseAudio separates your microphone from other participants.
-- Audio file transcription (WAV, MP3, FLAC, M4A, AIFF, Ogg Vorbis) with TXT, SRT, VTT and JSON export. For video subtitles, extract the audio first and use Whisper Turbo, Small or Base to time whole phrases.
+- Audio and video file transcription (WAV, MP3, FLAC, M4A, AIFF, Ogg Vorbis, and the sound of MP4, MOV, MKV and WebM) with TXT, SRT, VTT and JSON export. Opus sound does not work yet. For video subtitles, use Whisper Turbo, Small or Base to time whole phrases.
 - Personal dictionary and searchable history
 - Pairing with your own computers to run models on them
 
@@ -26,7 +26,7 @@ Local models process speech on your device. A paired computer or an external ser
 
 ## Local speech models
 
-Macs with Apple silicon can use Metal. Windows x64 needs an AVX2 processor and runs speech models on the CPU in 2.8.0. Linux x64 tests the CPU and Vulkan graphics card and uses the faster one. See the [model guide](https://hushpen.samhq.app/speech-to-text#models).
+Macs with Apple silicon can use Metal. Windows x64 needs an AVX2 processor. Windows x64 and Linux x64 test the CPU and Vulkan graphics card and use the faster one. See the [model guide](https://hushpen.samhq.app/speech-to-text#models).
 
 Models download from Hugging Face only when you ask.
 
