@@ -68,7 +68,8 @@ enum KeyboardSetting {
     static var readyMinutes: Int { readyMinutes(defaults) }
     static func readyMinutes(_ defaults: UserDefaults?) -> Int { defaults?.object(forKey: readyMinutesKey) as? Int ?? readyDefault }
     static let readyDefault = 5
-    static let readyChoices = [0, 5, 15, 60]
+    static let readyChoices = [0, 5, 10, 15, 30, 45, 60]
+    static func readyName(_ minutes: Int) -> String { minutes == 0 ? "Off" : minutes == 60 ? "1 hour" : "\(minutes) min" }
     /// What moves with the voice while the microphone listens.
     static func voicePicture(_ defaults: UserDefaults?) -> VoicePicture { defaults?.string(forKey: voicePictureKey).flatMap(VoicePicture.init) ?? .liquid }
 }

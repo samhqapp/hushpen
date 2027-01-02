@@ -40,8 +40,6 @@ enum Palette {
     static let blue = Color(uiColor: .systemBlue)
     /// The tools of the bar.
     static let icon = Color(light: 0x000000, dark: 0xFFFFFF, lightAlpha: 0.75, darkAlpha: 0.75)
-    /// `icon` over `ground` as one solid color, for the paste button, which may not be see-through.
-    static let pasteIcon = Color(light: 0x38383A, dark: 0xC8C8C8)
     /// The microphone until the speech model is ready.
     static let waiting = Color(light: 0x707075, dark: 0x98989D)
     /// The ink of a control that cannot act now. A color, not a fade.
