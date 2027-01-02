@@ -21,14 +21,28 @@ test('a ratio is never rounded up', () => {
 
 test('the memory word follows the peak, and apps on the Neural Engine are not compared', () => {
   const word = peak => memory({ peak })[0];
-  for (const [top, here, above] of [[100, 'X Low', 'Low'], [175, 'Low', 'Medium'], [275, 'Medium', 'High'], [500, 'High', 'X High'], [1000, 'X High', 'XX High']]) {
+  for (const [top, here, above] of [[150, 'X Low', 'Low'], [300, 'Low', 'Medium'], [600, 'Medium', 'High'], [1000, 'High', 'X High'], [2000, 'X High', 'XX High']]) {
     assert.equal(word(top), here);
     assert.equal(word(top + 1), above);
   }
   assert.equal(memory({ peak: 96, neural: true })[0], 'Not comparable');
   assert.equal(memory({})[0], 'Not comparable');
+  assert.deepEqual(memory({ peak: null }), ['', 'pending']);
   const gray = results(data).all.filter(p => memory(p)[1] === 'none').map(p => `${p.app}, ${p.m}`).sort();
   assert.deepEqual(gray, ['Apple, DictationTranscriber', 'Apple, SpeechTranscriber', 'FluidVoice, Parakeet v3', 'OpenSuperWhisper, Parakeet v3', 'TypeWhisper, Parakeet v3']);
+});
+
+test('a preview never borrows speech memory from its base release', () => {
+  const draft = structuredClone(data);
+  draft.hushpen.next.speech = { TinyASR: 150 };
+  const result = results(draft, 'next');
+  assert.equal(result.of('TinyASR').peak, 150);
+  assert.equal(result.of('P').peak, null);
+  const files = render(result);
+  assert.match(files['benchmarks-method.html'], /X Low <span class="speech-mb">150 MB<\/span>/);
+  assert.match(files['benchmarks-method.html'], /<td data-l="Memory"><\/td>/);
+  assert.ok(!files['benchmarks.html'].includes('class="speech-mb"'));
+  assert.match(files['bench.js'], /"n":"Hushpen P".*"mem":null,"id":"P","ram":null/);
 });
 
 test('every memory word is readable on the white card', () => {

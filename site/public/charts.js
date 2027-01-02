@@ -3,7 +3,9 @@
 (() => {
   const D = window.DEMOS ??= {}, { x: LEN, apps: ALL, versus } = window.BENCH;
   // front: the models that no other model of the same app beats on both speed and accuracy. quick: the quickest of them, one for each app.
-  const F = ALL.filter((a) => a.front).map((a) => ({ ...a, s1: a.t[3] })), A = ALL.filter((a) => a.us ? a.front : a.quick), by = (n) => A.find((a) => a.n === n);
+  // Show the default as a reference point without changing the performance line.
+  const visible = (a) => a.front || a.id === 'TinyASR';
+  const F = ALL.filter(visible).map((a) => ({ ...a, s1: a.t[3] })), A = ALL.filter((a) => a.us ? visible(a) : a.quick), by = (n) => A.find((a) => a.n === n);
   const sec = (v) => (v < 10 ? v.toFixed(2) : v.toFixed(1)) + ' s';
   const seg = (label, items, on) => `<div class="seg" role="group" aria-label="${label}">${items.map(([v, t]) => `<button type="button" data-v="${v}" aria-pressed="${v === on}">${t}</button>`).join('')}</div>`;
   const onSeg = (s, f) => s.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; s.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b)); f(b.dataset.v); });
@@ -17,7 +19,7 @@
     return p.map(([x, y], i) => { if (!i) return `M${x} ${y}`; const h = (x - p[i - 1][0]) / 3; return `C${p[i - 1][0] + h} ${p[i - 1][1] + m[i - 1] * h} ${x - h} ${y - m[i] * h} ${x} ${y}`; }).join('');
   };
 
-  // 1. Accuracy against speed, with the same rule for every app (F). The line joins the Hushpen models.
+  // 1. Accuracy against speed, including TinyASR. The line joins only the leading Hushpen models.
   D.pareto = (el) => {
     let dots = [], open = -1;
     el.innerHTML = `<div class="vz-h"><h3>Accuracy and speed compared</h3></div>
@@ -29,12 +31,12 @@
       const W = box.clientWidth, slim = W < 620, H = slim ? 580 : 512, L = slim ? 62 : 68, Rr = 12, T = 26, B = 66;
       const x0 = .16, x1 = 12, ticks = slim ? [.25, .5, 1, 2, 4, 8] : [.2, .5, 1, 2, 4, 8], y0 = 91.5, y1 = 95.4;
       const X = (v) => L + Math.log(v / x0) / Math.log(x1 / x0) * (W - L - Rr), Y = (v) => H - B - (v - y0) / (y1 - y0) * (H - T - B);
-      const front = F.filter((a) => a.us).sort((a, b) => a.s1 - b.s1), P = front.map((a) => [X(a.s1), Y(a.acc)]), end = P.at(-1);
+      const front = F.filter((a) => a.us && a.front).sort((a, b) => a.s1 - b.s1), P = front.map((a) => [X(a.s1), Y(a.acc)]), end = P.at(-1);
       const line = P.map((p, i) => (i ? 'L' : 'M') + p.join(' ')).join('');
       // Compared as the numbers are shown, so a result that reads the same as ours is level, not behind.
       const at2 = (a) => +a.s1.toFixed(2), at1 = (a) => +a.acc.toFixed(1), kind = (a) => a.us ? 'us' : front.some((f) => at2(f) <= at2(a) && at1(f) >= at1(a) && (at2(f) < at2(a) || at1(f) > at1(a))) ? 'them back' : 'them';
       // Two results on the same spot share one dot, and its box lists both.
-      dots = []; for (const a of [...front, ...F.filter((f) => !f.us)]) { const x = X(a.s1), y = Y(a.acc), d = dots.find((o) => !a.us && Math.hypot(o.x - x, o.y - y) < (slim && !o.l[0].us ? 10 : 6)); if (d) d.l.push(a); else dots.push({ l: [a], x, y }); }
+      dots = []; for (const a of [...front, ...F.filter((f) => !f.front || !f.us)]) { const x = X(a.s1), y = Y(a.acc), d = dots.find((o) => !a.us && Math.hypot(o.x - x, o.y - y) < (slim && !o.l[0].us ? 10 : 6)); if (d) d.l.push(a); else dots.push({ l: [a], x, y }); }
       // The best corner: 94 or more words right, in under 1 second.
       const bx = L + 6, bw = X(1) - bx, by = Y(94), br = slim ? 5 : 6, best94 = `<g class="best"><clipPath id="vz-corner"><path d="M${bx} ${T - 6}H${bx + bw}V${by - br}a${br} ${br} 0 0 1 ${-br} ${br}H${bx}Z"/></clipPath><filter id="vz-soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="${bw < 150 ? 8 : 16}"/></filter><g clip-path="url(#vz-corner)"><rect class="bf" x="${bx + (bw < 150 ? 14 : 32)}" y="${T + (bw < 150 ? 8 : 22)}" width="${bw + 40}" height="${by - T + 40}" filter="url(#vz-soft)"/></g><path class="bl" d="M${bx} ${by}H${bx + bw - br}a${br} ${br} 0 0 0 ${br} ${-br}V${T - 6}"/><text x="${bx + (bw < 150 ? 4 : 16)}" y="${T + (bw < 150 ? 7 : 14)}"${bw < 150 ? ' style="font-size:12px"' : ''}>${bw < 150 ? `Fast and<tspan x="${bx + 4}" dy="14">accurate</tspan>` : 'Fast and accurate'}</text></g>`; // two lines on a phone
       // The words of each axis with one short arrow on the better side: up for more words right, left for less time.
@@ -83,7 +85,7 @@
         <g clip-path="url(#vz-clip)"><path d="${line}L${W - Rr} ${end[1]}L${W - Rr} ${H - B}L${P[0][0]} ${H - B}Z" fill="url(#vz-front)"/></g>${best94}
         <g clip-path="url(#vz-clip)"><path class="front" d="${line}"/><path class="front more" d="M${end.join(' ')}H${W - Rr}"/></g>
         ${dots.map((d, i) => d.to ? `<path class="lead" data-l="${i}" d="M${d.x} ${d.y}L${d.to.join(' ')}"/>` : '').join('')}
-        ${dots.map(({ l, x, y, text, at }, i) => `<g class="pt ${kind(l[0])}" data-i="${i}" style="--d:${(x / W).toFixed(2)}" tabindex="0" role="img" aria-label="${l.map((a) => `${a.n}, ${a.m}: ${a.acc.toFixed(1)}% of words right, ${sec(a.s1)} for 1 minute of talk, memory ${a.mem[0]}`).join('. ')}"><circle class="hit" cx="${x}" cy="${y}" r="13"/><circle cx="${x}" cy="${y}" r="${l[0].us ? 6.5 : 6}"/>${at ? `<text x="${at[0]}" y="${at[1]}" text-anchor="middle">${text}</text>` : ''}</g>`).reverse().join('')}`;
+        ${dots.map(({ l, x, y, text, at }, i) => `<g class="pt ${kind(l[0])}" data-i="${i}" style="--d:${(x / W).toFixed(2)}" tabindex="0" role="img" aria-label="${l.map((a) => `${a.n}, ${a.m}: ${a.acc.toFixed(1)}% of words right, ${sec(a.s1)} for 1 minute of talk${a.mem ? `, memory ${a.mem[0]}` : ''}`).join('. ')}"><circle class="hit" cx="${x}" cy="${y}" r="13"/><circle cx="${x}" cy="${y}" r="${l[0].us ? 6.5 : 6}"/>${at ? `<text x="${at[0]}" y="${at[1]}" text-anchor="middle">${text}</text>` : ''}</g>`).reverse().join('')}`;
       hide();
     };
     const hide = () => { open = -1; tip.hidden = true; svg.querySelectorAll('.under').forEach((n) => n.classList.remove('under')); svg.querySelectorAll('.pt.on').forEach((g) => g.classList.remove('on')); };
@@ -101,7 +103,7 @@
     };
     const point = (i) => {
       if (i === open) return; hide(); open = i; const { l, x, y } = dots[i]; svg.querySelector(`[data-i="${i}"]`).classList.add('on');
-      tip.innerHTML = l.map((a) => `<b>${a.n}</b><small>${a.m}</small><dl><div><dt>Words right</dt><dd>${a.acc.toFixed(1)}%</dd></div><div><dt>1 minute of talk</dt><dd>${sec(a.s1)}</dd></div><div><dt>Memory</dt><dd class="m-${a.mem[1]}">${a.mem[0]}</dd></div></dl>`).join('<br>');
+      tip.innerHTML = l.map((a) => `<b>${a.n}</b><small>${a.m}</small><dl><div><dt>Words right</dt><dd>${a.acc.toFixed(1)}%</dd></div><div><dt>1 minute of talk</dt><dd>${sec(a.s1)}</dd></div>${a.mem ? `<div><dt>Memory</dt><dd class="m-${a.mem[1]}">${a.mem[0]}</dd></div>` : ''}</dl>`).join('<br>');
       tip.hidden = false; place(x, y);
     };
     const near = (e) => { const r = svg.getBoundingClientRect(), d = dots.map((p) => Math.hypot(p.x - e.clientX + r.left, p.y - e.clientY + r.top)), i = d.indexOf(Math.min(...d)); if (d[i] < 34) point(i); else hide(); };

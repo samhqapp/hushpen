@@ -17,10 +17,10 @@ export const num = s => s < 10 ? s.toFixed(2) : s.toFixed(1);
 export const sec = s => num(s) + ' s';
 export const down = ratio => (Math.floor(ratio * 10 + 1e-9) / 10).toFixed(1); // a ratio is never rounded up
 const pct = v => v.toFixed(1), mem = mb => mb < 995 ? Math.round(mb / 10) * 10 + ' MB' : (mb / 1000).toFixed(1) + ' GB';
-// The peak memory of an app in one word: up to this many MB, and the color of the word in site.css.
-export const MEMORY = [[100, 'X Low', 'low'], [175, 'Low', 'low'], [275, 'Medium', 'medium'], [500, 'High', 'high'], [1000, 'X High', 'xhigh'], [Infinity, 'XX High', 'xxhigh']];
+// Peak speech memory for one minute in one word: up to this many MB, and the color of the word in site.css.
+export const MEMORY = [[150, 'X Low', 'low'], [300, 'Low', 'low'], [600, 'Medium', 'medium'], [1000, 'High', 'high'], [2000, 'X High', 'xhigh'], [Infinity, 'XX High', 'xxhigh']];
 // On the Neural Engine macOS keeps the model outside the app, so the number we can read is too low to compare.
-export const memory = p => p.neural || p.peak == null ? ['Not comparable', 'none'] : MEMORY.find(([top]) => p.peak <= top).slice(1);
+export const memory = p => p.peak === null && !p.neural ? ['', 'pending'] : p.neural || p.peak == null ? ['Not comparable', 'none'] : MEMORY.find(([top]) => p.peak <= top).slice(1);
 const and = l => l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' and ' + l.at(-1);
 const day = iso => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 const min = (l, f) => l.reduce((a, b) => f(b) < f(a) ? b : a), max = (l, f) => min(l, x => -f(x));
@@ -28,7 +28,8 @@ const min = (l, f) => l.reduce((a, b) => f(b) < f(a) ? b : a), max = (l, f) => m
 // Everything the pages need to know about one release, worked out from the numbers.
 export function results(data, release = data.release) {
   const r = data.hushpen[release], base = r.over ? data.hushpen[r.over] : r, models = { ...base.models, ...r.models };
-  const us = Object.entries(data.models).map(([id, real]) => ({ id, app: 'Hushpen', n: 'Hushpen ' + id, m: real, us: true, ...models[id] }));
+  const us = Object.entries(data.models).map(([id, real]) => ({ id, app: 'Hushpen', n: 'Hushpen ' + id, m: real, us: true, ...models[id],
+    ...(r.over && { peak: r.speech?.[id] ?? null }) }));
   const them = data.others.map(o => ({ ...o, n: o.app, m: o.model }));
   const all = [...us, ...them], apps = [...new Set(all.map(p => p.app))];
   for (const app of apps) {
@@ -80,8 +81,11 @@ function board(R) {
   }).join('') + '</tr>');
   return `<thead>\n<tr><th scope="col">App and model</th>${COLS.map(([label], i) => `<th scope="col" data-c="${i}">${label}</th>`).join('')}</tr></thead><tbody>\n${rows.join('\n')}</tbody>`;
 }
-function plain(R, pairs, first = p => `${p.n}<small>${p.m}</small>`) {
-  return `<thead><tr><th scope="col">App and model</th>${COLS.map(([label]) => `<th scope="col">${label}</th>`).join('')}</tr></thead>\n        <tbody>\n${pairs.map(p => `          <tr${p.us ? ' class="us"' : ''}><th scope="row">${first(p)}</th>${COLS.map(([label, k]) => `<td data-l="${label}">${cell(p, k)}</td>`).join('')}</tr>`).join('\n')}\n        </tbody>`;
+function plain(R, pairs, first = p => `${p.n}<small>${p.m}</small>`, showMemory = false) {
+  const columns = showMemory ? [...COLS, ['Memory', 'speech']] : COLS;
+  const display = (p, k) => k !== 'speech' ? cell(p, k) : memory(p)[0] +
+    (p.neural || p.peak == null ? '' : ` <span class="speech-mb">${p.peak} MB</span>`);
+  return `<thead><tr><th scope="col">App and model</th>${columns.map(([label]) => `<th scope="col">${label}</th>`).join('')}</tr></thead>\n        <tbody>\n${pairs.map(p => `          <tr${p.us ? ' class="us"' : ''}><th scope="row">${first(p)}</th>${columns.map(([label, k]) => `<td data-l="${label}">${display(p, k)}</td>`).join('')}</tr>`).join('\n')}\n        </tbody>`;
 }
 // One column for each app, with its most accurate model. The speakers are named under each accent.
 function accents(R) {
@@ -109,7 +113,7 @@ const SLOTS = {
   lead30with: R => `${sec(R.lead.t[MIN30])} with ${R.lead.id}`,
   s1: (R, id) => sec(R.of(id).t[MIN1]), s30: (R, id) => sec(R.of(id).t[MIN30]),
   t1: (R, id) => num(R.of(id).t[MIN1]) + 's', t30: (R, id) => num(R.of(id).t[MIN30]) + 's', // guide pages write 0.69s
-  ted: (R, id) => pct(R.of(id).ted), book: (R, id) => pct(R.of(id).book), peak: (R, id) => mem(R.of(id).peak),
+  ted: (R, id) => pct(R.of(id).ted), book: (R, id) => pct(R.of(id).book), peak: (R, id) => R.of(id).peak == null ? '' : mem(R.of(id).peak),
   app1tight: (R, app) => num(R.quick.find(p => p.app === app).t[MIN1]) + 's',
   app1: (R, app) => sec(R.quick.find(p => p.app === app).t[MIN1]), app30: (R, app) => sec(R.quick.find(p => p.app === app).t[MIN30]),
   wins: R => R.wins.slice(0, 3).map(p => `\n<div class="stat"><b class="num">${down(R.ratio(p))}x</b><h3>faster than ${full(p)}</h3><p>${sec(R.lead.t[MIN30])} vs ${sec(p.t[MIN30])}${p.app === 'Apple' ? '' : ' with ' + p.m}</p></div>`).join(''),
@@ -119,13 +123,13 @@ const SLOTS = {
   },
   memory: R => {
     const size = mb => mb < 1000 ? mb + ' MB' : mb / 1000 + ' GB', sealed = R.all.filter(p => p.neural), m = sealed.filter(p => p.app !== 'Apple'), models = [...new Set(m.map(p => p.m))];
-    return `<li>Memory in the chart is the most each app used in the speed runs: ${MEMORY.slice(0, -1).map(([top, word]) => `${word} up to ${size(top)}`).join(', ')}, ${MEMORY.at(-1)[1]} above that.</li>` +
+    return `<li>Memory counts the speech model and recognition work at their peak for 1 minute of talk. ${MEMORY.slice(0, -1).map(([top, word]) => `${word} up to ${size(top)}`).join(', ')}, ${MEMORY.at(-1)[1]} above that.</li>` +
       (sealed.length ? `<li>Memory is not comparable for ${[...models.map(x => `${and(m.filter(p => p.m === x).map(p => p.app).sort())} with ${x}`), ...(sealed.length > m.length ? [`${m.length ? 'for ' : ''}the speech engines of macOS`] : [])].join(', and ')}. They use Apple's Neural Engine. macOS keeps the model outside the app there, so our number is too low.</li>` : '');
   },
   speednote: speedNote, wordsnote: R => wordsNote(R), samemodel: sameModel, board, accents,
   hidden: R => R.all.filter(p => !p.front).length,
   offline: R => plain(R, R.all.filter(p => PAGE_APPS.includes(p.app) && p.front).sort((a, b) => a.t[MIN1] - b.t[MIN1])),
-  method: R => plain(R, [...R.all].sort((a, b) => b.ted - a.ted), p => `${p.app} ${p.us ? p.id : ''}<small>${p.m}</small>`.replace(' <', '<')),
+  method: R => plain(R, [...R.all].sort((a, b) => b.ted - a.ted), p => `${p.app} ${p.us ? p.id : ''}<small>${p.m}</small>`.replace(' <', '<'), true),
   fastest: R => {
     const it = min(R.others.filter(p => PAGE_APPS.includes(p.app)), p => p.t[MIN30]), us = R.lead, won = [MIN1, MIN30].map(i => Math.sign(+num(us.t[i]) - +num(it.t[i])));
     const answer = won.every(x => x > 0) ? `${withModel(it)}.` : won.every(x => x < 0) ? `${us.n}.` : `${it.app} and Hushpen are almost level.`;
@@ -153,7 +157,7 @@ export function fill(html, R, name = '') {
 
 // What the charts and the model helper read. Only the release that is set now goes to the public folder.
 export function script(R) {
-  const row = p => JSON.stringify({ n: p.n, app: p.app, m: p.m, us: p.us ? 1 : 0, t: p.t.map(v => v == null ? null : +v.toFixed(3)), acc: p.ted, mem: memory(p), ...(p.us && { id: p.id, ram: p.peak }), ...(p.front && { front: 1 }), ...(p.quick && { quick: 1 }) });
+  const row = p => JSON.stringify({ n: p.n, app: p.app, m: p.m, us: p.us ? 1 : 0, t: p.t.map(v => v == null ? null : +v.toFixed(3)), acc: p.ted, mem: p.peak == null && !p.neural ? null : memory(p), ...(p.us && { id: p.id, ram: p.peak }), ...(p.front && { front: 1 }), ...(p.quick && { quick: 1 }) });
   return `// Written by site/scripts/bench.mjs from site/bench.json. Do not edit by hand.\n// t: seconds for each length in x. acc: words right in %. mem: the memory word and its color. front and quick: what the main charts show.\nwindow.BENCH = {\n  x: ${JSON.stringify(LEN.map(l => l[1]))},\n  versus: ${JSON.stringify(R.wins[0]?.n ?? 'all')},\n  apps: [\n    ${R.all.map(row).join(',\n    ')},\n  ],\n};\n`;
 }
 function llms(text, R) {
@@ -177,7 +181,7 @@ export function render(R) {
 }
 
 function importRun(data, summary, apps) {
-  const key = (a, m) => a.split("'")[0] + '|' + m, of = new Map(apps.tested.map(t => [key(t.app, t.model) + (t.version.startsWith('next') ? '|next' : ''), { peak: t.peak_memory_mb, ...(t.chip.startsWith('Neural Engine') && { neural: true }) }]));
+  const key = (a, m) => a.split("'")[0] + '|' + m, of = new Map(apps.tested.map(t => [key(t.app, t.model) + (t.version.startsWith('next') ? '|next' : ''), { peak: t.speech_memory_mb ?? null, ...(t.chip.startsWith('Neural Engine') && { neural: true }) }]));
   const next = {}, others = [];
   for (const e of summary) {
     const real = { 'Parakeet 110M': 'Parakeet TDT-CTC 110M', 'Cohere Nano 2.0': 'Cohere Transcribe 2 Nano' }[e.model] ?? e.model; // the names the site uses
@@ -188,6 +192,9 @@ function importRun(data, summary, apps) {
   }
   for (const [v, models] of Object.entries(next)) { data.hushpen[v] ??= { updated: data.tested.to, ...(v === 'next' && { over: data.release }), models: {} }; Object.assign(data.hushpen[v].models, models); }
   if (others.length) data.others = others;
+  if (data.hushpen.next && apps.next_speech_memory) {
+    data.hushpen.next.speech = Object.fromEntries(Object.entries(apps.next_speech_memory).map(([id, row]) => [id, row.mb]));
+  }
 }
 // One line for each pair of app and model, so a new result is a one-line change.
 function save(data) {
