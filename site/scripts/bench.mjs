@@ -83,8 +83,8 @@ function board(R) {
 }
 function plain(R, pairs, first = p => `${p.n}<small>${p.m}</small>`, showMemory = false) {
   const columns = showMemory ? [...COLS, ['Memory', 'speech']] : COLS;
-  const display = (p, k) => k !== 'speech' ? cell(p, k) : memory(p)[0] +
-    (p.neural || p.peak == null ? '' : ` <span class="speech-mb">${p.peak} MB</span>`);
+  const display = (p, k) => k !== 'speech' ? cell(p, k) : p.neural || p.peak == null ? memory(p)[0] :
+    `<span>${memory(p)[0]} <span class="speech-mb">${p.peak} MB</span></span>`;
   return `<thead><tr><th scope="col">App and model</th>${columns.map(([label]) => `<th scope="col">${label}</th>`).join('')}</tr></thead>\n        <tbody>\n${pairs.map(p => `          <tr${p.us ? ' class="us"' : ''}><th scope="row">${first(p)}</th>${columns.map(([label, k]) => `<td data-l="${label}">${display(p, k)}</td>`).join('')}</tr>`).join('\n')}\n        </tbody>`;
 }
 // One column for each app, with its most accurate model. The speakers are named under each accent.

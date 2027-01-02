@@ -3,7 +3,7 @@
  "tested": {"from":"2026-12-31","to":"2027-01-01","label":"31 December 2026 and 1 January 2027"},
  "models": {"P Mini":"Parakeet TDT-CTC 110M","P":"Parakeet v3","TinyASR":"Telegram TinyASR","C Nano":"Cohere Transcribe 2 Nano","N":"Nemotron Unified","C":"Cohere Transcribe 2","Turbo":"Whisper Large v3 Turbo","Small":"Whisper Small","Base":"Whisper Base"},
  "hushpen": {
-  "next": {"updated":"2027-01-01","over":"2.8.0","speech":{}, "models": {
+  "next": {"updated":"2027-01-01","over":"2.8.0","speech":{"C":1643,"TinyASR":130,"C Nano":809,"P Mini":456,"Base":320}, "models": {
    "C Nano": {"t":[0.0258,0.0653,0.1146,0.2081,0.4309,1.014,2.0388,6.2196],"ted":94.05,"book":98.86,"peak":null,"accent":{"American":92.5,"Arabic":96.1,"Australian":97.8,"Brazilian":94.9,"British":98,"Chinese":93.3,"Filipino":98.6,"French":97.2,"German":92.7,"Indian":89.8,"Irish":91.7,"Japanese":89.1,"Korean":96.6,"Nigerian":95.7,"Pakistani":98.1,"Russian":88.5,"Scottish":95.1,"South African":91.3,"Spanish or Latin American":89.9}}
   }},
   "2.8.0": {"updated":"2027-01-01", "models": {
