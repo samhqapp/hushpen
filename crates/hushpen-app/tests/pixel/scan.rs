@@ -569,10 +569,26 @@ pub fn help_report(nodes: &[Node]) -> (usize, Vec<String>) {
                 node.id, node.rect.h
             ));
         }
-        let row = node.id.starts_with("settings.") && node.id.ends_with(".row");
+        // The switch of Agents stands in the list of places, whose rows are lower.
+        let in_list = node.id == "settings.agents.enabled.row";
+        let row = node.id.starts_with("settings.") && node.id.ends_with(".row") && !in_list;
         if row && node.rect.h < size::SETTING_ROW_HEIGHT - 0.1 {
             problems.push(format!("{} is {:.1} px high", node.id, node.rect.h));
         }
+    }
+    let high = |id: &str| {
+        nodes
+            .iter()
+            .find(|node| node.id == id)
+            .map(|node| node.rect.h)
+    };
+    if let (Some(agents), Some(next)) =
+        (high("settings.list.agents"), high("settings.list.devices"))
+        && (agents - next).abs() > 0.1
+    {
+        problems.push(format!(
+            "the row of Agents is {agents:.1} px high, the row under it {next:.1}"
+        ));
     }
     (helps, problems)
 }

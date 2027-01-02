@@ -1688,7 +1688,17 @@ pub fn capture(scene: Scene, appearance: Appearance) -> Shot {
 }
 
 /// The main window at `width` by `height` points showing `scene` in `appearance`.
-pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f32)) -> Shot {
+pub fn capture_at(scene: Scene, appearance: Appearance, window: (f32, f32)) -> Shot {
+    capture_scaled(scene, appearance, window, super::SCALE as f32)
+}
+
+/// The same on a screen with `scale` pixels per point.
+pub fn capture_scaled(
+    scene: Scene,
+    appearance: Appearance,
+    (width, height): (f32, f32),
+    scale: f32,
+) -> Shot {
     let _guard = ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1869,6 +1879,7 @@ pub fn capture_at(scene: Scene, appearance: Appearance, (width, height): (f32, f
     let voices_slot = Rc::clone(&voices_entity);
     let handle = cx
         .open_window(size(px(width), px(height)), |window, cx| {
+            window.set_scale_factor(scale);
             let shell = cx.new(|cx| Shell::new(window, cx));
             let mic = cx.new(|cx| Mic::new(Rc::clone(&storage), Arc::new(OneMicrophone), cx));
             mic.update(cx, |mic, cx| mic.refresh(cx));
