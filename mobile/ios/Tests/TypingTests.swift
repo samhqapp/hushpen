@@ -145,6 +145,9 @@ final class TypingTests: XCTestCase {
         defaults.set(0, forKey: KeyboardSetting.readyMinutesKey)
         XCTAssertEqual(KeyboardSetting.readyMinutes(defaults), 0, "off stays off")
         XCTAssertTrue(KeyboardSetting.readyChoices.contains(KeyboardSetting.readyDefault))
+        // The times offered before stay, so nobody's choice is lost.
+        XCTAssertTrue(Set([0, 5, 15, 60]).isSubset(of: KeyboardSetting.readyChoices))
+        XCTAssertEqual(KeyboardSetting.readyChoices.map(KeyboardSetting.readyName), ["Off", "5 min", "10 min", "15 min", "30 min", "45 min", "1 hour"])
     }
 
     func testTheVoicePictureIsLiquidUnlessAPersonChoseAnother() throws {
