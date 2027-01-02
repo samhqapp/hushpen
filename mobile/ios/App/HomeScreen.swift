@@ -19,6 +19,8 @@ struct HomeScreen: View {
     @State private var position = ScrollPosition(edge: .bottom)
     /// The dictation that shows its buttons. Only one at a time.
     @State private var opened: String?
+    /// The page is higher than it is wide.
+    @State private var upright = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric private var iconWidth = 24.0
 
@@ -52,8 +54,10 @@ struct HomeScreen: View {
         .defaultScrollAnchor(.top, for: .alignment)
         .scrollPosition($position)
         .scrollEdgeFade(over: Color(.systemGroupedBackground))
-        .safeAreaInset(edge: .top, spacing: 0) { WeekNumbers(history: history, showStats: showStats).padding(.horizontal, 16).padding(.top, 4) }
+        .safeAreaInset(edge: .top, spacing: 0) { WeekNumbers(history: history, upright: upright, showStats: showStats).padding(.horizontal, 16).padding(.top, 4) }
         .background(Color(.systemGroupedBackground))
+        // Outside the numbers, so their own height does not count.
+        .onGeometryChange(for: Bool.self) { $0.size.height > $0.size.width } action: { upright = $0 }
         .navigationTitle("Home")
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
@@ -158,61 +162,82 @@ struct HomeScreen: View {
     }
 }
 
-/// This week in one row that opens in place to the rings. A view of its own, so the numbers are counted again only when the history changes.
+/// This week in one row that opens in place to the rings. An upright iPad has room for them, so there they are always open. A view of its own, so the numbers are counted again only when the history changes.
 private struct WeekNumbers: View {
     let history: HistoryModel
+    let upright: Bool
     let showStats: () -> Void
     @AppStorage("typingSpeed") private var typingSpeed = 40
     @State private var numbersOpen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.verticalSizeClass) private var height
+    @Environment(\.horizontalSizeClass) private var width
 
     /// The open numbers stay above the list, so they need room for both. Without it, a tap opens Stats.
     private var numbersFit: Bool { height != .compact && !type.isAccessibilitySize }
+    private var alwaysOpen: Bool { upright && width == .regular && numbersFit }
     private var motion: Animation? { reduceMotion ? nil : .snappy(duration: 0.2) }
 
     var body: some View {
         let summary = StatsSummary(activity: history.activity, range: .week, typingSpeed: typingSpeed)
-        let saved = durationParts(summary.savedSeconds)
         let open = numbersOpen && numbersFit
         return VStack(spacing: 0) {
-            Button {
-                if numbersFit { withAnimation(motion) { numbersOpen.toggle() } } else { showStats() }
-            } label: {
-                HStack(spacing: 12) {
-                    SmallRings(summary: summary)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(wordCount(UInt32(summary.words))).font(.headline)
-                        Text("this week \u{B7} \(saved.value) \(saved.unit) saved").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    Image(systemName: numbersFit ? "chevron.down" : "chevron.right")
-                        .font(.footnote.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel))
-                        .rotationEffect(.degrees(open ? 180 : 0))
-                        .accessibilityHidden(true)
-                }
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .frame(minHeight: 52)
-            }
-            .buttonStyle(RowPress())
-            .accessibilityElement(children: .combine)
-            .accessibilityValue(numbersFit ? open ? "Expanded" : "Collapsed" : "")
-            .accessibilityHint(numbersFit ? "" : "Opens Stats")
-            .accessibilityIdentifier("home.words")
-            if open {
-                VStack(spacing: 6) {
-                    // The card's spacers center it beside the calendar of Stats. Here they would take the whole page.
-                    RingsCard(summary: summary, size: 128).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.top, 8)
-                    Button(action: showStats) { MoreRow(title: "Open Stats") }
-                        .buttonStyle(RowPress())
-                        .accessibilityIdentifier("home.stats")
-                }
-                .transition(.opacity)
+            if alwaysOpen {
+                words(summary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.top, 10)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("home.words")
+                rings(summary, size: 144, across: true)
+            } else {
+                folded(summary, open: open)
+                if open { rings(summary, size: 128).transition(.opacity) }
             }
         }
         .card(padding: RowPress.inset)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    private func words(_ summary: StatsSummary) -> some View {
+        let saved = durationParts(summary.savedSeconds)
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(wordCount(UInt32(summary.words))).font(.headline)
+            Text("this week \u{B7} \(saved.value) \(saved.unit) saved").font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
+    private func folded(_ summary: StatsSummary, open: Bool) -> some View {
+        Button {
+            if numbersFit { withAnimation(motion) { numbersOpen.toggle() } } else { showStats() }
+        } label: {
+            HStack(spacing: 12) {
+                SmallRings(summary: summary)
+                words(summary)
+                Spacer(minLength: 8)
+                Image(systemName: numbersFit ? "chevron.down" : "chevron.right")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Color(.tertiaryLabel))
+                    .rotationEffect(.degrees(open ? 180 : 0))
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .frame(minHeight: 52)
+        }
+        .buttonStyle(RowPress())
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(numbersFit ? open ? "Expanded" : "Collapsed" : "")
+        .accessibilityHint(numbersFit ? "" : "Opens Stats")
+        .accessibilityIdentifier("home.words")
+    }
+
+    private func rings(_ summary: StatsSummary, size: CGFloat, across: Bool = false) -> some View {
+        VStack(spacing: 6) {
+            // The card's spacers center it beside the calendar of Stats. Here they would take the whole page.
+            RingsCard(summary: summary, size: size, across: across).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.top, 8)
+            Button(action: showStats) { MoreRow(title: "Open Stats") }
+                .buttonStyle(RowPress())
+                .accessibilityIdentifier("home.stats")
+        }
     }
 }
 

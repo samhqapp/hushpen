@@ -110,8 +110,8 @@ memory.
 The Android app has four tabs: Home, History, Stats and Settings. Home is one list
 of the last two days that starts at its end, with the newest dictation and its
 Copy button at the bottom (`EndListScreen`). This week's numbers stay over it and
-open in place. The round button at the top has the quick settings and a field to
-try the keyboard in.
+open in place. On an upright tablet they are always open. The round button at the
+top has the quick settings and a field to try the keyboard in.
 
 The Android app has no notes. What an earlier version saved stays in
 `files/notes` (`notes/`). The app has no sync options and starts no sync.
