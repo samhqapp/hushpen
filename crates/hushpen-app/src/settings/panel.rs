@@ -892,8 +892,14 @@ fn places(page: &Page, cx: &mut App) -> AnyElement {
             ui::group_frame(settings_id(&format!("list.{index}")), palette).py(px(space::XS));
         if index == 1 {
             // The page of Agents is in the sidebar, so the list has its switch.
+            // The room makes it as high as the rows under it.
             for line in lines_of(RowId::Agents, page, cx) {
-                card = card.child(line).child(ui::line(palette));
+                let row = div()
+                    .id(settings_id("list.agents"))
+                    .test_support()
+                    .py(px(space::XXS))
+                    .child(line);
+                card = card.child(row).child(ui::line(palette));
             }
         }
         let card = card.child(ui::list(palette, rows));
