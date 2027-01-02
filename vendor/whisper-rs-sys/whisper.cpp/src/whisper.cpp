@@ -7019,9 +7019,11 @@ static int whisper_full_with_state_impl(
 
 #ifdef HUSHPEN_TURBO_PAIR
         // Detection fills this state's cross-attention cache at offset zero.
-        // Only reuse it for Turbo with the same audio context on this call.
+        // Only reuse it with the same audio context on this call.
         const auto & hp = ctx->model.hparams;
-        opening_features_ready = hp.n_audio_layer == 32 && hp.n_text_layer == 4 &&
+        const bool turbo = hp.n_audio_layer == 32 && hp.n_text_layer == 4;
+        const bool base = hp.n_audio_layer == 6 && hp.n_text_layer == 6;
+        opening_features_ready = (turbo || base) &&
                 state->exp_n_audio_ctx == params.audio_ctx && ctx->params.use_gpu;
 #elif defined(__ANDROID__)
         // Detection encodes the same input at offset zero in this state.
