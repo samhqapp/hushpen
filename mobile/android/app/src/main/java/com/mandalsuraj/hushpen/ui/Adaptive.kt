@@ -54,8 +54,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -93,6 +95,8 @@ val LocalTabCover = staticCompositionLocalOf { TabCover() }
 /** The list of a split view. */
 private val SideWidth = 320.dp
 private val TabBarHeight = 62.dp
+/** The bar has one height, and four names share its width. Larger names would be cut off on a small phone. */
+private const val LARGEST_TAB_TEXT = 1.3f
 
 /**
  * Holds the focus while no control has it, and shows nothing. Else Android gives it to the first control once a hardware
@@ -141,6 +145,7 @@ private val TabMove = spring(dampingRatio = 1f, stiffness = 500f, visibilityThre
 private fun TabBar(tabs: List<TabItem>, modifier: Modifier) {
     val ios = LocalIos.current
     val tint = controlTint()
+    val density = LocalDensity.current
     val at by animateFloatAsState(tabs.indexOfFirst { it.chosen }.coerceAtLeast(0).toFloat(), spring(dampingRatio = .82f, stiffness = 420f), label = "tab")
     BoxWithConstraints(modifier.fillMaxWidth().height(TabBarHeight).glass()) {
         val wide = (maxWidth - 8.dp) / tabs.size + 10.dp
@@ -164,7 +169,9 @@ private fun TabBar(tabs: List<TabItem>, modifier: Modifier) {
                 ) {
                     Icon(painterResource(tab.icon), contentDescription = null, tint = color, modifier = Modifier.size(28.dp))
                     val weight = if (tab.chosen) FontWeight.SemiBold else FontWeight.Medium
-                    Text(tab.label, Modifier.padding(top = 1.2.dp), color = color, fontSize = 10.sp, lineHeight = 13.sp, fontWeight = weight, letterSpacing = .3.sp, maxLines = 1)
+                    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(LARGEST_TAB_TEXT))) {
+                        Text(tab.label, Modifier.padding(top = 1.2.dp), color = color, fontSize = 10.sp, lineHeight = 13.sp, fontWeight = weight, letterSpacing = .3.sp, maxLines = 1)
+                    }
                 }
             }
         }
