@@ -465,6 +465,69 @@ fn check_least(appearance: Appearance, scenes: Vec<Scene>) {
     );
 }
 
+/// The name of the picture of the path in Settings on a screen with one pixel per point.
+fn path_at_one(appearance: Appearance) -> String {
+    format!("settings-path-1x-{}", appearance.key())
+}
+
+/// On a screen with one pixel per point the lines between the steps of the path are there: whole
+/// pixels in one color from tile to tile, and whole dots on the way to a step that is off.
+#[test]
+fn the_path_in_settings_has_its_lines_at_scale_one() {
+    let mut failures = Vec::new();
+    let light = over(theme::light::LABEL_TERTIARY, theme::light::GROUP >> 8);
+    let dark = over(theme::dark::CONNECTOR, theme::dark::GROUP >> 8);
+    for (appearance, line, high) in [(Appearance::Light, light, 1), (Appearance::Dark, dark, 2)] {
+        let line = channels(&line);
+        let scene = Scene::Settings(SettingsShot::Page(SettingsPage::General));
+        let window = (space::WINDOW_WIDTH, space::WINDOW_HEIGHT);
+        let shot = scenes::capture_scaled(scene, appearance, window, 1.0);
+        let name = path_at_one(appearance);
+        let rect = |id: &str| {
+            let node = shot.nodes.iter().find(|node| node.id == id);
+            node.unwrap_or_else(|| panic!("{name}: no {id}")).rect
+        };
+        let card = rect("settings.path");
+        let (left, top) = (card.x.round() as u32, card.y.round() as u32);
+        let (width, height) = (card.w.round() as u32, card.h.round() as u32);
+        let picture = image::imageops::crop_imm(&shot.image, left, top, width, height).to_image();
+        check_image(&name, &picture, &mut failures);
+
+        let steps = ["key", "microphone", "model", "cleanup", "app"]
+            .map(|step| rect(&format!("settings.path.{step}")));
+        for (index, pair) in steps.windows(2).enumerate() {
+            let middle = |step: scan::Rect| step.x + step.w / 2.0;
+            // Clear of the tiles, and of the arrow head at the end.
+            let (from, to) = (middle(pair[0]) + 34.0, middle(pair[1]) - 44.0);
+            let (from, to) = (from.ceil() as u32, to.floor() as u32);
+            let tile = pair[0].y.round() as u32;
+            let drawn = |y: u32| {
+                let on = |x: &u32| {
+                    let pixel = shot.image.get_pixel(*x, y).0;
+                    (0..3).all(|at| (i32::from(pixel[at]) - line[at]).abs() <= 2)
+                };
+                (from..to).filter(on).count() as u32
+            };
+            let rows: Vec<u32> = (tile + 15..tile + 31)
+                .map(drawn)
+                .filter(|n| *n > 0)
+                .collect();
+            let long = to - from;
+            // Only the step of AI cleanup is off here, so the line to it has dots.
+            let whole = |n: &u32| match index {
+                2 => (long * 2 / 5..=long * 7 / 10).contains(n),
+                _ => *n == long,
+            };
+            if rows.len() != high || !rows.iter().all(whole) {
+                failures.push(format!(
+                    "{name}: line {index} has {rows:?} of {long} pixels"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// Every page of Settings where its cards are the narrowest: the first width with two columns,
 /// and the least window.
 #[test]
@@ -734,6 +797,9 @@ fn the_light_and_dark_baselines_differ_and_follow_the_palette_for_every_scene() 
         for appearance in [Appearance::Dark, Appearance::Light] {
             known.push(format!("{}-least-{}.png", scene.name(), appearance.key()));
         }
+    }
+    for appearance in [Appearance::Dark, Appearance::Light] {
+        known.push(format!("{}.png", path_at_one(appearance)));
     }
     let flow_bars: Vec<String> = flow_bar_states()
         .into_iter()

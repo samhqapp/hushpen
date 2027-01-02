@@ -360,6 +360,7 @@ impl RenderOnce for Stop {
         let (place, settings) = (self.step.opens(self.state), self.settings);
         // In Dark the line under the path says what to do, so only a small sign is red.
         let calm = palette.appearance.is_dark();
+        let coarse = window.scale_factor() <= 1.0;
         let word = if broken {
             self.step.remedy(self.state)
         } else {
@@ -403,8 +404,14 @@ impl RenderOnce for Stop {
             .on_click(move |_: &ClickEvent, _, cx| {
                 settings.update(cx, |me, cx| me.open_place(place, cx))
             })
-            .children(self.before.map(|dashed| half_line(palette, dashed, true)))
-            .children(self.after.map(|dashed| half_line(palette, dashed, false)))
+            .children(
+                self.before
+                    .map(|dashed| half_line(palette, dashed, true, coarse)),
+            )
+            .children(
+                self.after
+                    .map(|dashed| half_line(palette, dashed, false, coarse)),
+            )
             .child(
                 div()
                     .flex()
@@ -505,8 +512,9 @@ fn mark(palette: Palette) -> Div {
 
 /// The half of a line between two tiles that lies in the cell of one of them: from the edge of
 /// the cell to the tile, `before` it or after it. The half that arrives has the arrow head.
-fn half_line(palette: Palette, dashed: bool, before: bool) -> Div {
-    /// A dot of a dashed line, and the space after it.
+/// `coarse` is a screen with one pixel per point.
+fn half_line(palette: Palette, dashed: bool, before: bool, coarse: bool) -> Div {
+    /// A dot of a dashed line.
     const DOT: f32 = 3.0;
     let tone = palette.connector;
     let plain = palette.appearance.is_dark();
@@ -516,16 +524,23 @@ fn half_line(palette: Palette, dashed: bool, before: bool) -> Div {
     } else {
         (tone, LINE_GAP)
     };
-    let line = if plain {
-        // A line with no height of its own is not drawn on a screen with one pixel per point.
-        let line = div().flex().flex_1().min_w_0().h(px(2.0)).overflow_hidden();
+    // The top border of a box with no height is not drawn on a coarse screen, so there the line
+    // is filled in every look.
+    let line = if plain || coarse {
+        let (high, space) = if plain { (2.0, DOT) } else { (1.0, 2.0) };
+        let line = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h(px(high))
+            .overflow_hidden();
         if dashed {
             // Whole dots, so none is blurred. They count from the middle between the tiles.
-            let line = line.gap(px(DOT));
+            let line = line.gap(px(space));
             let line = if before {
                 line
             } else {
-                line.justify_end().pr(px(DOT))
+                line.justify_end().pr(px(space))
             };
             line.children((0..40).map(|_| div().flex_none().w(px(DOT)).h_full().bg(tone)))
         } else {
