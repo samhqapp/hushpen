@@ -175,7 +175,42 @@ pub fn command(name: &str, mut args: Vec<String>) -> ExitCode {
         }
     }
 }
-fn execute(name: &str, args: Vec<String>) -> Result<Value, String> {
+/// The name that a skill gives in front of the rest, as in `--agent "Claude Code"`. The list of
+/// requests shows it. It goes into a header, so only a plain name gets through.
+fn take_agent(args: &mut Vec<String>) -> Result<String, String> {
+    if args.first().is_none_or(|arg| arg != "--agent") {
+        return Ok("Hushpen CLI".into());
+    }
+    let name = args.drain(..args.len().min(2)).nth(1).unwrap_or_default();
+    if !is_agent_name(&name) {
+        return Err("Use a short plain name after --agent.".into());
+    }
+    Ok(name)
+}
+#[cfg(test)]
+#[test]
+fn agents_command_takes_a_plain_name() {
+    let take = |args: &[&str]| {
+        let mut args = args.iter().map(|arg| arg.to_string()).collect();
+        take_agent(&mut args).map(|name| (name, args.join(" ")))
+    };
+    let named = |name: &str, rest: &str| Ok((name.to_owned(), rest.to_owned()));
+    assert_eq!(
+        take(&["--agent", "Claude Code", "a b"]),
+        named("Claude Code", "a b")
+    );
+    assert_eq!(
+        take(&["say", "--agent"]),
+        named("Hushpen CLI", "say --agent")
+    );
+    assert_eq!(take(&[]), named("Hushpen CLI", ""));
+    for bad in ["", " ", "a\r\nHost: b", "a/b"] {
+        assert!(take(&["--agent", bad]).is_err());
+    }
+    assert!(take(&["--agent"]).is_err());
+}
+fn execute(name: &str, mut args: Vec<String>) -> Result<Value, String> {
+    let agent = &take_agent(&mut args)?;
     let root = hushpen_store::data_dir::resolve_effective_from_env().map_err(|_| OFF)?;
     let file = root.join("config/agents.access");
     let access = Access::read(&file).ok_or(OFF)?;
@@ -188,7 +223,6 @@ fn execute(name: &str, args: Vec<String>) -> Result<Value, String> {
     if !matches!(owner.try_lock(), Err(fs::TryLockError::WouldBlock)) {
         return Err(OFF.into());
     }
-    let agent = "Hushpen CLI";
     if name == "transcribe" {
         let [path] = args.as_slice() else {
             return Err("Use hushpen transcribe FILE.".into());

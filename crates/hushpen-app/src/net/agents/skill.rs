@@ -6,8 +6,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const VERSION: &str = "1";
+pub const VERSION: &str = "2";
 const TEXT: &str = include_str!("../../agents/SKILL.md");
+/// The skill of one agent. It names the agent in each command, so the list of requests can say who
+/// asked. Several agents read the shared folder, so there each fills in its own name.
+fn text(agent: &str) -> String {
+    if agent == "Shared" {
+        return TEXT.replace("{agent}", "YOUR NAME").replace(
+            "{name_note}",
+            "Put the name of the tool you run in, such as Codex, in place of YOUR NAME. ",
+        );
+    }
+    TEXT.replace("{agent}", agent).replace("{name_note}", "")
+}
 const REVIEW: &str =
     "This skill has local changes. Review it manually before replacing or removing it.";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +73,7 @@ fn agents_linked_parents_show_once() {
         ["Shared"]
     );
 }
-fn state(dir: &Path) -> SkillState {
+fn state(dir: &Path, text: &str) -> SkillState {
     use SkillState::*;
     let path = dir.join("SKILL.md");
     if dir.is_symlink() || path.is_symlink() {
@@ -73,7 +84,7 @@ fn state(dir: &Path) -> SkillState {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Missing,
         Err(_) => return Modified,
     };
-    if bytes == TEXT.as_bytes() {
+    if bytes == text.as_bytes() {
         return Current;
     }
     if fs::read_to_string(dir.join(".hushpen_sha256")).ok() == Some(hex(&Sha256::digest(bytes))) {
@@ -86,7 +97,7 @@ pub fn skills() -> Vec<Skill> {
     folders()
         .map(|(name, dir)| Skill {
             name,
-            state: state(&dir),
+            state: state(&dir, &text(name)),
         })
         .collect()
 }
@@ -97,15 +108,15 @@ fn target(name: &str) -> Result<PathBuf, String> {
         .ok_or("Agent folder not found.".into())
 }
 pub fn install(name: &str) -> Result<(), String> {
-    change(&target(name)?, true)
+    change(&target(name)?, &text(name), true)
 }
 pub fn remove(name: &str) -> Result<(), String> {
-    change(&target(name)?, false)
+    change(&target(name)?, &text(name), false)
 }
-fn change(dir: &Path, install: bool) -> Result<(), String> {
+fn change(dir: &Path, text: &str, install: bool) -> Result<(), String> {
     let path = dir.join("SKILL.md");
     let digest = dir.join(".hushpen_sha256");
-    let before = state(dir);
+    let before = state(dir, text);
     if before == SkillState::Modified {
         return Err(REVIEW.into());
     }
@@ -121,12 +132,12 @@ fn change(dir: &Path, install: bool) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(error)?;
     if before == SkillState::Missing {
         fs::File::create_new(path)
-            .and_then(|mut file| file.write_all(TEXT.as_bytes()))
+            .and_then(|mut file| file.write_all(text.as_bytes()))
             .map_err(error)?;
     } else if before == SkillState::Outdated {
-        hushpen_store::atomic::write(&path, TEXT.as_bytes()).map_err(|e| e.to_string())?;
+        hushpen_store::atomic::write(&path, text.as_bytes()).map_err(|e| e.to_string())?;
     }
-    hushpen_store::atomic::write(&digest, hex(&Sha256::digest(TEXT)).as_bytes())
+    hushpen_store::atomic::write(&digest, hex(&Sha256::digest(text)).as_bytes())
         .map_err(|e| e.to_string())
 }
 
@@ -134,20 +145,37 @@ fn change(dir: &Path, install: bool) -> Result<(), String> {
 #[test]
 fn agents_skill_preserves_edits() {
     use SkillState::*;
+    let new = text("Claude Code");
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("hushpen");
-    assert_eq!(state(&dir), Missing);
-    change(&dir, true).unwrap();
-    assert_eq!(state(&dir), Current);
+    assert_eq!(state(&dir, &new), Missing);
+    change(&dir, &new, true).unwrap();
+    assert_eq!(state(&dir, &new), Current);
     assert!(TEXT.contains(&format!("version: \"{VERSION}\"")));
     fs::write(dir.join("SKILL.md"), "edited").unwrap();
-    assert_eq!(state(&dir), Modified);
-    assert!(change(&dir, true).is_err());
-    assert!(change(&dir, false).is_err());
+    assert_eq!(state(&dir, &new), Modified);
+    assert!(change(&dir, &new, true).is_err());
+    assert!(change(&dir, &new, false).is_err());
     assert_eq!(fs::read_to_string(dir.join("SKILL.md")).unwrap(), "edited");
     fs::write(dir.join(".hushpen_sha256"), hex(&Sha256::digest("edited"))).unwrap();
-    assert_eq!(state(&dir), Outdated);
-    change(&dir, true).unwrap();
-    change(&dir, false).unwrap();
-    assert_eq!(state(&dir), Missing);
+    assert_eq!(state(&dir, &new), Outdated);
+    change(&dir, &new, true).unwrap();
+    change(&dir, &new, false).unwrap();
+    assert_eq!(state(&dir, &new), Missing);
+}
+
+#[cfg(test)]
+#[test]
+fn agents_skill_names_its_agent() {
+    for agent in ["Claude Code", "Codex", "Cursor"] {
+        let text = text(agent);
+        assert_eq!(text.matches(&format!("--agent \"{agent}\"")).count(), 5);
+        assert!(!text.contains(['{', '}']) && !text.contains("YOUR NAME"));
+    }
+    let shared = text("Shared");
+    assert!(shared.contains("in place of YOUR NAME") && !shared.contains(['{', '}']));
+    // A skill of an older version is replaced, and one for another agent is no edit.
+    let tmp = tempfile::tempdir().unwrap();
+    change(tmp.path(), &shared, true).unwrap();
+    assert_eq!(state(tmp.path(), &text("Codex")), SkillState::Outdated);
 }
