@@ -7,6 +7,8 @@
 - **All TinyASR languages in one card on phones and tablets.** In Models, tap
   "More language packs" under TinyASR. A sheet lists every pack with its
   languages and its size, and there you download, use, or delete one.
+- **Download up to three models at the same time on phones and tablets.** Each one
+  shows its own progress and can be stopped alone. You can dictate while they load.
 - **Models shows what your phone is too small for.** Those models are gray, at the
   end of the list, and say how much memory they need.
 - **Talk back, a page that reads to you.** It is in the sidebar, under History. Write
@@ -34,7 +36,7 @@
 ### Improved
 
 - Long dictations on Linux and long readings at a different speed use less memory.
-
+- Read Aloud gives back more memory after it finishes speaking on ARM devices.
 - **Settings on phones and tablets start with what you change often.** Language,
   Models, the keyboard, dictation, and Read Aloud come first. Cleanup, a finished
   setup, and About are further down, and Advanced is last.
@@ -51,8 +53,17 @@
 - **The buttons over the phone keyboard have no shape behind them.** On iPhone,
   Paste now looks like the other icons. On Android, Undo, Cancel, Retry, and the
   buttons at the top of a panel do too.
-- **"Open all settings" is always in sight in the settings of the phone
-  keyboard.** It is the last row, under the list, and opens Settings in the app.
+- **"Open all settings" is the last row in the settings of the phone keyboard.**
+  It scrolls with the list and opens Settings in the app.
+- **Paste on the iPhone keyboard is a plain icon without a shape behind it,** and
+  it is gray only when there is no text to paste. iOS asks before it pastes, until
+  you set Paste from Other Apps to Allow in Settings > Apps > Hushpen.
+- **The tab bar comes back together with the page on iPhone.** When you swipe or tap
+  back from Models, Storage, Read Aloud, or a dictation, the bar fades in on the way
+  and no longer appears after the page has stopped.
+- **More times for "Keep microphone ready" on iPhone.** Choose Off, 5, 10, 15, 30,
+  or 45 minutes, or 1 hour, in the app or in the settings of the keyboard. The text
+  is shorter, and the full explanation is behind the info button.
 - **A long name stays on one line in the settings of the phone keyboard.** What
   you chose for Spelling or Language and for Cleanup Preset takes the free room of
   its row, and ends in three dots when it is still too long.

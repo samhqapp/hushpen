@@ -66,7 +66,7 @@ struct ModelsScreen: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Models")
         .navigationBarTitleDisplayMode(.large)
-        .toolbarVisibility(.hidden, for: .tabBar)
+        .hidesTabBar()
         .onAppear { first = [model.selectedModel, model.selectedCleanupModel] }
         .refreshable { await model.refresh() }
         .task { await model.refresh() }
