@@ -67,6 +67,7 @@ struct hushpen_unified_stream {
 
 const char* hushpen_unified_error() { return error_text; }
 void hushpen_unified_free(hushpen_unified_model* model) { delete model; }
+void hushpen_unified_release_scratch(hushpen_unified_model* model) { model->backend.release_scratch(); }
 void hushpen_unified_stream_free(hushpen_unified_stream* stream) { delete stream; }
 bool hushpen_unified_gpu(const hushpen_unified_model* model) { return model && !model->backend.is_cpu(); }
 
@@ -75,7 +76,7 @@ hushpen_unified_model* hushpen_unified_load(const char* path, bool use_gpu, int 
         if (!path || threads < 1) throw std::invalid_argument("Invalid Unified model load parameters");
         auto model = std::make_unique<hushpen_unified_model>(use_gpu, threads);
         if (!model->backend.handle()) throw std::runtime_error("Could not initialize Unified ggml backend");
-        if (!model->loader.load(path)) throw std::runtime_error("Could not load Unified GGUF");
+        if (!model->loader.load(path, !model->backend.is_cpu())) throw std::runtime_error("Could not load Unified GGUF");
         const auto& config = model->loader.config();
         // Nemotron Unified (multilingual RNNT with a language prompt), or an English TDT model.
         const bool unified = config.unified.present && config.prompt.present && config.tdt_durations.empty();

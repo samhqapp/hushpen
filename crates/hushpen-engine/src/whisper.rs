@@ -142,19 +142,32 @@ pub(crate) fn gpu_backend_present() -> bool {
 /// One model held in memory. Keep it alive between jobs so dictation stays warm.
 pub struct WhisperEngine {
     // The state keeps its own `Arc` of the context in whisper-rs; `_context` only names the owner.
-    state: WhisperState,
+    state: Option<WhisperState>,
     _context: WhisperContext,
     threads: usize,
     gpu: bool,
     multilingual: bool,
-    /// Whisper Turbo was trained without the translate task, like the English-only models.
-    translates: bool,
+    turbo: bool,
     vad_model: String,
     /// The mappings that hold the weights, for a page-out. Empty where none is possible.
     weights: Vec<std::ops::Range<usize>>,
 }
 
 impl WhisperEngine {
+    fn primary_state<'a>(
+        context: &WhisperContext,
+        slot: &'a mut Option<WhisperState>,
+    ) -> Result<&'a mut WhisperState, EngineError> {
+        match slot {
+            Some(state) => Ok(state),
+            slot @ None => Ok(slot.insert(
+                context
+                    .create_state()
+                    .map_err(|err| EngineError::Failed(err.to_string()))?,
+            )),
+        }
+    }
+
     pub fn load(model: &Path, options: LoadOptions) -> Result<Self, EngineError> {
         Self::load_using_detector(model, options, None)
     }
@@ -192,9 +205,9 @@ impl WhisperEngine {
         };
         let multilingual = context.is_multilingual();
         Ok(Self {
-            state,
+            state: Some(state),
             multilingual,
-            translates: multilingual && !crate::server::model_name(model).contains("turbo"),
+            turbo: multilingual && crate::server::model_name(model).contains("turbo"),
             _context: context,
             threads: options.threads.max(1),
             gpu: options.gpu && gpu_backend_present(),
@@ -205,6 +218,18 @@ impl WhisperEngine {
 }
 
 impl AsrEngine for WhisperEngine {
+    #[cfg(target_os = "macos")]
+    fn release_scratch(&mut self) {
+        if !self.turbo {
+            self.state = None;
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn prepare_live(&mut self) -> Result<(), EngineError> {
+        Self::primary_state(&self._context, &mut self.state).map(|_| ())
+    }
+
     fn gpu_in_use(&self) -> bool {
         self.gpu
     }
@@ -243,7 +268,8 @@ impl AsrEngine for WhisperEngine {
         {
             return Err(EngineError::BadLanguage(code.to_owned()));
         }
-        if options.translate && !self.translates {
+        // Turbo and the English-only models were trained without translation.
+        if options.translate && (!self.multilingual || self.turbo) {
             return Err(EngineError::TranslateUnsupported);
         }
 
@@ -260,6 +286,7 @@ impl AsrEngine for WhisperEngine {
             .filter_map(get_lang_id)
             .collect();
 
+        let primary = Self::primary_state(&self._context, &mut self.state)?;
         let mut segments = windows::Join::default();
         let mut detected = language.map(str::to_owned);
         let mut input = Windows::new(source);
@@ -281,7 +308,7 @@ impl AsrEngine for WhisperEngine {
             }
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             if window.keep_to != usize::MAX && detected.is_some() && self.gpu
-                && self.multilingual && !self.translates
+                && self.turbo
                 // SAFETY: reads only host memory statistics.
                 && unsafe { hushpen_turbo_headroom() }
             {
@@ -297,7 +324,7 @@ impl AsrEngine for WhisperEngine {
                 };
                 let Some(state) = state else {
                     let (found, _) = Self::run_window(
-                        &mut self.state,
+                        primary,
                         (self.threads, &self.vad_model),
                         &first,
                         detected.as_deref(),
@@ -331,7 +358,7 @@ impl AsrEngine for WhisperEngine {
                     });
                     let a = paired(|| {
                         Self::run_window(
-                            &mut self.state,
+                            primary,
                             (threads, vad),
                             &first,
                             lang,
@@ -353,15 +380,7 @@ impl AsrEngine for WhisperEngine {
                         return result;
                     }
                     // Retry the same samples with the ordinary single-window graph.
-                    Self::run_window(
-                        &mut self.state,
-                        (threads, vad),
-                        audio,
-                        lang,
-                        pref,
-                        options,
-                        cancel,
-                    )
+                    Self::run_window(primary, (threads, vad), audio, lang, pref, options, cancel)
                 };
                 segments.add(&window, finish(a, &first)?.0);
                 segments.add(&next_window, finish(b, next_pcm)?.0);
@@ -375,7 +394,7 @@ impl AsrEngine for WhisperEngine {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             drop(second.take());
             let (found, language_used) = Self::run_window(
-                &mut self.state,
+                primary,
                 (self.threads, &self.vad_model),
                 pcm,
                 detected.as_deref(),
@@ -494,6 +513,71 @@ fn centiseconds_to_ms(value: i64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    fn load_for_pause(file: &str) -> WhisperEngine {
+        let root = std::path::PathBuf::from(std::env::var_os("HUSHPEN_MEM_MODELS").unwrap());
+        WhisperEngine::load_with_detector(
+            &root.join(file),
+            LoadOptions {
+                gpu: true,
+                threads: 8,
+            },
+            &root.join("ggml-silero-v5.1.2.bin"),
+        )
+        .unwrap()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires HUSHPEN_MEM_MODELS with Whisper Turbo and Small"]
+    fn a_pause_keeps_turbo_and_releases_small() {
+        let mut turbo = load_for_pause("ggml-large-v3-turbo-q5_0.bin");
+        turbo.release_scratch();
+        assert!(turbo.state.is_some(), "keep Turbo ready across pauses");
+        let translate = TranscribeOptions {
+            translate: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            turbo.transcribe(&[], &translate, &CancelFlag::new()),
+            Err(EngineError::TranslateUnsupported)
+        ));
+        drop(turbo);
+        let mut small = load_for_pause("ggml-small-q5_1.bin");
+        small.release_scratch();
+        assert!(small.state.is_none(), "release Small during a long pause");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires HUSHPEN_MEM_MODELS with a Whisper Base model"]
+    fn live_restores_released_state_before_the_first_samples() {
+        struct ClosedMic;
+        impl PcmSource for ClosedMic {
+            fn read(&mut self, _: &mut Vec<f32>) -> Result<bool, EngineError> {
+                Err(EngineError::Cancelled)
+            }
+            fn fraction_read(&self) -> f32 {
+                0.0
+            }
+        }
+
+        let mut engine = load_for_pause("ggml-base-q5_1.bin");
+        engine.release_scratch();
+        assert!(engine.state.is_none());
+        let result = engine.transcribe_live(
+            &mut ClosedMic,
+            &Default::default(),
+            &CancelFlag::new(),
+            &mut |_| {},
+        );
+        assert!(matches!(result, Err(EngineError::Cancelled)));
+        assert!(
+            engine.state.is_some(),
+            "restore state before waiting for speech"
+        );
+    }
 
     #[cfg(all(target_arch = "aarch64", target_os = "linux"))]
     #[test]

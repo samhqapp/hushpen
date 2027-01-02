@@ -39,12 +39,17 @@ impl Manager {
             }
         }
         match command {
-            Cmd::Load { spec, reply } => {
+            Cmd::Load {
+                spec,
+                auto_language,
+                reply,
+            } => {
                 if self.should_move_to_gpu(Some(&spec)) && crate::gpu_pick::can_move() {
                     self.down("the GPU is measured", super::Restart::Now);
                 }
                 let entry = LoadEntry {
                     spec,
+                    auto_language,
                     sent: Instant::now(),
                     discarded: false,
                     reply: Some(reply),
@@ -182,6 +187,7 @@ impl Manager {
 
     pub(super) fn send_load(&mut self, mut entry: LoadEntry) {
         let request = Request::LoadModel {
+            auto_language: entry.auto_language,
             path: entry.spec.path.to_string_lossy().into_owned(),
             gpu: entry.spec.gpu,
             threads: u32::try_from(entry.spec.threads).unwrap_or(u32::MAX),

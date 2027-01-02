@@ -243,6 +243,7 @@ pub(crate) enum Cmd {
     },
     Load {
         spec: LoadSpec,
+        auto_language: bool,
         reply: Sender<Result<Loaded, Failure>>,
     },
     Transcribe {
@@ -407,11 +408,19 @@ impl EngineClient {
 
     /// Asks the child to load a model. A failed load keeps the model that was loaded before.
     pub fn load_model(&self, spec: LoadSpec) -> LoadHandle {
+        self.load_for_dictation(spec, false)
+    }
+
+    pub fn load_for_dictation(&self, spec: LoadSpec, auto_language: bool) -> LoadHandle {
         let (reply, answer) = mpsc::channel();
         if self
             .inner
             .commands
-            .send(manager::Msg::Cmd(Cmd::Load { spec, reply }))
+            .send(manager::Msg::Cmd(Cmd::Load {
+                spec,
+                auto_language,
+                reply,
+            }))
             .is_err()
         {
             return LoadHandle::failed("the supervisor has stopped");

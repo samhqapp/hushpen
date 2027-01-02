@@ -35,7 +35,13 @@ const MAX_AUDIO: usize = 25 * 1024 * 1024;
 const MAX_TEXT: usize = 16 * 1024;
 const PARTS: [&str; 5] = ["transcribe", "speak", "clean", "ask", "history"];
 type Error = (u16, Cow<'static, str>);
-type Answer = Result<Vec<u8>, Error>;
+type Answer = Result<Body, Error>;
+#[derive(Debug, Default, PartialEq)]
+struct Body {
+    kind: &'static str,
+    bytes: Vec<u8>,
+}
+const JSON: &str = "application/json";
 const BAD: Error = error(400, "Invalid request. Check the input and model name.");
 const UNAVAILABLE: Error = error(503, "The selected local model is unavailable.");
 const CANCEL: Error = error(503, "The request was cancelled.");
@@ -334,19 +340,15 @@ fn configure(values: &Map<String, Value>, file: &Path, tx: &Sender) {
     }
 }
 fn send(w: &mut impl Write, answer: Answer) -> io::Result<()> {
-    let (status, body) = match answer {
-        Ok(b) => (200, b),
+    let (status, kind, body) = match answer {
+        Ok(Body { kind, bytes }) => (200, kind, bytes),
         Err((code, msg)) => (
             code,
+            JSON,
             json!({"error":{"code":code,"message":msg}})
                 .to_string()
                 .into_bytes(),
         ),
-    };
-    let kind = if body.starts_with(b"RIFF") {
-        "audio/wav"
-    } else {
-        "application/json"
     };
     write!(
         w,
@@ -630,7 +632,10 @@ fn wait_for_reply(
     Err(CANCEL)
 }
 fn json_answer(value: Value) -> Answer {
-    Ok(value.to_string().into_bytes())
+    Ok(Body {
+        kind: JSON,
+        bytes: value.to_string().into_bytes(),
+    })
 }
 fn text_answer(text: String) -> Answer {
     json_answer(json!({"text":text}))
@@ -640,8 +645,46 @@ struct Work {
     reply: mpsc::Sender<Answer>,
     token: Arc<CancelToken>,
 }
+/// How a transcription comes back, with the names that OpenAI gives them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Format {
+    Json,
+    Text,
+    Verbose,
+}
+impl Format {
+    fn named(name: Option<&str>) -> Result<Self, Error> {
+        match name {
+            None | Some("json") => Ok(Self::Json),
+            Some("text") => Ok(Self::Text),
+            Some("verbose_json") => Ok(Self::Verbose),
+            _ => Err(error(
+                400,
+                "Unknown response_format. These work: json, text, verbose_json.",
+            )),
+        }
+    }
+    /// Only what Hushpen knows: a language that nobody heard or chose is left out.
+    fn answer(self, text: &str, language: &str, ms: u64) -> Answer {
+        match self {
+            Self::Json => text_answer(text.into()),
+            Self::Text => Ok(Body {
+                kind: "text/plain; charset=utf-8",
+                bytes: text.into(),
+            }),
+            Self::Verbose => {
+                let mut value =
+                    json!({"task":"transcribe","text":text,"duration":ms as f64 / 1000.0});
+                if !matches!(language, "" | "und" | "auto") {
+                    value["language"] = language.into();
+                }
+                json_answer(value)
+            }
+        }
+    }
+}
 enum Request {
-    Audio(Vec<u8>, String, Option<String>),
+    Audio(Vec<u8>, String, Option<String>, Format),
     Speech(String, String, Option<f32>, bool),
     Clean(String),
     History(Option<String>),
@@ -666,11 +709,12 @@ fn parse(
                     "model" | "language" | "response_format" | "prompt" | "temperature"
                 )
             })
-            || u.fields.get("response_format").is_some_and(|f| f != "json")
         {
             return Err(BAD);
         }
-        check_model(u.fields.get("model").map(String::as_str), models)?;
+        let field = |name| u.fields.get(name).map(String::as_str);
+        check_model(field("model"), models)?;
+        let format = Format::named(field("response_format"))?;
         let ext = u.file_name.rsplit_once('.').map_or("wav", |(_, ext)| ext);
         if ext.len() > 8 || !ext.bytes().all(|c| c.is_ascii_alphanumeric()) {
             return Err(BAD);
@@ -679,6 +723,7 @@ fn parse(
             u.file,
             ext.into(),
             u.fields.get("language").cloned(),
+            format,
         ));
     }
     if kind.split(';').next() != Some("application/json") {
@@ -718,7 +763,10 @@ fn parse(
         "clean" => Ok(Request::Clean(input.into())),
         "speak" | "ask" => {
             if obj.get("response_format").is_some_and(|f| f != "wav") {
-                return Err(BAD);
+                return Err(error(
+                    400,
+                    "Unknown response_format. Only wav works, and it is the default.",
+                ));
             }
             let speed = obj
                 .get("speed")
