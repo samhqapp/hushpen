@@ -188,6 +188,7 @@ pub enum Request {
         path: String,
         gpu: bool,
         threads: u32,
+        auto_language: bool,
         /// Seconds without a job before `idle_action`. `0` keeps the model as it is.
         idle_secs: u64,
         idle_action: IdleAction,
@@ -237,10 +238,12 @@ impl Request {
                 path,
                 gpu,
                 threads,
+                auto_language,
                 idle_secs,
                 idle_action,
             } => json!({
                 "type": "load_model", "path": path, "gpu": gpu, "threads": threads,
+                "auto_language": auto_language,
                 "idle_secs": idle_secs, "idle_action": idle_action.as_str(),
             }),
             Self::Transcribe {
@@ -294,6 +297,7 @@ impl Request {
                 path: fields.string("path")?,
                 gpu: fields.bool("gpu")?,
                 threads: fields.u32("threads")?,
+                auto_language: fields.optional_bool("auto_language")?.unwrap_or(false),
                 idle_secs: fields.optional_u64("idle_secs")?.unwrap_or(0),
                 idle_action: fields.idle_action()?,
             }),
@@ -753,6 +757,7 @@ mod tests {
             Request::Hello { protocol: 1 },
             Request::LoadModel {
                 path: "/m/ggml-tiny.en.bin".into(),
+                auto_language: false,
                 gpu: true,
                 threads: 4,
                 idle_secs: 0,
@@ -760,6 +765,7 @@ mod tests {
             },
             Request::LoadModel {
                 path: "/m/ggml-base.bin".into(),
+                auto_language: true,
                 gpu: false,
                 threads: 2,
                 idle_secs: 900,
@@ -802,6 +808,7 @@ mod tests {
         assert!(matches!(
             Request::from_json(&value),
             Ok(Request::LoadModel {
+                auto_language: false,
                 idle_secs: 0,
                 idle_action: IdleAction::Unload,
                 ..
