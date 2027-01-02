@@ -616,10 +616,15 @@ impl Backend for CpalBackend {
     }
 
     fn present(&mut self, device: &str) -> bool {
-        let Ok(mut devices) = self.host().input_devices() else {
-            return true;
-        };
-        devices.any(|found| found.id().is_ok_and(|id| id.to_string() == device))
+        let asked = Instant::now();
+        let found = self.host().input_devices().map(|devices| {
+            devices
+                .filter_map(|found| found.id().ok())
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>()
+        });
+        log::info!("LOOK for {device}: {found:?} in {:?}", asked.elapsed());
+        found.map_or(true, |found| found.iter().any(|id| id == device))
     }
 }
 
