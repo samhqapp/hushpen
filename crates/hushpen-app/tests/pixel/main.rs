@@ -445,6 +445,16 @@ fn least_scenes() -> Vec<Scene> {
     ]
 }
 
+/// Those of Agents, in its own test.
+fn agents_least_scenes() -> Vec<Scene> {
+    vec![
+        Scene::Agents(AgentsShot::Found),
+        Scene::Agents(AgentsShot::NoVoice),
+        Scene::Agents(AgentsShot::Low),
+        Scene::Agents(AgentsShot::All),
+    ]
+}
+
 fn check_least(appearance: Appearance, scenes: Vec<Scene>) {
     let mut failures = Vec::new();
     for scene in scenes {
@@ -620,15 +630,7 @@ fn agents_match_their_approved_baselines() {
     let scenes: Vec<Scene> = AgentsShot::ALL.into_iter().map(Scene::Agents).collect();
     for appearance in [Appearance::Light, Appearance::Dark] {
         check_scenes(&scenes, appearance);
-        check_least(
-            appearance,
-            vec![
-                Scene::Agents(AgentsShot::Found),
-                Scene::Agents(AgentsShot::NoVoice),
-                Scene::Agents(AgentsShot::Low),
-                Scene::Agents(AgentsShot::All),
-            ],
-        );
+        check_least(appearance, agents_least_scenes());
     }
 }
 
@@ -793,7 +795,7 @@ fn the_light_and_dark_baselines_differ_and_follow_the_palette_for_every_scene() 
         known.push(format!("{name}-dark.png"));
         known.push(format!("{name}-light.png"));
     }
-    for scene in least_scenes() {
+    for scene in least_scenes().into_iter().chain(agents_least_scenes()) {
         for appearance in [Appearance::Dark, Appearance::Light] {
             known.push(format!("{}-least-{}.png", scene.name(), appearance.key()));
         }
