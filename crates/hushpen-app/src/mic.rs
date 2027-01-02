@@ -11,6 +11,7 @@ pub use backend::{CpalBackend, MicBackend, MicSession};
 pub use hushpen_core::mic_session::{CaptureState, CaptureUse};
 
 use crate::hook;
+use crate::models::Spawner;
 use crate::storage::Storage;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -28,6 +29,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 const SETTING: &str = "audio.inputDeviceId";
@@ -84,18 +86,51 @@ struct Session {
     path: PathBuf,
 }
 
-/// A session that no longer holds the microphone but still has to finish its WAV. Finishing
-/// waits for the tail of the speech and closes the file, which can take a few hundred
-/// milliseconds, so a worker thread does it while the next session already records.
+/// A session that the next one no longer waits for, but that still has to let the microphone go
+/// and finish its WAV. Finishing waits for the tail of the speech and closes the file, which can
+/// take a few hundred milliseconds, so a worker thread does it while the next session already
+/// records.
 pub struct Detached {
-    inner: Box<dyn MicSession>,
+    ending: Ending,
     keep: bool,
 }
 
+enum Ending {
+    /// The microphone still records.
+    Open(Box<dyn MicSession>),
+    /// A worker closes it, and sends the finished file.
+    Closing(Receiver<Result<Finished, CaptureError>>),
+}
+
 impl Detached {
-    /// Finishes the WAV, or deletes it when it is not kept.
+    /// Lets the microphone go now, on a worker thread. Whoever needs the file can take it much
+    /// later: after the older dictation, or when the user presses Recover.
+    pub fn close(self, spawn: &Spawner) -> Self {
+        let keep = self.keep;
+        let (done, closing) = channel();
+        // Without a thread the session is dropped here, and that closes the microphone too.
+        if let Err(error) = spawn(Box::new(move || {
+            let _ = done.send(self.finish());
+        })) {
+            log::warn!("could not finish a recording: {error}");
+        }
+        Self {
+            ending: Ending::Closing(closing),
+            keep,
+        }
+    }
+
+    /// Finishes the WAV, or deletes it when it is not kept. Waits for a worker that does it.
     pub fn finish(self) -> Result<Finished, CaptureError> {
-        let result = self.inner.stop();
+        let result = match self.ending {
+            Ending::Open(session) => session.stop(),
+            Ending::Closing(closing) => closing.recv().unwrap_or_else(|_| {
+                Err(CaptureError::new(
+                    CAPTURE_FAILED,
+                    "the recording was not finished",
+                ))
+            }),
+        };
         if !self.keep
             && let Ok(finished) = &result
         {
@@ -591,7 +626,7 @@ impl Mic {
         hook::record_event("capture", "idle");
         cx.notify();
         Some(Detached {
-            inner: session.inner,
+            ending: Ending::Open(session.inner),
             keep,
         })
     }
