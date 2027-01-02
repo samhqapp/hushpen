@@ -28,6 +28,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -57,6 +58,7 @@ import com.mandalsuraj.hushpen.data.HistoryItem
 import com.mandalsuraj.hushpen.data.StorageUsage
 import com.mandalsuraj.hushpen.download.DownloadFailure
 import com.mandalsuraj.hushpen.download.DownloadStatus
+import com.mandalsuraj.hushpen.download.Attempt
 import com.mandalsuraj.hushpen.ui.AppFrame
 import com.mandalsuraj.hushpen.ui.HushpenTheme
 import com.mandalsuraj.hushpen.ui.ListGroup
@@ -295,8 +297,8 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         next()
         assertEquals(listOf("microphone", "keyboard", "pick", "notice"), asked)
         assertEquals(listOf("start:base-q5_1"), downloads.actions)
-        downloads.status.value = DownloadStatus(modelId = "base-q5_1")
-        models.download.value = DownloadState(modelId = "base-q5_1", done = 30_000_000u, total = 60_000_000u)
+        downloads.status.value = DownloadStatus(mapOf("base-q5_1" to Attempt.Running))
+        models.download.value = mapOf("base-q5_1" to DownloadState(modelId = "base-q5_1", done = 30_000_000u, total = 60_000_000u))
         compose.waitForIdle()
         compose.onNodeWithText("Speech model: Downloading 50%").assertIsDisplayed()
         checkLayout()
@@ -345,12 +347,39 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
         assertEquals("tinyasr-hi", models.selectedModel.value)
     }
 
+    @Test fun selectAnotherPackWhileThreeDownloadAndOneWaits() {
+        models.selectedModel.value = "base-q5_1"
+        val running = listOf("tinyasr-en", "tinyasr-fr", "tinyasr-es")
+        models.models.value = listOf(
+            model(ModelStatus.READY),
+            pack("tinyasr-hi", "TinyASR Hindi", ModelStatus.READY),
+            pack("tinyasr-en", "TinyASR English"),
+            pack("tinyasr-fr", "TinyASR French"),
+            pack("tinyasr-es", "TinyASR Spanish"),
+            pack("tinyasr-it", "TinyASR Italian"),
+        )
+        models.download.value = running.mapIndexed { index, id ->
+            id to DownloadState(id, (index + 1).toULong() * 1_000_000uL, 33_500_000u)
+        }.toMap() + ("tinyasr-it" to DownloadState("tinyasr-it", queued = true))
+        downloads.status.value = DownloadStatus(models.download.value.keys.associateWith { Attempt.Running })
+        val settingsPage = SettingsViewModel(settings)
+        show { ModelsScreen(modelsPage, settingsPage, actions.beforeDownload) { } }
+        compose.onNodeWithTag("models.packs").performScrollTo().performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithContentDescription("Use TinyASR Hindi").performClick()
+        compose.waitForIdle()
+        assertEquals("tinyasr-hi", models.selectedModel.value)
+        val list = compose.onAllNodes(hasScrollToIndexAction()).onLast()
+        for (mb in 1..3) list.performScrollToNode(hasText("Downloading $mb MB of 34 MB"))
+        list.performScrollToNode(hasText("Queued"))
+    }
+
     @Test fun aPackThatDownloadsShowsOnThePageAndAModelThatIsTooLargeSaysWhatItNeeds() {
         models.models.value = listOf(pack("tinyasr-en", "TinyASR English", ModelStatus.READY), pack("tinyasr-fr", "TinyASR French"))
         models.selectedModel.value = "tinyasr-en"
         models.tooLarge.value = listOf(LargeModel("unified", "Nemotron Unified", ModelKind.SPEECH, 1_300_000_000u, "Runs on this computer", 8u.toUByte()))
-        models.download.value = DownloadState("tinyasr-fr", 12_000_000u, 33_500_000u)
-        downloads.status.value = DownloadStatus("tinyasr-fr")
+        models.download.value = mapOf("tinyasr-fr" to DownloadState("tinyasr-fr", 12_000_000u, 33_500_000u))
+        downloads.status.value = DownloadStatus(mapOf("tinyasr-fr" to Attempt.Running))
         val settingsPage = SettingsViewModel(settings)
         show { ModelsScreen(modelsPage, settingsPage, actions.beforeDownload) { } }
         compose.onNodeWithText("French: Downloading 12 MB of 34 MB").assertExists()
@@ -362,7 +391,7 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
 
     @Test fun aFailedModelDownloadSaysWhyAndEveryStepCanWait() {
         models.models.value = listOf(model(ModelStatus.MISSING))
-        downloads.status.value = DownloadStatus(failure = DownloadFailure("base-q5_1", "detail=MODEL_NO_SPACE: There is not enough free space for this download."))
+        downloads.status.value = DownloadStatus().failed(DownloadFailure("base-q5_1", "detail=MODEL_NO_SPACE: There is not enough free space for this download."))
         show { WelcomeScreen(onboarding, modelsPage, actions) { asked += "done" } }
         repeat(2) {
             compose.onNodeWithText("Skip").performClick()
@@ -418,7 +447,7 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
 
     @Test fun aRefusedTokenOpensTheStepsAgainWithTheReason() {
         token.value = "hf_old"
-        downloads.status.value = DownloadStatus(failure = DownloadFailure(neutts.id, "detail=MODEL_ACCESS_NEEDED: Hugging Face did not accept the token."))
+        downloads.status.value = DownloadStatus().failed(DownloadFailure(neutts.id, "detail=MODEL_ACCESS_NEEDED: Hugging Face did not accept the token."))
         voicePage()
         compose.onNodeWithText("Hugging Face did not accept the token.").assertIsDisplayed()
         compose.onNodeWithText("Download with the Saved Token").performScrollTo().performClick()
@@ -428,18 +457,18 @@ class ScreensTest(private val room: String, private val qualifiers: String, priv
     }
 
     @Test fun aVoiceDownloadSaysHowFarItIsAndThatItGoesOn() {
-        downloads.status.value = DownloadStatus(modelId = phonon.id)
-        models.download.value = DownloadState(phonon.id, 40_000_000u, 72_000_000u)
+        downloads.status.value = DownloadStatus(mapOf(phonon.id to Attempt.Running))
+        models.download.value = mapOf(phonon.id to DownloadState(phonon.id, 40_000_000u, 72_000_000u))
         voicePage()
         compose.onNodeWithText("Downloading 40 MB of 72 MB").assertIsDisplayed()
         compose.onNodeWithText(DOWNLOAD_NOTE).assertIsDisplayed()
         checkLayout()
         picture("voice-download")
-        models.download.value = DownloadState(phonon.id, 72_000_000u, 72_000_000u, verifying = true)
+        models.download.value = mapOf(phonon.id to DownloadState(phonon.id, 72_000_000u, 72_000_000u, verifying = true))
         compose.waitForIdle()
         compose.onNodeWithText(CHECKING_FILE).assertIsDisplayed()
         downloads.status.value = DownloadStatus()
-        models.download.value = DownloadState()
+        models.download.value = emptyMap()
         compose.waitForIdle()
         compose.onNodeWithText(DOWNLOAD_NOTE).assertDoesNotExist()
     }

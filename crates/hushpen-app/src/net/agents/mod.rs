@@ -16,6 +16,7 @@ use futures::channel::mpsc::UnboundedSender;
 use hushpen_core::audio_http::{Head, multipart, read_head};
 use serde_json::{Map, Value, json};
 use std::{
+    borrow::Cow,
     fs,
     io::{self, BufReader, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
@@ -33,18 +34,23 @@ const BUSY: &str = "Hushpen is busy. Try again after dictation.";
 const MAX_AUDIO: usize = 25 * 1024 * 1024;
 const MAX_TEXT: usize = 16 * 1024;
 const PARTS: [&str; 5] = ["transcribe", "speak", "clean", "ask", "history"];
-type Error = (u16, &'static str);
+type Error = (u16, Cow<'static, str>);
 type Answer = Result<Vec<u8>, Error>;
-const BAD: Error = (400, "Invalid request. Check the input and model name.");
-const UNAVAILABLE: Error = (503, "The selected local model is unavailable.");
-const CANCEL: Error = (503, "The request was cancelled.");
-const TOO_BIG: Error = (413, "The request is too large.");
-const WAIT: Error = (429, BUSY);
+const BAD: Error = error(400, "Invalid request. Check the input and model name.");
+const UNAVAILABLE: Error = error(503, "The selected local model is unavailable.");
+const CANCEL: Error = error(503, "The request was cancelled.");
+const TOO_BIG: Error = error(413, "The request is too large.");
+const WAIT: Error = error(429, BUSY);
+const fn error(code: u16, text: &'static str) -> Error {
+    (code, Cow::Borrowed(text))
+}
 type Sender = UnboundedSender<Work>;
 
-use hushpen_store::agent_log;
 pub use hushpen_store::agent_log::Recent;
+use hushpen_store::{agent_log, data_dir::DataDir};
 static LOG_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// Where the installed models are.
+static DATA: Mutex<Option<DataDir>> = Mutex::new(None);
 use hushpen_store::time::now_unix_ms as now;
 #[derive(Clone)]
 struct Access {
@@ -60,7 +66,23 @@ struct Server {
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
     enabled: Vec<&'static str>,
-    active: Option<Arc<CancelToken>>,
+    active: Option<Active>,
+}
+/// The request that runs now.
+#[derive(Clone, Default)]
+struct Active {
+    token: Arc<CancelToken>,
+    /// It had to stop because the user started to dictate.
+    dictating: Arc<AtomicBool>,
+}
+impl Active {
+    fn stopped(&self) -> Error {
+        if self.dictating.load(Ordering::Acquire) {
+            WAIT
+        } else {
+            CANCEL
+        }
+    }
 }
 static SERVER: Mutex<Result<Server, String>> = Mutex::new(Err(String::new()));
 static REFUSED: AtomicUsize = AtomicUsize::new(0);
@@ -84,13 +106,16 @@ impl Limits {
         let (last, delay) = match part {
             "history" => (&mut self.last_search, 2),
             "ask" if self.unanswered >= 3 => {
-                return Err((403, "Turn Ask off and on again to allow more questions."));
+                return Err(error(
+                    403,
+                    "Turn Ask off and on again to allow more questions.",
+                ));
             }
             "ask" => (&mut self.last_ask, 15),
             _ => return Ok(()),
         };
         if last.is_some_and(|t| now.duration_since(t) < Duration::from_secs(delay)) {
-            return Err((429, "Wait before trying again."));
+            return Err(error(429, "Wait before trying again."));
         }
         *last = Some(now);
         if part == "ask" {
@@ -197,8 +222,15 @@ impl Server {
     }
     fn cancel(&mut self) {
         if let Some(job) = self.active.take() {
-            job.cancel()
+            job.token.cancel()
         }
+    }
+    /// The user's own dictation goes first. The caller hears "busy", so it tries again.
+    fn make_way(&mut self) {
+        if let Some(job) = &self.active {
+            job.dictating.store(true, Ordering::Release)
+        }
+        self.cancel()
     }
     fn start(file: PathBuf, tx: Sender) -> Result<Self, String> {
         let saved = Access::read(&file);
@@ -329,13 +361,13 @@ fn authorize(h: &Head, access: &Access) -> Result<&'static str, Error> {
         || h.header("origin").is_some()
         || h.header("sec-fetch-site").is_some()
     {
-        return Err((403, "Only local non-browser clients are allowed."));
+        return Err(error(403, "Only local non-browser clients are allowed."));
     }
     if h.header("authorization")
         .and_then(|a| a.strip_prefix("Bearer "))
         != Some(access.key.as_str())
     {
-        return Err((401, "A valid Hushpen key is required."));
+        return Err(error(401, "A valid Hushpen key is required."));
     }
     if h.header("transfer-encoding").is_some() {
         return Err(BAD);
@@ -351,7 +383,7 @@ fn route(h: &Head) -> Result<&'static str, Error> {
         ("POST", "/v1/clean") => Ok("clean"),
         ("POST", "/v1/ask") => Ok("ask"),
         ("POST", "/v1/history") => Ok("history"),
-        _ => Err((404, "Unknown Hushpen route.")),
+        _ => Err(error(404, "Unknown Hushpen route.")),
     }
 }
 struct Timed<'a> {
@@ -401,12 +433,7 @@ fn serve(socket: &mut TcpStream, tx: &Sender, closed: &AtomicBool) -> Answer {
         .as_ref()
         .and_then(|h| h.header("user-agent"))
         .and_then(|s| s.split('/').next())
-        .filter(|s| {
-            !s.is_empty()
-                && s.len() <= 40
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b" _-".contains(&b))
-        })
+        .filter(|s| is_agent_name(s))
         .unwrap_or("Unknown")
         .to_owned();
     let row = Recent {
@@ -422,6 +449,55 @@ fn serve(socket: &mut TcpStream, tx: &Sender, closed: &AtomicBool) -> Answer {
     }
     result
 }
+/// What a caller may call itself in the list of requests.
+fn is_agent_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.len() <= 40
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b" _-".contains(&b))
+}
+/// The model names a part takes: its own, the one that tools made for OpenAI send, and each
+/// installed model. All mean the model that the user chose in Settings, so no caller can swap it.
+fn model_names(part: &str) -> Vec<Cow<'static, str>> {
+    use hushpen_core::catalog::{ModelEntry, embedded};
+    let catalog = embedded();
+    let (alias, entries): (&[&str], Vec<&ModelEntry>) = match part {
+        "transcribe" => (
+            &["transcribe", "whisper-1"],
+            catalog.whisper.iter().collect(),
+        ),
+        "speak" => (
+            &["speak", "tts-1", "tts-1-hd"],
+            catalog.voice.iter().collect(),
+        ),
+        "clean" => (&["clean"], catalog.offered_llm()),
+        _ => return vec![],
+    };
+    let mut names: Vec<_> = alias.iter().map(|name| Cow::Borrowed(*name)).collect();
+    if let Some(data) = lock(&DATA).as_ref() {
+        names.extend(
+            entries
+                .into_iter()
+                .filter(|entry| crate::models::files::ready(data, entry))
+                .map(|entry| Cow::Borrowed(entry.id.as_str())),
+        );
+    }
+    names
+}
+fn check_model(name: Option<&str>, names: &[Cow<'static, str>]) -> Result<(), Error> {
+    match name {
+        Some(name) if name != "default" && !names.iter().any(|known| known == name) => Err((
+            400,
+            format!(
+                "Unknown model. These names work: default, {}.",
+                names.join(", ")
+            )
+            .into(),
+        )),
+        _ => Ok(()),
+    }
+}
 fn process(
     head: &Head,
     part: &'static str,
@@ -436,7 +512,7 @@ fn process(
             return Err(CANCEL);
         }
         if !matches!(part, "health" | "models") && !s.enabled.contains(&part) {
-            return Err((403, "This part is disabled in Hushpen Agents."));
+            return Err(error(403, "This part is disabled in Hushpen Agents."));
         }
         Ok(())
     };
@@ -449,7 +525,7 @@ fn process(
         }
         if part == "models" {
             return json_answer(
-                json!({"object":"list","data":s.enabled.iter().filter(|p|matches!(**p,"transcribe"|"speak"|"clean")).map(|p|json!({"object":"model","id":p,"created":0,"owned_by":"hushpen"})).collect::<Vec<_>>()}),
+                json!({"object":"list","data":s.enabled.iter().flat_map(|part|model_names(part)).map(|id|json!({"object":"model","id":id,"created":0,"owned_by":"hushpen"})).collect::<Vec<_>>()}),
             );
         }
         if s.active.is_some() {
@@ -471,8 +547,14 @@ fn process(
     }
     let mut body = vec![0; size];
     input.read_exact(&mut body).map_err(|_| BAD)?;
-    let request = parse(part, head.header("content-type").unwrap_or(""), &body)?;
-    let token = Arc::new(CancelToken::default());
+    let request = parse(
+        part,
+        head.header("content-type").unwrap_or(""),
+        &body,
+        &model_names(part),
+    )?;
+    let active = Active::default();
+    let token = active.token.clone();
     {
         let mut guard = lock(&SERVER);
         let s = guard.as_mut().map_err(|_| CANCEL)?;
@@ -484,7 +566,7 @@ fn process(
         if part == "ask" {
             s.save_ask_pause();
         }
-        s.active = Some(token.clone());
+        s.active = Some(active.clone());
     }
     let (reply, rx) = mpsc::channel();
     let _ = tx.unbounded_send(Work {
@@ -495,7 +577,9 @@ fn process(
     let result = wait_for_reply(&rx, peer, &token, Duration::from_secs(310));
     let mut guard = lock(&SERVER);
     if let Ok(s) = guard.as_mut()
-        && s.active.as_ref().is_some_and(|a| Arc::ptr_eq(a, &token))
+        && s.active
+            .as_ref()
+            .is_some_and(|a| Arc::ptr_eq(&a.token, &token))
     {
         s.active = None;
         if part == "ask" && result.is_ok() {
@@ -504,7 +588,7 @@ fn process(
         }
     }
     if token.is_cancelled() {
-        return Err(CANCEL);
+        return Err(active.stopped());
     }
     if result == Err(CANCEL) {
         token.cancel();
@@ -562,7 +646,12 @@ enum Request {
     Clean(String),
     History(Option<String>),
 }
-fn parse(part: &str, kind: &str, body: &[u8]) -> Result<Request, Error> {
+fn parse(
+    part: &str,
+    kind: &str,
+    body: &[u8],
+    models: &[Cow<'static, str>],
+) -> Result<Request, Error> {
     if part == "transcribe" {
         let u = multipart(kind, body).ok_or(BAD)?;
         if u.file.is_empty()
@@ -570,16 +659,18 @@ fn parse(part: &str, kind: &str, body: &[u8]) -> Result<Request, Error> {
                 s.len() > 32 || !s.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')
             })
             || u.file_name.contains(['/', '\\', ':'])
-            || u.fields
-                .keys()
-                .any(|k| !matches!(k.as_str(), "model" | "language" | "response_format"))
-            || u.fields
-                .get("model")
-                .is_some_and(|m| m != "default" && m != part)
+            // Tools made for OpenAI also send a prompt and a temperature. Both are only hints.
+            || u.fields.keys().any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "model" | "language" | "response_format" | "prompt" | "temperature"
+                )
+            })
             || u.fields.get("response_format").is_some_and(|f| f != "json")
         {
             return Err(BAD);
         }
+        check_model(u.fields.get("model").map(String::as_str), models)?;
         let ext = u.file_name.rsplit_once('.').map_or("wav", |(_, ext)| ext);
         if ext.len() > 8 || !ext.bytes().all(|c| c.is_ascii_alphanumeric()) {
             return Err(BAD);
@@ -603,11 +694,11 @@ fn parse(part: &str, kind: &str, body: &[u8]) -> Result<Request, Error> {
         ),
         "clean" => matches!(key.as_str(), "input" | "model"),
         _ => key == "input",
-    }) || obj
-        .get("model")
-        .is_some_and(|m| m != "default" && m != part)
-    {
+    }) {
         return Err(BAD);
+    }
+    if let Some(model) = obj.get("model") {
+        check_model(Some(model.as_str().ok_or(BAD)?), models)?;
     }
     if part == "history" && v["count"] == true {
         return Ok(Request::History(None));
@@ -621,7 +712,7 @@ fn parse(part: &str, kind: &str, body: &[u8]) -> Result<Request, Error> {
     }
     match part {
         "history" if input.trim().chars().count() < 3 => {
-            Err((400, "Enter at least three search characters."))
+            Err(error(400, "Enter at least three search characters."))
         }
         "history" => Ok(Request::History(Some(input.into()))),
         "clean" => Ok(Request::Clean(input.into())),

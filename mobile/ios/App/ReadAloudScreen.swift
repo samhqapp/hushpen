@@ -1,6 +1,7 @@
 import AVFoundation
 import Observation
 import OSLog
+import os
 import SwiftUI
 
 private let logger = Logger(subsystem: "com.mandalsuraj.hushpen", category: "ReadAloud")
@@ -29,9 +30,11 @@ final class ReadAloudModel {
     private(set) var hasToken = false
     /// The downloads that need a Hugging Face token now.
     var asking: TokenRequest?
-    private(set) var downloading: String?
-    @ObservationIgnored private var batch: UUID?
-    private(set) var download = DownloadState()
+    private(set) var downloads: [String: DownloadState] = [:]
+    private(set) var failures: [String: String] = [:]
+    @ObservationIgnored private var requests: [String: UUID] = [:]
+    @ObservationIgnored private var transfers: [String: VoiceProgress] = [:]
+    @ObservationIgnored private var choiceRevision = 0
     private(set) var speaking = false
     /// The voice that speaks, or spoke last.
     private(set) var speakingVoice = ""
@@ -101,88 +104,103 @@ final class ReadAloudModel {
     }
 
     func choose(_ id: String) async {
+        choiceRevision += 1
         keep(chosen: id)
         await refresh()
     }
 
-    /// Downloads one after the other, and stops at the first one that fails or is canceled.
+    /// Parts requested together keep their order. Independent taps run concurrently.
     func download(_ entries: [VoiceModel]) async {
-        guard let speaker, downloading == nil else { return }
+        guard let speaker else { return }
         let generation = speaker.downloadGeneration()
         await download(entries, transfer: { id, token, callback in
-            try await Task.detached {
+            try await phoneTransfer {
                 try speaker.downloadInBatch(generation: generation, id: id, accessToken: token, progress: callback)
-            }.value
+            }
         }, refresh: { await self.refresh() })
     }
 
     func download(_ entries: [VoiceModel], transfer: @MainActor (String, String?, VoiceProgress) async throws -> Bool,
                   refresh: @MainActor () async -> Void) async {
         let request = UUID()
-        batch = request
+        let revision = choiceRevision
         var background: BackgroundDownload?
         var finished = false
         defer {
-            batch = nil
-            downloading = nil
             background?.end(finished)
         }
         notice = ""
         // Read once: a phone that locks during the first download gives no token to the next.
         let saved = tokens.read()
         for (index, entry) in entries.enumerated() {
-            guard batch == request, !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return }
             let id = entry.id, rest = Array(entries[index...])
+            guard downloads[id] == nil else { return }
+            requests[id] = request
+            failures[id] = nil
+            defer {
+                requests[id] = nil
+                transfers[id] = nil
+                downloads[id] = nil
+            }
             let token = entry.gated ? saved : nil
             if entry.gated && token == nil {
                 hasToken = false
                 asking = TokenRequest(entries: rest, reason: "")
                 return
             }
-            downloading = id
             // A test with its own folder asks iOS for nothing.
             if background == nil, data == nil {
                 background = BackgroundDownload(name: entry.name) { [weak self] in
-                    self?.cancelDownload()
+                    self?.cancelRequest(request)
                     self?.notice = BackgroundDownload.stoppedNotice
                 }
             }
             let shown = background
-            download = DownloadState(background: shown?.accepted == true)
+            downloads[id] = DownloadState(background: shown?.accepted == true)
             let callback = VoiceProgress { [weak self] done, total, verifying in
                 Task { @MainActor in
-                    guard let self, self.batch == request, self.downloading == id else { return }
-                    self.download.verifying = verifying
+                    guard let self, self.requests[id] == request else { return }
+                    self.downloads[id]?.verifying = verifying
+                    self.downloads[id]?.queued = !verifying && total == 0
                     guard !verifying else { return }
-                    self.download.done = done
-                    self.download.total = total
-                    shown?.update(done, of: total)
+                    self.downloads[id]?.done = done
+                    self.downloads[id]?.total = total
+                    if total > 0 { shown?.update(done, of: total) }
                 }
             }
+            transfers[id] = callback
             var done = false
             do {
                 done = try await transfer(id, token, callback)
                 // Who downloads a model wants to hear it.
-                if batch == request, done, models.contains(where: { $0.id == id }) { keep(chosen: id) }
+                if requests[id] == request, done, revision == choiceRevision, current?.ready != true,
+                   models.contains(where: { $0.id == id }) { keep(chosen: id) }
             } catch {
-                guard batch == request else { await refresh(); return }
+                guard requests[id] == request else { await refresh(); return }
                 let problem = "\(error)"
                 if problem.contains("MODEL_ACCESS_NEEDED") {
                     asking = TokenRequest(entries: rest, reason: phoneError(error))
                 } else {
-                    fail(problem.contains("MODEL_NO_SPACE") ? "There is not enough free space for the voice model." : "The voice model could not be downloaded. Check the internet connection and try again.", error)
+                    let message = problem.contains("MODEL_NO_SPACE") ? phoneError(error) : "The voice model could not be downloaded. Check the internet connection and try again."
+                    failures[id] = message
+                    fail(message, error)
                 }
             }
             await refresh()
-            guard batch == request, done else { return }
+            guard requests[id] == request, done else { return }
         }
         finished = true
     }
 
-    func cancelDownload() {
-        guard batch != nil else { return }
-        batch = nil
-        speaker?.cancelDownload()
+    private func cancelRequest(_ request: UUID) {
+        if let id = requests.first(where: { $0.value == request })?.key { cancelDownload(id) }
+    }
+
+    func cancelDownload(_ id: String) {
+        requests[id] = nil
+        transfers[id]?.stop()
+        speaker?.stopDownload(id: id)
     }
 
     /// Keeps a new token, or goes on with the saved one when `token` is empty.
@@ -391,9 +409,13 @@ extension SystemVoice {
 }
 
 final class VoiceProgress: DownloadProgress, Sendable {
+    private let stopped = OSAllocatedUnfairLock(initialState: false)
+    func stop() { stopped.withLock { $0 = true } }
+    func cancelled() -> Bool { stopped.withLock { $0 } }
     private let changed: @Sendable (UInt64, UInt64, Bool) -> Void
     init(changed: @escaping @Sendable (UInt64, UInt64, Bool) -> Void) { self.changed = changed }
     func bytes(done: UInt64, total: UInt64) { changed(done, total, false) }
+    func queued() { changed(0, 0, false) }
     func verifying() { changed(0, 0, true) }
 }
 
@@ -574,7 +596,7 @@ struct ReadAloudScreen: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Read Aloud")
         .navigationBarTitleDisplayMode(.large)
-        .toolbarVisibility(.hidden, for: .tabBar)
+        .hidesTabBar()
         .asksForToken(model)
         .alert("Rename this voice", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { voice in
             TextField("Name", text: $newName)
@@ -739,8 +761,8 @@ struct ReadAloudScreen: View {
             } label: { Label("Play", systemImage: "play.fill").foregroundStyle(hasText ? Color.accentColor : Color.secondary) }
                 .disabled(!hasText)
                 .accessibilityIdentifier("readAloud.play")
-        } else if model.downloading != nil {
-            Button("Cancel Download") { model.cancelDownload() }
+        } else if let id = model.current?.id, model.downloads[id] != nil {
+            Button("Cancel Download") { model.cancelDownload(id) }
         } else if let entry = model.current {
             Button { Task { await model.download([entry]) } } label: {
                 Label("Download \(entry.name) (\(sizeLabel(entry.bytes)))", systemImage: "arrow.down.circle")
@@ -777,20 +799,21 @@ struct VoiceModelRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.name).lineLimit(1)
                 if let purpose { Text(purpose).font(.subheadline).foregroundStyle(.secondary) }
-                if model.downloading == entry.id {
-                    DownloadLines(download: model.download)
+                if let state = model.downloads[entry.id] {
+                    DownloadLines(download: state)
+                } else if let failure = model.failures[entry.id] {
+                    Text(failure).font(.footnote).foregroundStyle(.red)
                 } else {
                     Text(sizeLabel(entry.bytes)).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 8)
-            if model.downloading == entry.id {
-                CancelDownloadButton(download: model.download) { model.cancelDownload() }
+            if let state = model.downloads[entry.id] {
+                CancelDownloadButton(download: state) { model.cancelDownload(entry.id) }
             } else if entry.ready {
                 ReadyMark(label: "Downloaded")
             } else {
                 GlyphButton(symbol: "arrow.down.circle", label: "Download \(entry.name)") { Task { await model.download([entry]) } }
-                    .disabled(model.downloading != nil)
                     .padding(.trailing, -8)
             }
         }

@@ -32,11 +32,11 @@ struct StorageScreen: View {
             Section("Models") {
                 ForEach(stored, id: \.id) { model in
                     row(model.name, detail: model.id == models.selectedModel || model.id == models.selectedCleanupModel ? "In use" : nil, bytes: model.bytes, .model(model.id))
-                        .disabled(models.busy || models.downloading != nil)
+                        .disabled(models.busy || models.downloads[model.id] != nil)
                 }
                 ForEach(models.retired, id: \.id) { model in
                     row(model.name, detail: "No longer used", bytes: model.bytes, .retired(model.id))
-                        .disabled(models.busy || models.downloading != nil)
+                        .disabled(models.busy || models.downloads[model.id] != nil)
                 }
                 if notes.speakersReady { row("Speaker labels", detail: "No longer used", bytes: SpeakerModel.bytes, .speakers).disabled(notes.working != nil) }
                 if stored.isEmpty && models.retired.isEmpty && !notes.speakersReady { Text("No models are downloaded.").foregroundStyle(.secondary) }
@@ -48,7 +48,7 @@ struct StorageScreen: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Storage")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarVisibility(.hidden, for: .tabBar)
+        .hidesTabBar()
         .task {
             await models.refresh()
             recordings = await notes.audioBytes()

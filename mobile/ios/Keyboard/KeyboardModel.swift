@@ -82,6 +82,7 @@ final class KeyboardModel {
         }
     }
     var gifsAllowed = false
+    let clipboard = Clipboard()
     var canUndoEdit = false
     var canRedoEdit = false
     /// The field has selected text, so Clean up and Edit by voice show.
