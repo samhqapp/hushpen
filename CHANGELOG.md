@@ -35,8 +35,7 @@
   open a GitHub issue with it filled in. Hushpen never sends it by itself.
 - **Choose what moves while you speak to the phone keyboard.** Voice Picture in the
   keyboard settings has five, each with a small moving preview.
-- **Download up to three models at the same time on phones and tablets.** You can
-  dictate while they load.
+- **Download up to three models at once on phones and tablets,** and dictate meanwhile.
 
 ### Faster
 
@@ -48,8 +47,7 @@
 - **An add-on for long recordings with Parakeet v3.** Get it in Models on a Mac with
   Apple silicon, 24 GB of memory and macOS 14 or later. It is 446 MB. A 30 minute
   recording took 4.0 seconds instead of 11.1 in our test.
-- **Cohere Transcribe 2 Nano is faster on Macs with an M3, M4 or M5 chip**
-  running macOS 26 or later.
+- **Cohere Transcribe 2 Nano is faster** on an M3, M4 or M5 Mac with macOS 26 or later.
 <!-- 2.9.0 wait #368 Mac speed (pull requests 471, 475, 478, 480, 489, 496): short recordings on Mac -->
 - **Whisper Base finishes short dictations faster on Android.** On our tablet, five
   seconds of speech took 2.5 seconds, down from 4.8, with the same words.
@@ -62,17 +60,14 @@
   M4 Pro, 40 seconds after a dictation, Whisper Base holds 102 MB instead of 146, Small
   230 instead of 331, and Parakeet 110M 214 instead of 245. While Nemotron opens, the
   peak is 850 MB instead of 1,860.
-- **Less memory for long work.** This helps long dictations on Linux, long readings at a
-  different speed, and Read Aloud after it finishes on ARM devices.
-- **Home starts with your numbers and the full year.** Your newest dictation is the first
-  row of the list below.
+- **Less memory** for long dictations on Linux, long readings, and after Read Aloud on ARM.
+- **Home starts with your numbers and the full year.** Your newest dictation is below.
 - **History shows the list and the text side by side,** with the time of every step.
 - **Models shows the two models in use on top.** A click on a column sorts the cleanup
   and voice models, and the TinyASR language packs have their own sheet with a search.
 - **The pill answers in the wave.** Working, done, undo and errors show in the same place
   as your voice. When the text is only copied, it says "Copied".
-- **Calmer motion.** Pages, sheets and the pill fade softly. Reduce Motion still turns
-  the movement off.
+- **Calmer motion.** Pages, sheets and the pill fade softly. Reduce Motion still works.
 - **Shorter help in Settings,** an example for each cleanup profile, and a small screen
   on which you click where the dictation bar goes.
 - **The microphone of your computer is called "Built-in"** in every list.
@@ -81,8 +76,7 @@
 - **The phone apps are easier to find your way in.** Settings starts with what you change
   often. All TinyASR languages are in one card, and models that need more memory than
   your phone has are gray and say so.
-- **The Android app looks closer to the iPhone app.** On tablets the tab bar is at the
-  bottom.
+- **The Android app looks closer to the iPhone app,** with the tab bar at the bottom.
 <!-- 2.9.0 wait #493
 - **Home on an upright tablet shows this week's numbers at once,** with the rings.
 -->
@@ -92,8 +86,7 @@
 
 ### Fixed
 
-- **The microphone turns off as soon as you press Escape.** It used to stay on for
-  four more seconds after you cancelled a dictation.
+- **The microphone turns off as soon as you press Escape,** not four seconds later.
 - **Parakeet 110M finishes dictation on the first try.** Hushpen could start the
   recording over after you stopped speaking, leaving you waiting for the text.
 - **On Linux without PulseAudio the microphone is on only while you dictate.** It used
