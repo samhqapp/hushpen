@@ -7002,6 +7002,7 @@ static int whisper_full_with_state_impl(
         }
     }
 
+    bool opening_features_ready = false;
     // auto-detect language if not specified
     if (params.language == nullptr || strlen(params.language) == 0 || strcmp(params.language, "auto") == 0 || params.detect_language) {
         std::vector<float> probs(whisper_lang_max_id() + 1, 0.0f);
@@ -7016,6 +7017,17 @@ static int whisper_full_with_state_impl(
             return -3;
         }
 
+#ifdef HUSHPEN_TURBO_PAIR
+        // Detection fills this state's cross-attention cache at offset zero.
+        // Only reuse it for Turbo with the same audio context on this call.
+        const auto & hp = ctx->model.hparams;
+        opening_features_ready = hp.n_audio_layer == 32 && hp.n_text_layer == 4 &&
+                state->exp_n_audio_ctx == params.audio_ctx && ctx->params.use_gpu;
+#elif defined(__ANDROID__)
+        // Detection encodes the same input at offset zero in this state.
+        opening_features_ready = ctx->model.type == MODEL_BASE &&
+                state->exp_n_audio_ctx == params.audio_ctx;
+#endif
         auto lang_id = whisper_lang_auto_detect_with_state(ctx, state, 0, params.n_threads, probs.data());
         if (lang_id < 0) {
             WHISPER_LOG_ERROR("%s: failed to auto-detect language\n", __func__);
@@ -7233,10 +7245,15 @@ static int whisper_full_with_state_impl(
         }
 
         // encode audio features starting at offset seek
-        if (!whisper_encode_internal(*ctx, *state, seek, params.n_threads, params.abort_callback, params.abort_callback_user_data)) {
+        if (opening_features_ready && seek == 0) {
+            if (params.abort_callback && params.abort_callback(params.abort_callback_user_data)) {
+                return -6;
+            }
+        } else if (!whisper_encode_internal(*ctx, *state, seek, params.n_threads, params.abort_callback, params.abort_callback_user_data)) {
             WHISPER_LOG_ERROR("%s: failed to encode\n", __func__);
             return -6;
         }
+        opening_features_ready = false;
 
         // if there is a very short audio segment left to process, we remove any past prompt since it tends
         // to confuse the decoder and often make it repeat or hallucinate stuff

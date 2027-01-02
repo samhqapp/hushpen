@@ -83,6 +83,9 @@ pub(super) fn text_language(
 impl Controller {
     /// Whether the settings ask for AI cleanup. The cleaner source picks the provider.
     pub(super) fn ai_wanted(&self) -> bool {
+        if self.agent_listening() {
+            return false;
+        }
         self.storage
             .settings
             .get(AI_ENABLED_SETTING)
@@ -159,6 +162,11 @@ impl Controller {
     /// The rule text, then the model's rewrite when AI cleanup is on. Every way the model step
     /// can fail leaves the rule text as the answer; the pipeline hears `Cleaned` either way.
     pub(super) fn clean(&mut self, session: u64, raw: String, queue: &mut VecDeque<AppEvent>) {
+        // An answer is data, never a snippet, note command or remote cleanup job.
+        if self.agent_session == Some(session) {
+            queue.push_back(AppEvent::Cleaned { session, text: raw });
+            return;
+        }
         let snippet = dictionary::is_snippet_command(&raw)
             .then(|| dictionary::snippet(&raw, &self.dictionary()))
             .flatten();
@@ -315,7 +323,7 @@ impl Controller {
     /// The rule cleanup, unless `cleanup.rules` is off, and then the dictionary replacements,
     /// which run either way. The settings and the dictionary are read each time, so a change
     /// takes effect on the next dictation.
-    pub(super) fn rule_cleanup(&self, raw: &str) -> String {
+    pub(crate) fn rule_cleanup(&self, raw: &str) -> String {
         self.rules()(raw)
     }
 
@@ -480,7 +488,13 @@ impl Controller {
         self.warned = false;
         // Nemotron types its stable words, the others each finished part (D-43, D-62).
         let whole = self.models.read(cx).effective() != SPEECH_UNIFIED;
-        let draft = self.begin_draft(whole);
+        let draft = if self.agent_start {
+            self.agent_session = Some(session);
+            self.agent_answer = None;
+            None
+        } else {
+            self.begin_draft(whole)
+        };
         self.runs.insert(session, super::runs::Run::default());
         self.run_of(session).note.asked = std::mem::take(&mut self.note_next);
         match self.mic.update(cx, |mic, cx| {
@@ -523,7 +537,11 @@ impl Controller {
             .as_ref()
             .filter(|_| models.usable().is_some())
             .cloned();
-        let settings = self.storage.settings.remote();
+        let settings = if self.agent_session == Some(session) {
+            Default::default()
+        } else {
+            self.storage.settings.remote()
+        };
         let route = settings.route(ModelKind::Speech);
         // HTTP takes a finished WAV. Starting a live job here would upload the same
         // recording again on a failed request when the batch fallback runs below.
@@ -617,8 +635,8 @@ impl Controller {
         });
     }
 
-    /// Ends the recording of `session`. The microphone is free at once for the next start; the
-    /// old WAV is finished on a worker thread, by the transcription when one follows.
+    /// Ends the recording of `session`. A worker thread lets the microphone go and finishes the
+    /// WAV at once: the transcription, which needs the file, can wait for an older dictation.
     pub(super) fn stop_capture(
         &mut self,
         session: u64,
@@ -633,6 +651,7 @@ impl Controller {
         let detached = self.mic.update(cx, |mic, cx| mic.detach(keep, cx));
         let command = self.machine.session() == session && self.machine.mode() == Mode::Command;
         let selection = self.selection.take();
+        let detached = detached.map(|detached| detached.close(&self.spawn));
         let run = self.run_of(session);
         run.stop_writer();
         if !keep {
@@ -641,14 +660,6 @@ impl Controller {
             run.draft = None;
             run.wav = None;
             run.ended = true;
-            if let Some(detached) = detached {
-                let spawned = (self.spawn)(Box::new(move || {
-                    let _ = detached.finish();
-                }));
-                if let Err(error) = spawned {
-                    log::warn!("could not finish a discarded recording: {error}");
-                }
-            }
             return;
         }
         run.command = command;
@@ -667,12 +678,14 @@ impl Controller {
     }
 
     /// Ends the recording of a session cancelled while it listened, and keeps its audio for
-    /// Recover. A recording that cannot be finished leaves nothing to recover.
+    /// Recover. The microphone goes off now, not when the time for Recover is over. A recording
+    /// that cannot be finished leaves nothing to recover.
     pub(super) fn hold_capture(&mut self, session: u64, cx: &mut Context<Self>) {
         if let Some(audio) = &self.dictation_audio {
             audio(None, None, false);
         }
         let detached = self.mic.update(cx, |mic, cx| mic.detach(true, cx));
+        let detached = detached.map(|detached| detached.close(&self.spawn));
         self.selection = None;
         let run = self.run_of(session);
         run.cancel_live();
@@ -706,6 +719,9 @@ impl Controller {
     /// audio still here.
     fn recover_session(&self) -> Option<u64> {
         let session = self.machine.recoverable((self.clock)())?;
+        if self.agent_session == Some(session) {
+            return None;
+        }
         let run = self.runs.get(&session)?;
         (run.stopping.is_some() || run.wav.is_some()).then_some(session)
     }
@@ -759,7 +775,10 @@ impl Controller {
             prompt,
         };
         let engine = Arc::clone(&self.engine.run);
-        let routing = crate::remote_jobs::Routing::from_storage(&self.storage);
+        let mut routing = crate::remote_jobs::Routing::from_storage(&self.storage);
+        if self.agent_session == Some(session) {
+            routing.settings = Default::default();
+        }
         let values = self.storage.settings.values();
         let cpus = std::thread::available_parallelism().map_or(2, usize::from);
         let load = crate::engine_host::wanted_load(
@@ -894,9 +913,18 @@ impl Controller {
             run.pending.duration_ms = ms;
         }
         let command = run.command;
-        if self.gate == KeyGate::Practice {
-            // A practice run is not the user's dictation: no row, and no audio kept.
+        if self.agent_session == Some(session) {
+            // Agent answers leave no history row or recording.
             if let Some(wav) = self.run_of(session).wav.take() {
+                let _ = std::fs::remove_file(wav);
+            }
+        } else if self.gate == KeyGate::Practice {
+            let words = text.as_deref().is_some_and(|text| !text.trim().is_empty());
+            if status == RowStatus::Done && words {
+                // The words went to the setup window, so there is no paste to undo or learn from.
+                self.record_history(session, status, &text, code, cx);
+            } else if let Some(wav) = self.run_of(session).wav.take() {
+                // A try with no words is not worth a row, nor its audio.
                 let _ = std::fs::remove_file(wav);
             }
         } else {

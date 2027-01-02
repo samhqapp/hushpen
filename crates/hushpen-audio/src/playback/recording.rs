@@ -102,14 +102,14 @@ impl Player {
                         }
                     };
                     if seek {
-                        track.samples.clear();
+                        Arc::make_mut(&mut track.samples).clear();
                         track.window.as_mut().unwrap().start = start;
                     } else {
                         let discard = position - track.window.as_ref().unwrap().start;
-                        track.samples.drain(..discard);
+                        Arc::make_mut(&mut track.samples).drain(..discard);
                         track.window.as_mut().unwrap().start = position;
                     }
-                    track.samples.extend_from_slice(&next);
+                    Arc::make_mut(&mut track.samples).extend_from_slice(&next);
                     let window = track.window.as_mut().unwrap();
                     if eof {
                         window.length = start + next.len();

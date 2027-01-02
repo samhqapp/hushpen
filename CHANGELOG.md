@@ -7,14 +7,37 @@
 - **All TinyASR languages in one card on phones and tablets.** In Models, tap
   "More language packs" under TinyASR. A sheet lists every pack with its
   languages and its size, and there you download, use, or delete one.
+- **Download up to three models at the same time on phones and tablets.** Each one
+  shows its own progress and can be stopped alone. You can dictate while they load.
 - **Models shows what your phone is too small for.** Those models are gray, at the
   end of the list, and say how much memory they need.
+- **Talk back, a page that reads to you.** It is in the sidebar, under History. Write
+  or paste a text, or open a file, and press Play. The sentence you hear is marked,
+  a click on another one reads from there, and a pause keeps the place. Skip 10
+  seconds, move the time line, or save the sound as a file. The voices are beside the
+  text, and each one has a button to hear it first.
+- **Go on where you stopped.** An empty Talk back lists the last texts it read and how
+  much is left of each. One click goes on from there. They stay in History too.
+- **Drop a file anywhere in the window.** A line says what will happen: audio and
+  video become text, and text and Markdown files open in Talk back. Several files go
+  one after the other.
+- **Videos become text too.** Hushpen reads the sound of MP4, MOV, MKV and WebM files
+  and never changes the video. Opus sound, which many WebM files have, does not work
+  yet.
+- **Agents, for the AI tools on this computer.** Turn it on in Settings and a tool such
+  as Claude Code, Codex or Cursor can turn speech into text, read text aloud and clean
+  up text with Hushpen. The Agents page has the address and the key, a switch and a
+  test for each part, a button that installs the skill, and the requests of the last 7
+  days. Asking you by voice and looking in your history stay off until you allow them.
 - **Choose what moves while you speak to the phone keyboard.** Voice Picture in
   the keyboard settings has Liquid, From the Top, Through the Middle, Thick Pulse
   and Running Bars, each with a small moving preview.
 
 ### Improved
 
+- Android tabs open more smoothly. On a Galaxy Tab S9 FE, the longest pause on first opening fell from **305 to 113 ms** in Settings, **109 to 55 ms** in History and **166 to 63 ms** in Stats.
+- Long dictations on Linux and long readings at a different speed use less memory.
+- Read Aloud gives back more memory after it finishes speaking on ARM devices.
 - **Settings on phones and tablets start with what you change often.** Language,
   Models, the keyboard, dictation, and Read Aloud come first. Cleanup, a finished
   setup, and About are further down, and Advanced is last.
@@ -31,8 +54,17 @@
 - **The buttons over the phone keyboard have no shape behind them.** On iPhone,
   Paste now looks like the other icons. On Android, Undo, Cancel, Retry, and the
   buttons at the top of a panel do too.
-- **"Open all settings" is always in sight in the settings of the phone
-  keyboard.** It is the last row, under the list, and opens Settings in the app.
+- **"Open all settings" is the last row in the settings of the phone keyboard.**
+  It scrolls with the list and opens Settings in the app.
+- **Paste on the iPhone keyboard is a plain icon without a shape behind it,** and
+  it is gray only when there is no text to paste. iOS asks before it pastes, until
+  you set Paste from Other Apps to Allow in Settings > Apps > Hushpen.
+- **The tab bar comes back together with the page on iPhone.** When you swipe or tap
+  back from Models, Storage, Read Aloud, or a dictation, the bar fades in on the way
+  and no longer appears after the page has stopped.
+- **More times for "Keep microphone ready" on iPhone.** Choose Off, 5, 10, 15, 30,
+  or 45 minutes, or 1 hour, in the app or in the settings of the keyboard. The text
+  is shorter, and the full explanation is behind the info button.
 - **A long name stays on one line in the settings of the phone keyboard.** What
   you chose for Spelling or Language and for Cleanup Preset takes the free room of
   its row, and ends in three dots when it is still too long.
@@ -47,6 +79,10 @@
   gray page, dark cards in Dark, more room in each row, and one color behind the
   title with no line under it. The app icon and the version are at the top of the
   sidebar.
+- **A calmer sidebar.** Settings is at the bottom, and the line that said "Ready to
+  dictate" is gone.
+- **Home no longer repeats your newest dictation on top.** It is the first row of
+  your last dictations.
 - **The pill answers in the wave.** Working, done, undo and errors now show in the
   same place as your voice, and one state fades into the next. When the text is
   only copied, the pill says "Copied" beside the green tick.
@@ -89,6 +125,8 @@
 
 ### Faster
 
+- **Base finishes short dictations faster on Android.** On our tablet, five
+  seconds of speech took 2.5 seconds to transcribe, down from 4.8, with the same words.
 - **Scrolling takes less work in the phone apps.** The soft fade at the edges
   no longer redraws the whole page, and a download no longer redraws every model.
 - **Cohere Transcribe 2 Nano is faster on Macs with an M3, M4 or M5 chip**
@@ -113,6 +151,17 @@
 
 ### Fixed
 
+- **The microphone turns off as soon as you press Escape.** It used to stay on for
+  four more seconds after you cancelled a dictation.
+- **Parakeet 110M finishes dictation on the first try.** On phones, Windows,
+  Linux and Macs, Hushpen could start the recording over after you stopped
+  speaking, leaving you waiting for the text.
+- **What you say in the practice step of the first steps is kept.** It is in your
+  last dictations and in History, as your history setting says. Before, Home
+  showed it once and it was in neither list.
+- **The app icon is sharp in the sidebar and in About.** Its thin lines were broken
+  and its corners looked square, because one large picture was shrunk for every
+  size. Each size now has its own picture.
 - **Cleanup on your phone still works after an update when you only have
   S1-mini.** The app could keep a model as its choice that was never downloaded.
 - **Cleanup keeps a name beside the same word at the start of a sentence,** as in

@@ -57,9 +57,12 @@ android {
     }
     buildTypes {
         release {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "native_bindings.pro")
             if (signingPath.isPresent) signingConfig = signingConfigs.getByName("release")
         }
     }
+    sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("../../crates/hushpen-engine/tests/fixtures"))
     sourceSets.getByName("main") {
         java.srcDir("${coreOutput.get()}/bindings/kotlin")
         jniLibs.srcDir("${coreOutput.get()}/android/jniLibs")
@@ -101,6 +104,7 @@ dependencies {
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.navigation.compose)
     implementation(libs.androidx.core)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.coroutines.android)
     implementation(libs.jna) { artifact { type = "aar"; extension = "aar" } }
     implementation(libs.mlkit.prompt)

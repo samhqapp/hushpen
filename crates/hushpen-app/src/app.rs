@@ -293,6 +293,11 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                 crate::net::devices::attach(devices, Rc::clone(&storage), cx);
                 shell.update(cx, |shell, cx| shell.attach_devices(devices.clone(), cx));
             }
+            let agents = cx.new(|cx| {
+                let server = Arc::new(crate::agents_page::Local);
+                crate::agents_page::AgentsPage::new(Rc::clone(&storage), server, cx)
+            });
+            shell.update(cx, |shell, cx| shell.attach_agents(agents.clone(), cx));
             let dictionary = handle
                 .update(cx, |_, window, cx| {
                     cx.new(|cx| Dictionary::new(dictionary_storage, window, cx))
@@ -409,7 +414,6 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             }
             let files = cx.new(|cx| {
                 Files::new(
-                    Rc::clone(&dictation_storage),
                     import.clone(),
                     read_aloud.clone(),
                     cx,
@@ -703,6 +707,15 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
             }
             let flow_bar_host =
                 flow_bar::run(cx, flow_bar.clone(), Box::new(PopUp::new(&flow_bar)));
+            crate::agents::Desktop {
+                storage: storage.clone(),
+                engine: engine.client().clone(),
+                llm: llm.clone(),
+                read: read_aloud.clone(),
+                controller: tray_controller.clone(),
+                bar: flow_bar.clone(),
+                host: flow_bar_host.clone(),
+            }.attach(cx);
             // Only the test hook drives the bar from outside; the bar's own task holds it too.
             #[cfg(not(feature = "test-automation"))]
             let _ = flow_bar_host;
@@ -732,6 +745,7 @@ pub fn run(hidden: bool, show_window: bool) -> ExitCode {
                     crate::hook::attach_notes(cx, notes, meetings);
                 }
                 crate::hook::attach_mic(cx, mic);
+                crate::hook::attach_agents(cx, agents);
                 crate::hook::attach_shortcuts(cx, shortcuts);
                 crate::hook::attach_settings_view(cx, settings_view, handle);
                 crate::hook::attach_enhance(cx, tuning, handle);

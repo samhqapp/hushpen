@@ -335,6 +335,29 @@ fn a_failed_dictation_says_nothing_was_transcribed(cx: &mut TestAppContext) {
     assert!(shown(cx, handle, "home.transcript"));
 }
 
+/// The words of a dictation are in the Recent list, so Home has no row for the newest one. What
+/// failed stays there until the next dictation.
+#[gpui_kit::test]
+fn home_shows_what_failed_and_never_the_newest_words(cx: &mut TestAppContext) {
+    use crate::shell::Shell;
+    let rig = rig(cx, &["base"], "base");
+    let handle = home_window(cx, &rig);
+    let shell = cx.add_window(Shell::new);
+    let shell = shell.root(cx).unwrap();
+    let rows = |cx: &mut TestAppContext| {
+        cx.update(|cx| super::panel::home_rows(&rig.dictation, &shell, cx).len())
+    };
+    dictate(cx, &rig, outcome_text("the quick brown fox", "en"));
+    assert!(shown(cx, handle, "home.transcript"), "Try it here has them");
+    assert_eq!(rows(cx), 0);
+    dictate(
+        cx,
+        &rig,
+        JobOutcome::Failed(Failure::new("ENGINE_CRASHED", "the engine died")),
+    );
+    assert_eq!(rows(cx), 1);
+}
+
 #[gpui_kit::test]
 fn a_long_transcript_wraps_into_centered_lines_inside_the_group(cx: &mut TestAppContext) {
     use crate::theme::size;

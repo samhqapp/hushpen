@@ -120,6 +120,21 @@ impl Bar {
     }
 }
 
+#[gpui_kit::test]
+fn agents_pill_identifies_the_listener_even_with_live_words_off(cx: &mut TestAppContext) {
+    let b = bar(cx, &["base"], "base");
+    b.bar.update(cx, |bar, _| bar.agent_prompt = true);
+    b.rig.controller.update(cx, |c, _| c.agent_start = true);
+    send_at(cx, &b.rig, 1000, AppEvent::FlowBarClick).unwrap();
+    b.rig.controller.update(cx, |c, _| c.agent_start = false);
+    assert!(b.tick(cx).is_some());
+    let props = b.props(cx);
+    assert_eq!(props.state, BarState::Listening);
+    assert_eq!(props.message, "Agent listening");
+    assert!(!props.live);
+    send_at(cx, &b.rig, 2000, AppEvent::Esc).unwrap();
+}
+
 fn rect(bounds: Bounds<Pixels>) -> (f32, f32, f32, f32) {
     (
         f32::from(bounds.origin.x),
@@ -873,8 +888,7 @@ fn the_still_wave_tracks_transcription_and_cleanup_until_idle(cx: &mut TestAppCo
     assert!(props.still);
     assert!((0.0..0.75).contains(&props.progress.unwrap()));
 
-    let decode = bar.rig.work.borrow_mut().pop_front().unwrap();
-    decode();
+    run_speech(&bar.rig);
     cx.run_until_parked();
     bar.tick(cx);
     let props = bar.props(cx);

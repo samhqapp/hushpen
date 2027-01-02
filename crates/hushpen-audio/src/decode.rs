@@ -4,8 +4,9 @@
 //! The files come from outside, so only the engine child decodes: a decoder fault then costs
 //! one job and not the app. The child also reports the length from the headers
 //! ([`FileDecoder::duration_ms`]) before it decodes, so the app never parses the file. WAV, MP3,
-//! FLAC, Ogg Vorbis, M4A (AAC-LC and ALAC), and AIFF decode. Opus, WebM, and video are named in
-//! the error instead of being tried.
+//! FLAC, Ogg Vorbis, M4A (AAC-LC and ALAC), and AIFF decode, and so does the sound of an MP4, MOV,
+//! MKV, or WebM video in one of those formats. The picture is never decoded and the file is only
+//! read. Opus and AVI are named in the error instead of being tried.
 
 use crate::resample::{MonoResampler, TARGET_RATE, downmix};
 use std::fmt;
@@ -19,7 +20,7 @@ use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader, Track, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 
@@ -27,7 +28,7 @@ use symphonia::core::meta::MetadataOptions;
 /// the time one job can run.
 pub const MAX_SECONDS: u64 = 12 * 3600;
 
-/// How many bytes at the start of a file tell Opus, WebM, and AVI from the rest.
+/// How many bytes at the start of a file tell Opus and AVI from the rest.
 const SNIFF_BYTES: usize = 512;
 
 /// Packets that fail to decode are skipped. A file where this many fail before any sound is
@@ -123,18 +124,37 @@ impl FileDecoder {
                 _ => failed("The file is not an audio file Hushpen can read, or it is damaged."),
             })?;
 
-        if format
+        // A phone video can have a second sound track in a format of its own, so the one the file
+        // names first is only the first try.
+        let first = format.default_track(TrackType::Audio).map(|track| track.id);
+        let mut sounds: Vec<&Track> = format
             .tracks()
             .iter()
-            .any(|track| matches!(track.codec_params, Some(CodecParameters::Video(_))))
-        {
-            return Err(DecodeError::Unsupported(VIDEO.to_owned()));
-        }
-        let Some(track) = format
-            .default_track(TrackType::Audio)
-            .or_else(|| format.first_track_known_codec(TrackType::Audio))
-        else {
-            return Err(failed("The file has no audio track."));
+            .filter(|track| track.track_type() == Some(TrackType::Audio))
+            .collect();
+        sounds.sort_by_key(|track| Some(track.id) != first);
+        let mut refused = None;
+        let opened = sounds
+            .into_iter()
+            .find_map(|track| match decoder_of(track) {
+                Ok(decoder) => Some((track, decoder)),
+                Err(error) => {
+                    refused.get_or_insert(error);
+                    None
+                }
+            });
+        let Some((track, decoder)) = opened else {
+            let video = format
+                .tracks()
+                .iter()
+                .any(|track| track.track_type() == Some(TrackType::Video));
+            return Err(refused.unwrap_or_else(|| {
+                failed(if video {
+                    "The video has no sound."
+                } else {
+                    "The file has no audio track."
+                })
+            }));
         };
         let track_id = track.id;
         let duration_ms = track
@@ -142,20 +162,6 @@ impl FileDecoder {
             .zip(track.duration)
             .and_then(|(base, duration)| base.calc_duration(duration))
             .and_then(|time| u64::try_from(time.as_millis()).ok());
-        let Some(params) = track.codec_params.as_ref().and_then(CodecParameters::audio) else {
-            return Err(failed("The file has no audio track."));
-        };
-        let decoder = symphonia::default::get_codecs()
-            .make_audio_decoder(params, &AudioDecoderOptions::default())
-            .map_err(|error| match error {
-                Error::Unsupported(_) if params.codec == CODEC_ID_OPUS => {
-                    DecodeError::Unsupported(OPUS.to_owned())
-                }
-                Error::Unsupported(_) => {
-                    DecodeError::Unsupported("This audio format is not supported yet.".to_owned())
-                }
-                other => failed(other.to_string()),
-            })?;
         Ok(Self {
             format,
             decoder,
@@ -301,25 +307,35 @@ impl FileDecoder {
 /// header, so a damaged header could ask for more memory than the computer has.
 const MAX_RATE: u32 = 768_000;
 
-const OPUS: &str = "Opus is not supported yet.";
-const VIDEO: &str = "Video files are not supported yet. Import the audio as a separate file.";
+const OPUS: &str = "The sound in this file is Opus, which Hushpen cannot read yet.";
+const AVI: &str = "AVI videos are not supported yet. Save the video as MP4 first.";
+
+/// The decoder of a sound track, or why there is none.
+fn decoder_of(track: &Track) -> Result<Box<dyn AudioDecoder>, DecodeError> {
+    let Some(params) = track.codec_params.as_ref().and_then(CodecParameters::audio) else {
+        return Err(failed("The file has no audio track."));
+    };
+    symphonia::default::get_codecs()
+        .make_audio_decoder(params, &AudioDecoderOptions::default())
+        .map_err(|error| match error {
+            Error::Unsupported(_) if params.codec == CODEC_ID_OPUS => {
+                DecodeError::Unsupported(OPUS.to_owned())
+            }
+            Error::Unsupported(_) => {
+                DecodeError::Unsupported("This audio format is not supported yet.".to_owned())
+            }
+            other => failed(other.to_string()),
+        })
+}
 
 /// Names the formats that must not reach the decoders: they could not be read anyway, and a
 /// clear name is better than "damaged".
 fn sniff_unsupported(head: &[u8]) -> Option<&'static str> {
-    if head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
-        let webm = head.windows(4).any(|window| window == b"webm");
-        return Some(if webm {
-            "WebM is not supported yet."
-        } else {
-            "Matroska video is not supported yet."
-        });
-    }
     if head.starts_with(b"OggS") && head.windows(8).any(|window| window == b"OpusHead") {
         return Some(OPUS);
     }
     if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"AVI ") {
-        return Some(VIDEO);
+        return Some(AVI);
     }
     None
 }
@@ -598,29 +614,15 @@ mod tests {
     }
 
     #[test]
-    fn webm_opus_and_avi_are_named_as_unsupported() {
+    fn opus_and_avi_are_named_as_unsupported() {
         let dir = tempfile::tempdir().unwrap();
-        let cases: [(&str, Vec<u8>, &str); 4] = [
-            (
-                "a.webm",
-                [&[0x1A, 0x45, 0xDF, 0xA3][..], &[0; 8], b"webm", &[0; 32]].concat(),
-                "WebM is not supported yet.",
-            ),
-            (
-                "a.mkv",
-                [&[0x1A, 0x45, 0xDF, 0xA3][..], &[0; 8], b"matroska"].concat(),
-                "Matroska video is not supported yet.",
-            ),
+        let cases: [(&str, Vec<u8>, &str); 2] = [
             (
                 "a.opus",
                 [&b"OggS"[..], &[0; 24], b"OpusHead", &[0; 16]].concat(),
-                "Opus is not supported yet.",
+                OPUS,
             ),
-            (
-                "a.avi",
-                [&b"RIFF"[..], &[0; 4], b"AVI LIST"].concat(),
-                VIDEO,
-            ),
+            ("a.avi", [&b"RIFF"[..], &[0; 4], b"AVI LIST"].concat(), AVI),
         ];
         for (name, bytes, text) in cases {
             let path = dir.path().join(name);
@@ -631,6 +633,34 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// One second of a tone beside a moving picture, each file made by ffmpeg.
+    #[test]
+    fn the_sound_of_a_video_decodes_and_the_file_stays_as_it_is() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/videos");
+        for name in ["aac.mp4", "pcm.mov", "aac.mkv", "vorbis.webm"] {
+            let path = folder.join(name);
+            let before = std::fs::read(&path).unwrap();
+            let samples = run(&path).unwrap_or_else(|error| panic!("{name}: {error}"));
+            let seconds = samples.len() as f32 / TARGET_RATE as f32;
+            assert!((0.9..1.2).contains(&seconds), "{name}: {seconds} s");
+            assert!(samples.iter().any(|sample| sample.abs() > 0.05), "{name}");
+            assert!(before == std::fs::read(&path).unwrap(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_video_with_no_sound_or_with_opus_says_so() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/videos");
+        assert_eq!(
+            run(&folder.join("silent.mp4")),
+            Err(failed("The video has no sound."))
+        );
+        assert_eq!(
+            run(&folder.join("opus.webm")),
+            Err(DecodeError::Unsupported(OPUS.into()))
+        );
     }
 
     #[test]

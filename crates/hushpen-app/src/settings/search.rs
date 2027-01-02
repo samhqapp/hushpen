@@ -53,6 +53,7 @@ pub enum RowId {
     EndpointModel,
     EndpointKey,
     EndpointTest,
+    Agents,
     Voice,
     ReadSpeed,
     ReadPreview,
@@ -524,6 +525,24 @@ pub static ROWS: &[RowMeta] = &[
         &["endpoint", "check", "connection"],
     )
     .under(AiSource),
+    RowMeta::new(
+        Agents,
+        Section::Agents,
+        "agents.enabled",
+        "Agents",
+        &[
+            "agent",
+            "claude",
+            "codex",
+            "cursor",
+            "lm studio",
+            "api",
+            "server",
+            "skill",
+            "tools",
+            "mcp",
+        ],
+    ),
     RowMeta::new(
         Voice,
         Section::Voice,

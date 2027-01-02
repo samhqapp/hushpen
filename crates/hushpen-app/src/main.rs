@@ -7,6 +7,7 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     match cli::parse(std::env::args().skip(1)) {
+        Command::Agent(name, args) => hushpen_app::agents::command(&name, args),
         Command::Version => {
             println!("{}", cli::version_line());
             ExitCode::SUCCESS

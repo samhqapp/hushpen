@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 struct FakeGuide {
+    inactive: std::cell::Cell<bool>,
     requested: RefCell<Vec<Permission>>,
     /// Whether each request in `requested` reset the record of Hushpen first.
     repairs: RefCell<Vec<bool>>,
@@ -45,6 +46,10 @@ impl FakeGuide {
 }
 
 impl Guide for FakeGuide {
+    fn app_is_active(&self) -> bool {
+        !self.inactive.get()
+    }
+
     fn request(
         &self,
         permission: Permission,
@@ -785,16 +790,29 @@ fn accessibility_that_stays_false_after_the_wait_and_a_return_opens_its_pane_wit
 }
 
 #[gpui_kit::test]
+fn accessibility_opens_once_per_click_without_a_prompt_or_return(cx: &mut TestAppContext) {
+    let fixture = mac_with(cx, FakeSystem::all(Access::Denied));
+    for count in 1..=2 {
+        fixture.act(cx, |me, cx| me.allow(Permission::Accessibility, cx));
+        cx.executor().advance_clock(ACCESSIBILITY_PROMPT_WAIT);
+        cx.run_until_parked();
+        assert_eq!(*fixture.guide.opened.borrow(), vec![ax_url(); count]);
+    }
+}
+
+#[gpui_kit::test]
 fn accessibility_opens_its_pane_when_the_return_comes_after_the_wait(cx: &mut TestAppContext) {
     let fixture = mac_with(cx, FakeSystem::all(Access::Denied));
 
     fixture.act(cx, |me, cx| me.allow(Permission::Accessibility, cx));
+    fixture.guide.inactive.set(true);
     cx.executor().advance_clock(Duration::from_millis(2_100));
     cx.run_until_parked();
     assert!(
         fixture.guide.opened.borrow().is_empty(),
         "the user has not come back yet"
     );
+    fixture.guide.inactive.set(false);
     fixture.act(cx, |me, cx| me.app_activated(cx));
 
     assert_eq!(*fixture.guide.opened.borrow(), [ax_url()]);
@@ -1562,6 +1580,11 @@ fn the_practice_step_passes_only_through_a_dictation_and_then_opens_the_keys(
             .read(cx, |me, _| me.practice_text().map(str::to_owned))
             .as_deref(),
         Some("the quick brown fox")
+    );
+    assert_eq!(
+        crate::controller::testkit::history_rows(&fixture.rig),
+        1,
+        "the words are in History too"
     );
     assert!(fixture.read(cx, |me, cx| me.can_continue(cx)));
     assert_eq!(fixture.gate(cx), KeyGate::Open);

@@ -78,6 +78,28 @@ fn two_quick_dictations_both_paste_in_order_and_each_saves_its_row(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn the_microphone_goes_off_while_an_older_dictation_is_still_transcribed(cx: &mut TestAppContext) {
+    let rig = rig(cx, &["base"], "base");
+    say(&rig, outcome_text("first words", "en"));
+    say(&rig, outcome_text("second words", "en"));
+    two_quick_holds(cx, &rig);
+
+    // The end of the first recording, its transcription, and the end of the second recording.
+    let mut jobs: Vec<_> = rig.work.borrow_mut().drain(..).collect();
+    assert_eq!(jobs.len(), 3);
+    let transcription = jobs.remove(1);
+    for job in jobs {
+        job();
+    }
+    assert_eq!(rig.mic_backend.stops.load(Ordering::SeqCst), 2);
+    assert!(rig.specs.lock().unwrap().is_empty());
+
+    rig.work.borrow_mut().push_back(transcription);
+    settle(cx, &rig);
+    assert_eq!(rows(&rig).len(), 2);
+}
+
+#[gpui_kit::test]
 fn cancelling_the_new_dictation_leaves_the_older_one_to_finish(cx: &mut TestAppContext) {
     let rig = rig(cx, &["base"], "base");
     let inserter = FakeInserter::pasted_into("GtkTarget", Chord::CtrlV);

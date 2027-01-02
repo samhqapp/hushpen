@@ -574,8 +574,9 @@ impl DictationMachine {
         self.finish(Slot::Front, State::Cancelled, effects, now)
     }
 
-    /// A new recording or the deadline ends the wait for Recover.
-    fn release_held(&mut self) -> Vec<Effect> {
+    /// A new recording, the deadline, or an answer that nobody can recover ends the wait for
+    /// Recover.
+    pub fn release_held(&mut self) -> Vec<Effect> {
         self.held
             .take()
             .map(|held| held.on_expiry)

@@ -158,6 +158,7 @@ pub enum Section {
     Profile,
     Models,
     Devices,
+    Agents,
     Voice,
     Calls,
     YourData,
@@ -168,7 +169,7 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 18] = [
+    pub const ALL: [Section; 19] = [
         Section::Dictate,
         Section::SelectedText,
         Section::Microphone,
@@ -180,6 +181,7 @@ impl Section {
         Section::Profile,
         Section::Models,
         Section::Devices,
+        Section::Agents,
         Section::Voice,
         Section::Calls,
         Section::YourData,
@@ -201,6 +203,7 @@ impl Section {
             Section::AiCleanup | Section::Devices => "AI cleanup",
             Section::Profile => "Profile",
             Section::Models => "Models on this computer",
+            Section::Agents => "Agents",
             Section::Voice => "Voice",
             Section::Calls => "Calls",
             Section::YourData => "Your data",
@@ -224,6 +227,7 @@ impl Section {
             Section::Profile => "profile",
             Section::Models => "models",
             Section::Devices => "devices",
+            Section::Agents => "agents",
             Section::Voice => "readAloud",
             Section::Calls => "calls",
             Section::YourData => "data",
@@ -247,7 +251,7 @@ impl Section {
             Section::Calls => "recording",
             Section::YourData => "privacy storage",
             Section::Start | Section::Window => "general",
-            Section::AiCleanup | Section::Updates | Section::About => "",
+            Section::AiCleanup | Section::Agents | Section::Updates | Section::About => "",
         }
     }
 
@@ -261,6 +265,8 @@ impl Section {
             }
             Section::Models => Place::View(View::Models),
             Section::Devices => Place::View(View::Devices),
+            // Its switch stands in the list on General.
+            Section::Agents => Place::Page(SettingsPage::General),
             Section::Voice => Place::Page(SettingsPage::ReadAloud),
             Section::Calls | Section::YourData => Place::Page(SettingsPage::Calls),
             Section::Start | Section::Window | Section::Updates | Section::About => {
@@ -287,7 +293,7 @@ mod tests {
     #[test]
     fn every_row_and_every_page_has_a_way_in_from_general() {
         let listed: Vec<Place> = Place::LISTS.into_iter().flatten().collect();
-        for meta in ROWS {
+        for meta in ROWS.iter().filter(|meta| meta.id != RowId::Agents) {
             assert!(listed.contains(&meta.id.place()), "{}", meta.key);
         }
         for page in SettingsPage::ALL.into_iter().skip(1) {

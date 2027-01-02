@@ -7,6 +7,7 @@ use markdown::mdast::Node;
 use markdown::{Constructs, ParseOptions};
 use std::fs::File;
 use std::io::Read;
+use std::ops::Range;
 use std::path::Path;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -84,6 +85,27 @@ const CLAUSE_MARKS: [char; 3] = [',', ';', ':'];
 
 pub(crate) fn chunks(text: &str) -> Vec<&str> {
     chunks_within(text, CHUNK_BYTES)
+}
+
+/// Where each part that `synthesize` counts lies in prepared text, in bytes.
+pub fn chunk_ranges(text: &str) -> Vec<Range<usize>> {
+    let start = text.as_ptr() as usize;
+    let place = |chunk: &str| {
+        let at = chunk.as_ptr() as usize - start;
+        at..at + chunk.len()
+    };
+    chunks(text).into_iter().map(place).collect()
+}
+
+/// Every sentence of a text that has more than spaces, in bytes. None crosses a line end.
+pub fn sentence_ranges(text: &str) -> Vec<Range<usize>> {
+    text.split_sentence_bound_indices()
+        .filter(|(_, sentence)| !sentence.trim().is_empty())
+        .map(|(at, sentence)| {
+            let start = at + sentence.len() - sentence.trim_start().len();
+            start..start + sentence.trim().len()
+        })
+        .collect()
 }
 
 /// Splits prepared text into chunks of whole sentences. The first chunk is short and the

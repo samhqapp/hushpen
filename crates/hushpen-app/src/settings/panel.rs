@@ -13,6 +13,7 @@ mod general;
 mod notes;
 mod path;
 mod quick;
+mod reading;
 mod screen;
 mod shortcuts;
 mod storage;
@@ -35,6 +36,9 @@ use gpui_kit::{
 use hushpen_core::os::Os;
 use hushpen_core::shortcut::Slot;
 pub(crate) use quick::{attention, quick};
+pub(crate) use reading::reading;
+#[cfg(test)]
+pub(crate) use reading::reading_rows;
 use std::rc::Rc;
 
 /// The parts of the app the pages show rows of, and the room they have.
@@ -69,6 +73,8 @@ pub(super) struct Page {
     wide: bool,
     /// How wide a pop-up button may be, where a row has less room than a page.
     most: Option<f32>,
+    /// The field of a shortcut stands under its name, in a card too narrow for both.
+    stacked: bool,
 }
 
 /// A change a control makes to the view.
@@ -98,6 +104,7 @@ impl Page {
             look: Look::Full,
             wide: false,
             most: None,
+            stacked: false,
         }
     }
 
@@ -296,10 +303,13 @@ fn notice_of(page: &Page, id: &str, message: String) -> AnyElement {
     )
 }
 
-/// The rows of the Read aloud page, drawn by Read aloud itself so the Manual view shows the
+/// The scope of the rows of reading aloud, in Settings and on Talk back.
+const READING: &str = "settings.readAloud";
+
+/// The rows of the Read aloud page, drawn by Read aloud itself so Talk back shows the
 /// same voice. Preview carries the last error of a read.
 fn read_aloud_rows(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
-    const SCOPE: &str = "settings.readAloud";
+    const SCOPE: &str = READING;
     let Some(read) = page.settings.read(cx).read_aloud.clone() else {
         return Vec::new();
     };
@@ -350,6 +360,14 @@ fn rows_of(row: RowId, page: &Page, cx: &mut App) -> Vec<AnyElement> {
         RowId::Voice | RowId::ReadSpeed | RowId::ReadPreview | RowId::Blend => {
             read_aloud_rows(row, page, cx)
         }
+        RowId::Agents => vec![page.toggle(
+            crate::agents_page::ENABLED,
+            "Agents",
+            "Allow agents to use Hushpen's capabilities for tasks",
+            on(crate::agents_page::ENABLED),
+            slots::AGENTS,
+            Settings::toggle_agents,
+        )],
         RowId::InputGain => vec![audio::input_gain(page, cx)],
         RowId::Enhance => vec![audio::enhance(page, cx)],
         RowId::MuteOutput => vec![audio::mute_output(page, cx)],
@@ -769,7 +787,7 @@ fn general(page: &Page, cx: &mut App) -> AnyElement {
         .child(if searching {
             hits(&page.settings, cx)
         } else {
-            places(page)
+            places(page, cx)
         })
         .into_any_element()
 }
@@ -832,7 +850,7 @@ fn all_other(page: &Page, cx: &App) -> AnyElement {
 }
 
 /// The two cards of places General leads to: the name of each over the names of what is there.
-fn places(page: &Page) -> AnyElement {
+fn places(page: &Page, cx: &mut App) -> AnyElement {
     let palette = page.palette;
     let mut focus = page.focus[slots::LIST..].iter();
     let mut columns = Vec::new();
@@ -868,9 +886,15 @@ fn places(page: &Page) -> AnyElement {
                 }
             })
             .collect();
-        let card = ui::group_frame(settings_id(&format!("list.{index}")), palette)
-            .py(px(space::XS))
-            .child(ui::list(palette, rows));
+        let mut card =
+            ui::group_frame(settings_id(&format!("list.{index}")), palette).py(px(space::XS));
+        if index == 1 {
+            // The page of Agents is in the sidebar, so the list has its switch.
+            for line in lines_of(RowId::Agents, page, cx) {
+                card = card.child(line).child(ui::line(palette));
+            }
+        }
+        let card = card.child(ui::list(palette, rows));
         columns.push((index, card.into_any_element()));
     }
     let right = columns.split_off(1);

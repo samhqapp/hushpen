@@ -620,6 +620,7 @@ mod view {
                             std::sync::Arc::new(crate::controller::testkit::FakeMic {
                                 start_error: std::sync::Mutex::new(None),
                                 starts: std::sync::atomic::AtomicUsize::new(0),
+                                stops: Default::default(),
                                 sink: std::sync::Mutex::new(None),
                             }),
                             cx,

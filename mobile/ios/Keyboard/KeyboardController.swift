@@ -1,7 +1,25 @@
 import SwiftUI
 import UIKit
+#if DEBUG
+import os
+#endif
 
 final class KeyboardController: UIInputViewController {
+    #if DEBUG
+    private func sampleMemory(_ stage: String) {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return }
+        let log = Logger(subsystem: "com.mandalsuraj.hushpen", category: "KeyboardMemory")
+        log.debug("\(stage, privacy: .public) footprint=\(info.phys_footprint) peak=\(info.ledger_phys_footprint_peak) available=\(os_proc_available_memory())")
+    }
+    #endif
+
     private let model = KeyboardModel()
     private var store: FlowSessionStore?
     private var observation: FlowSessionObservation?
@@ -202,6 +220,9 @@ final class KeyboardController: UIInputViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        #if DEBUG
+        sampleMemory("open")
+        #endif
         // The strip's mic hint is our dictation control, so iOS must not draw its own below the keyboard. The flag
         // only reaches the system once the keyboard is attached to the field, so viewDidLoad is too early.
         hasDictationKey = true
@@ -209,6 +230,7 @@ final class KeyboardController: UIInputViewController {
         view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
         // UIKit promises the window here, not in viewWillAppear.
         refresh()
+        model.clipboard.watch()
         if model.haptics != .off { motor.start() }
         touch()
     }
@@ -216,6 +238,7 @@ final class KeyboardController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         visible = false
+        model.clipboard.stop()
         motor.stop()
         model.keys.cancelAll()
         model.open(.keys)
@@ -228,6 +251,9 @@ final class KeyboardController: UIInputViewController {
         levelObservation = nil
         history.clear()
         publishHistory()
+        #if DEBUG
+        sampleMemory("closed")
+        #endif
     }
 
     override func textDidChange(_ textInput: (any UITextInput)?) {
@@ -330,6 +356,7 @@ final class KeyboardController: UIInputViewController {
         guard hostActive, visible, viewIfLoaded?.window != nil else { return }
         shareStatus()
         model.fullAccess = hasFullAccess
+        model.clipboard.look()
         model.readSettings()
         var speech = SpeechStatus.read()
         if speech?.model == .ready, speech?.loaded() != true { speech?.model = .idle }
@@ -489,6 +516,9 @@ final class KeyboardController: UIInputViewController {
         followText()
         record(added: text, removed: replaced, joining: false, known: known)
         model.pill = known ? .inserted : .idle
+        #if DEBUG
+        sampleMemory("dictated")
+        #endif
         expiry?.cancel()
         expiry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(4))
@@ -592,6 +622,17 @@ final class KeyboardController: UIInputViewController {
     func enter() {
         readReturnKey()
         if model.returnKey.enabled { type("\n") }
+    }
+
+    /// iOS asks here until the person allows it for good.
+    func paste() {
+        Task {
+            let text = await model.clipboard.read()
+            // While iOS asks, the app under the keyboard is not active, and it wakes a moment after the answer.
+            for _ in 0..<20 where !hostActive { try? await Task.sleep(for: .milliseconds(100)) }
+            guard let text, !text.isEmpty else { return showFailure("Not pasted. Allow it in Settings > Apps > Hushpen > Paste from Other Apps.", for: 8) }
+            insertVerbatim(text)
+        }
     }
 
     func insertVerbatim(_ text: String) {

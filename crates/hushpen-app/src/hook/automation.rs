@@ -287,7 +287,7 @@ pub fn install(cx: &mut App, surface: &Surface) {
 
     let _ = hooks.actions.register(
         "open-view",
-        "Open a main view like a sidebar click. Args: {\"view\": \"home|history|dictionary|import|models|settings|about\"}",
+        "Open a main view like a sidebar click. Args: {\"view\": \"home|history|talkback|agents|dictionary|files|models|settings|about\"}",
         {
             let shell = shell.clone();
             move |cx, args| open_view(cx, &shell, &args)

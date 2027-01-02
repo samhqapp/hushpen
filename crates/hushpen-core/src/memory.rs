@@ -4,6 +4,12 @@
 
 use std::path::Path;
 
+#[path = "reclaim.rs"]
+mod reclaim;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub use reclaim::prepare_speech_heap;
+pub use reclaim::release_unused;
+
 /// A load may go ahead when free memory after it stays at least 10% of system RAM.
 pub fn room_after_load(total: u64, available: u64, need: u64) -> bool {
     available.saturating_sub(need) >= total / 10

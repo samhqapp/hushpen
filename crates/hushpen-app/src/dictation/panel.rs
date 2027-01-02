@@ -64,32 +64,16 @@ pub fn record(dictation: &Entity<Dictation>, cx: &App) -> AnyElement {
     record_button(theme::palette(cx), dictation, &view, focus).into_any_element()
 }
 
-/// What Home shows above the numbers, when there is something to say: why a dictation cannot
-/// start or what failed, and the words of the last one with Copy.
+/// What Home shows above the numbers, when there is something to act on: why a dictation cannot
+/// start, or what failed. The words of a dictation are in the Recent list.
 pub fn home_rows(
     dictation: &Entity<Dictation>,
     shell: &Entity<Shell>,
     cx: &App,
 ) -> Vec<AnyElement> {
     let view = snapshot(dictation, cx);
-    let palette = theme::palette(cx);
-    let me = dictation.read(cx);
-    let mut rows = notices(palette, shell, &view, &me.link_focus);
-    if view.show_transcript && !view.transcript.is_empty() {
-        rows.push(
-            ui::row(palette)
-                .id(hook::id("home", "transcript"))
-                .test_support()
-                .role(Role::Paragraph)
-                .aria_value(view.transcript.clone())
-                .py(px(space::MD))
-                .gap(px(space::LG))
-                .child(div().flex_1().min_w_0().child(view.transcript.clone()))
-                .child(copy_button(palette, dictation, &me.copy_focus))
-                .into_any_element(),
-        );
-    }
-    rows
+    let links = &dictation.read(cx).link_focus;
+    notices(theme::palette(cx), shell, &view, links)
 }
 
 /// Why a dictation cannot start, or what the last one failed on, and why the global keys are off.
