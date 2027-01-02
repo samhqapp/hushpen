@@ -58,7 +58,9 @@ build)
     cargo test --locked -p hushpen-core
     cargo check --locked -p hushpen-app --tests
     if [ "${CI_COMMIT_BRANCH:-}" = master ]; then
-        cargo test --locked -p hushpen-app --features pixel-tests --test pixel -- --test-threads=2
+        # The pictures show the data folder, which is in the temp folder, as "~/...".
+        HOME=/tmp TMPDIR=/tmp cargo test --locked -p hushpen-app --features pixel-tests --test pixel \
+            -- --test-threads=2
     fi
     du -sh /cache/*
     ;;
