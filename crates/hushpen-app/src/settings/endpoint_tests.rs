@@ -78,6 +78,7 @@ fn open(cx: &mut TestAppContext, transport: Option<Arc<dyn Transport>>) -> Rig {
                             Arc::new(crate::controller::testkit::FakeMic {
                                 start_error: Mutex::new(None),
                                 starts: std::sync::atomic::AtomicUsize::new(0),
+                                stops: Default::default(),
                                 sink: Mutex::new(None),
                             }),
                             cx,

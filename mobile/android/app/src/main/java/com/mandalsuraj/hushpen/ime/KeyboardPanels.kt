@@ -265,36 +265,36 @@ private fun QuickPanel(
             AppRow(board, "Speech Model", models.firstOrNull { it.id == chosen && it.status == ModelStatus.READY }?.name ?: "None", board.actions.openModels)
         }
     }
-    Column(Modifier.fillMaxSize().padding(bottom = 8.dp)) {
-        Column(
-            Modifier.fillMaxWidth().weight(1f).edgeFade(scroll).verticalScroll(scroll, enabled = drag.item == null, flingBehavior = appleFling()).padding(top = 2.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (!wide) speech()
-            ToolTray(state, model, board, drag, prefs.pins, wide, run)
-            if (wide) BoxWithConstraints {
-                val three = maxWidth >= ThreeColumns
-                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
-                    if (three) {
-                        Box(Modifier.weight(1.2f)) { speech() }
-                        Box(Modifier.weight(1f)) { keys() }
-                        Box(Modifier.weight(1.6f)) { look() }
-                    } else {
-                        Column(Modifier.weight(1f), Arrangement.spacedBy(10.dp)) {
-                            speech()
-                            look()
-                        }
-                        Box(Modifier.weight(1f)) { keys() }
+    Column(
+        Modifier.fillMaxSize().edgeFade(scroll).verticalScroll(scroll, enabled = drag.item == null, flingBehavior = appleFling()).padding(top = 2.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (!wide) speech()
+        ToolTray(state, model, board, drag, prefs.pins, wide, run)
+        if (wide) BoxWithConstraints {
+            val three = maxWidth >= ThreeColumns
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+                if (three) {
+                    Box(Modifier.weight(1.2f)) { speech() }
+                    Box(Modifier.weight(1f)) { keys() }
+                    Box(Modifier.weight(1.6f)) { look() }
+                } else {
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(10.dp)) {
+                        speech()
+                        look()
                     }
+                    Box(Modifier.weight(1f)) { keys() }
                 }
-            } else {
-                keys()
-                look()
             }
-            Group(board) { SwitchRow(board, "Key Preview", prefs.popups) { on -> model.update { it.copy(popups = on) } } }
+        } else {
+            keys()
+            look()
         }
-        // Under the list and not in it, so it is always in sight.
-        Group(board) { AppRow(board, "Open all settings", open = board.actions.openAllSettings) }
+        Group(board) {
+            SwitchRow(board, "Key Preview", prefs.popups) { on -> model.update { it.copy(popups = on) } }
+            RowLine()
+            AppRow(board, "Open all settings", open = board.actions.openAllSettings)
+        }
     }
 }
 

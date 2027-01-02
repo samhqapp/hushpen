@@ -230,6 +230,7 @@ final class KeyboardController: UIInputViewController {
         view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
         // UIKit promises the window here, not in viewWillAppear.
         refresh()
+        model.clipboard.watch()
         if model.haptics != .off { motor.start() }
         touch()
     }
@@ -237,6 +238,7 @@ final class KeyboardController: UIInputViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         visible = false
+        model.clipboard.stop()
         motor.stop()
         model.keys.cancelAll()
         model.open(.keys)
@@ -354,6 +356,7 @@ final class KeyboardController: UIInputViewController {
         guard hostActive, visible, viewIfLoaded?.window != nil else { return }
         shareStatus()
         model.fullAccess = hasFullAccess
+        model.clipboard.look()
         model.readSettings()
         var speech = SpeechStatus.read()
         if speech?.model == .ready, speech?.loaded() != true { speech?.model = .idle }
@@ -619,6 +622,17 @@ final class KeyboardController: UIInputViewController {
     func enter() {
         readReturnKey()
         if model.returnKey.enabled { type("\n") }
+    }
+
+    /// iOS asks here until the person allows it for good.
+    func paste() {
+        Task {
+            let text = await model.clipboard.read()
+            // While iOS asks, the app under the keyboard is not active, and it wakes a moment after the answer.
+            for _ in 0..<20 where !hostActive { try? await Task.sleep(for: .milliseconds(100)) }
+            guard let text, !text.isEmpty else { return showFailure("Not pasted. Allow it in Settings > Apps > Hushpen > Paste from Other Apps.", for: 8) }
+            insertVerbatim(text)
+        }
     }
 
     func insertVerbatim(_ text: String) {
