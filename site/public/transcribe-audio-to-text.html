@@ -64,7 +64,7 @@
       <div class="ctas"><a class="btn btn-1" data-dl href="https://github.com/samhqapp/hushpen/releases/latest"><svg class="ic" aria-hidden="true"><use data-keep href="#i-download"/></svg><span data-dl-t>Download for Mac</span></a><a class="btn btn-2" href="https://github.com/samhqapp/hushpen" target="_blank" rel="noopener"><svg class="ic ic-b" aria-hidden="true"><use href="#i-github"/></svg><span>View the source</span></a></div>
       <p class="meta"><span>macOS 13 or later, Apple silicon</span><i></i><span>Windows x64 (preview)</span><i></i><span>Linux x64 and arm64</span></p>
       <button type="button" class="cmd" data-copy="brew install --cask samhqapp/tap/hushpen" aria-label="Copy the install command"><code>brew install --cask <span>samhqapp/tap/hushpen</span></code><span class="cmd-i"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg></span></button>
-      <div class="stats facts"><div class="stat"><b class="num">17.0s</b><p>for a 30 minute recording with Hushpen P, on an M4 Pro Mac.</p></div>
+      <div class="stats facts"><div class="stat"><b class="num"><!--b:lead30tight-->6.22s<!--/b--></b><p>for a 30 minute recording with <!--b:lead-->Hushpen C Nano<!--/b-->, on an M4 Pro Mac.</p></div>
 <div class="stat"><b class="num">12 hours</b><p>is the longest file it takes. Add as many files as you like.</p></div>
 <div class="stat"><b class="num">4 formats</b><p>TXT for reading, SRT and VTT for subtitles, JSON for other apps.</p></div></div>
     </div></section>
@@ -104,14 +104,15 @@
         <caption class="sr">Speech models for file transcription</caption>
         <thead><tr><th scope="col">Model</th><th scope="col">30 minute file</th><th scope="col">Words right</th><th scope="col">Pick it for</th></tr></thead>
         <tbody>
-          <tr><th scope="row">Hushpen P</th><td data-l="30 min file">17.0s</td><td data-l="Words right">93.6 of 100</td><td data-l="Pick it for">Long recordings in English and 24 other European languages.</td></tr>
-          <tr><th scope="row">Hushpen C Nano</th><td data-l="30 min file">18.3s</td><td data-l="Words right">94.2 of 100</td><td data-l="Pick it for">14 languages, including Japanese, Chinese, Korean and Arabic.</td></tr>
-          <tr><th scope="row">Hushpen Turbo</th><td data-l="30 min file">64.8s</td><td data-l="Words right">95.0 of 100</td><td data-l="Pick it for">Subtitles, Hindi and many other languages.</td></tr>
-          <tr><th scope="row">Hushpen Small</th><td data-l="30 min file">34.5s</td><td data-l="Words right">75.4 of 100</td><td data-l="Pick it for">Translating speech to English. It makes more mistakes.</td></tr>
+          <tr><th scope="row">Hushpen P Mini</th><td data-l="30 min file"><!--b:t30 P Mini-->11.7s<!--/b--></td><td data-l="Words right"><!--b:ted P Mini-->93.9<!--/b--> of 100</td><td data-l="Pick it for">Long recordings in English.</td></tr>
+          <tr><th scope="row">Hushpen P</th><td data-l="30 min file"><!--b:t30 P-->17.8s<!--/b--></td><td data-l="Words right"><!--b:ted P-->93.5<!--/b--> of 100</td><td data-l="Pick it for">Long recordings in English and 24 other European languages.</td></tr>
+          <tr><th scope="row">Hushpen C Nano</th><td data-l="30 min file"><!--b:t30 C Nano-->6.22s<!--/b--></td><td data-l="Words right"><!--b:ted C Nano-->94.0<!--/b--> of 100</td><td data-l="Pick it for">14 languages, including Japanese, Chinese, Korean and Arabic.</td></tr>
+          <tr><th scope="row">Hushpen Turbo</th><td data-l="30 min file"><!--b:t30 Turbo-->67.6s<!--/b--></td><td data-l="Words right"><!--b:ted Turbo-->92.3<!--/b--> of 100</td><td data-l="Pick it for">Subtitles, Hindi and many other languages.</td></tr>
+          <tr><th scope="row">Hushpen Small</th><td data-l="30 min file"><!--b:t30 Small-->36.6s<!--/b--></td><td data-l="Words right"><!--b:ted Small-->76.4<!--/b--> of 100</td><td data-l="Pick it for">Translating speech to English. It makes more mistakes.</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="note">We timed these models on an Apple M4 Pro Mac before TinyASR became the default. We measured accuracy on English clips. A computer without a fast graphics chip takes longer. See the full <a href="/benchmarks">benchmarks</a>.</p>
+    <p class="note">We timed these models on an Apple M4 Pro Mac. We measured accuracy on 36 clips of English talks. A computer without a fast graphics chip takes longer. See the full <a href="/benchmarks">benchmarks</a>.</p>
   </div></section>
 <section class="sec" aria-labelledby="limits" data-tone="plain"><div class="in"><header class="sh"><h2 id="limits">Limits of file transcription</h2></header>
     <div class="prose"><p>Hushpen does not label who is speaking, open YouTube links or watch a folder for new files. If you need those on a Mac, look at MacWhisper. We compare the two in <a class="tx" href="/macwhisper-alternative">MacWhisper alternative</a>.</p></div>

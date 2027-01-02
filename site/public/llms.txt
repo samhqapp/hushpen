@@ -30,18 +30,19 @@ Macs with Apple silicon can use Metal. Windows x64 needs an AVX2 processor. Wind
 
 Models download from Hugging Face only when you ask.
 
-The default for new installations is Telegram TinyASR English: a 33 MB download for English, Russian and Ukrainian, with about 100 MB of memory according to its authors. 35 other TinyASR packs of 30 to 40 MB add more than 60 languages. TinyASR is not in the Hushpen tests below. See the [scores published by other teams](https://hushpen.samhq.app/benchmarks#other-models).
+The default for new installations is Telegram TinyASR English: a 33 MB download for English, Russian and Ukrainian. 35 other TinyASR packs of 30 to 40 MB add more than 60 languages. See also the [scores published by other teams](https://hushpen.samhq.app/benchmarks#other-models).
 
-Hushpen tested these models on an Apple M4 Pro Mac. Each line gives the download size, memory after loading, words right out of 100 on 36 English clips, and the time to transcribe 1 minute of speech.
+Hushpen tested these models on an Apple M4 Pro Mac. Each line gives the download size, peak speech memory for 1 minute of talk, words right out of 100 on 36 clips of English talks, and the time to transcribe 1 minute of speech.
 
-- Cohere Transcribe 2 Nano (shown as Hushpen C Nano), 504 MB, 675 MB memory, 94.2, 0.69 s, 14 languages
-- Parakeet TDT-CTC 110M (Hushpen P Mini), 178 MB, 310 MB memory, 93.8, 0.42 s, English only
-- Nemotron Unified (Hushpen N), 939 MB, 1.1 GB memory, 94.5, 0.80 s, English and 24 other European languages, text shows as you speak
-- Parakeet v3 (Hushpen P), 416 MB, 620 MB memory, 93.6, 0.57 s, English and 24 other European languages
-- Cohere Transcribe 2 (Hushpen C), 1.25 GB, 1.3 GB memory, 94.6, 1.14 s, 14 languages
-- Whisper Large v3 Turbo (Hushpen Turbo), 574 MB, 840 MB memory, 95.0, 2.76 s, Hindi and many more
-- Whisper Small (Hushpen Small), 190 MB, 450 MB memory, 75.4, 1.51 s, translates speech to English
-- Whisper Base (Hushpen Base), 60 MB, 260 MB memory, 71.5, 0.66 s, for older computers
+- Telegram TinyASR (Hushpen TinyASR), 33 MB, 130 MB memory, 91.7, 0.63 s, English, Russian and Ukrainian, the default
+- Cohere Transcribe 2 Nano (shown as Hushpen C Nano), 504 MB, 810 MB memory, 94.0, 0.21 s, 14 languages
+- Parakeet TDT-CTC 110M (Hushpen P Mini), 178 MB, 460 MB memory, 93.9, 0.39 s, English only
+- Nemotron Unified (Hushpen N), 939 MB, 1.1 GB memory, 94.5, 0.77 s, English and 24 other European languages, text shows as you speak
+- Parakeet v3 (Hushpen P), 416 MB, 600 MB memory, 93.5, 0.60 s, English and 24 other European languages
+- Cohere Transcribe 2 (Hushpen C), 1.25 GB, 1.6 GB memory, 94.6, 1.32 s, 14 languages
+- Whisper Large v3 Turbo (Hushpen Turbo), 574 MB, 920 MB memory, 92.3, 2.75 s, Hindi and many more
+- Whisper Small (Hushpen Small), 190 MB, 520 MB memory, 76.4, 1.46 s, translates speech to English
+- Whisper Base (Hushpen Base), 60 MB, 320 MB memory, 76.1, 0.66 s, for older computers
 
 ## Install
 
@@ -63,7 +64,7 @@ Hushpen tested these models on an Apple M4 Pro Mac. Each line gives the download
 - [Dictation for iOS](https://hushpen.samhq.app/dictation-for-ios): keyboard setup, Full Access and dictation on iPhone and iPad
 - [Transcribe audio to text](https://hushpen.samhq.app/transcribe-audio-to-text): file types, SRT subtitles, which model to use
 - [Dictation apps compared](https://hushpen.samhq.app/dictation-apps): price, offline use, platforms, speed and speech models
-- [Offline dictation apps compared](https://hushpen.samhq.app/offline-dictation-apps): Hushpen, Handy, VoiceInk, FluidVoice, Buzz and MacWhisper on price, license, platforms, measured accuracy and speed
+- [Offline dictation apps compared](https://hushpen.samhq.app/offline-dictation-apps): Hushpen, Handy, VoiceInk, FluidVoice, Buzz and MacWhisper on price, license and platforms, with accuracy and speed measured for four of them
 - [Hushpen and built-in dictation](https://hushpen.samhq.app/built-in-dictation): next to Apple Dictation and Windows voice typing
 - [Wispr Flow alternative](https://hushpen.samhq.app/wispr-flow-alternative)
 - [Superwhisper alternative](https://hushpen.samhq.app/superwhisper-alternative)
