@@ -781,6 +781,12 @@ fn verify_app_bundle(
     let macos = app.join("Contents/MacOS");
     check_vad(&app.join("Contents/Resources"), &mut problems);
     scan_binaries(&macos, &mut problems);
+    // The engine's build script leaves the helper out, with only a warning, on an SDK before 26.
+    need(
+        &mut problems,
+        macos.join("hushpen_nano").is_file(),
+        "the app lacks MacOS/hushpen_nano; build it with the macOS 26 SDK or newer",
+    );
     check_tts_libs(
         &app.join("Contents/Frameworks"),
         target,
