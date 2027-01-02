@@ -635,8 +635,8 @@ impl Controller {
         });
     }
 
-    /// Ends the recording of `session`. The microphone is free at once for the next start; the
-    /// old WAV is finished on a worker thread, by the transcription when one follows.
+    /// Ends the recording of `session`. A worker thread lets the microphone go and finishes the
+    /// WAV at once: the transcription, which needs the file, can wait for an older dictation.
     pub(super) fn stop_capture(
         &mut self,
         session: u64,
@@ -651,6 +651,7 @@ impl Controller {
         let detached = self.mic.update(cx, |mic, cx| mic.detach(keep, cx));
         let command = self.machine.session() == session && self.machine.mode() == Mode::Command;
         let selection = self.selection.take();
+        let detached = detached.map(|detached| detached.close(&self.spawn));
         let run = self.run_of(session);
         run.stop_writer();
         if !keep {
@@ -659,14 +660,6 @@ impl Controller {
             run.draft = None;
             run.wav = None;
             run.ended = true;
-            if let Some(detached) = detached {
-                let spawned = (self.spawn)(Box::new(move || {
-                    let _ = detached.finish();
-                }));
-                if let Err(error) = spawned {
-                    log::warn!("could not finish a discarded recording: {error}");
-                }
-            }
             return;
         }
         run.command = command;
@@ -685,12 +678,14 @@ impl Controller {
     }
 
     /// Ends the recording of a session cancelled while it listened, and keeps its audio for
-    /// Recover. A recording that cannot be finished leaves nothing to recover.
+    /// Recover. The microphone goes off now, not when the time for Recover is over. A recording
+    /// that cannot be finished leaves nothing to recover.
     pub(super) fn hold_capture(&mut self, session: u64, cx: &mut Context<Self>) {
         if let Some(audio) = &self.dictation_audio {
             audio(None, None, false);
         }
         let detached = self.mic.update(cx, |mic, cx| mic.detach(true, cx));
+        let detached = detached.map(|detached| detached.close(&self.spawn));
         self.selection = None;
         let run = self.run_of(session);
         run.cancel_live();

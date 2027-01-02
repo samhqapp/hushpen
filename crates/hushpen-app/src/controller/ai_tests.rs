@@ -432,8 +432,7 @@ fn esc_while_cleaning_cancels_and_a_late_answer_changes_nothing(cx: &mut TestApp
     send_at(cx, &rig, 1_000, AppEvent::HoldDown).unwrap();
     send_at(cx, &rig, 3_000, AppEvent::HoldUp).unwrap();
     // The speech job runs; the AI job stays queued.
-    let transcribe = rig.work.borrow_mut().pop_front().unwrap();
-    transcribe();
+    run_speech(&rig);
     cx.run_until_parked();
     assert_eq!(machine_state(cx, &rig), State::Cleaning);
 
@@ -461,8 +460,7 @@ fn the_phase_reads_cleaning_text_state_while_the_ai_job_is_queued(cx: &mut TestA
     ai_answers(cx, &rig, Attempt::TimedOut, Ok(()));
     send_at(cx, &rig, 1_000, AppEvent::HoldDown).unwrap();
     send_at(cx, &rig, 3_000, AppEvent::HoldUp).unwrap();
-    let transcribe = rig.work.borrow_mut().pop_front().unwrap();
-    transcribe();
+    run_speech(&rig);
     cx.run_until_parked();
     assert_eq!(machine_state(cx, &rig), State::Cleaning);
     let state = rig

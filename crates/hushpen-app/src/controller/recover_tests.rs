@@ -7,6 +7,7 @@ use hushpen_core::error::MIC_UNAVAILABLE;
 use hushpen_core::insert::Chord;
 use hushpen_store::history::{self, Row};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 fn rows(rig: &Rig) -> Vec<Row> {
     history::page(&rig.storage.database, "", None, 50)
@@ -47,6 +48,11 @@ fn recover_in_time_transcribes_the_cancelled_dictation_and_pastes_it(cx: &mut Te
     say(&rig, outcome_text("brought back", "en"));
     cancel_while_listening(cx, &rig);
     assert!(offered(cx, &rig));
+    assert_eq!(
+        rig.mic_backend.stops.load(Ordering::SeqCst),
+        1,
+        "the microphone is off while Recover waits"
+    );
     assert!(rig.specs.lock().unwrap().is_empty());
 
     recover_at(cx, &rig, 2_800 + RECOVER_MS - 1).unwrap();

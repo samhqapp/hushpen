@@ -32,12 +32,15 @@ pub type Work = Rc<RefCell<VecDeque<Box<dyn FnOnce() + Send>>>>;
 pub struct FakeMic {
     pub start_error: Mutex<Option<CaptureError>>,
     pub starts: std::sync::atomic::AtomicUsize,
+    /// How many sessions let the microphone go.
+    pub stops: Arc<std::sync::atomic::AtomicUsize>,
     /// The sink of the newest session, so a test can send levels.
     pub sink: Mutex<Option<EventSink>>,
 }
 
 struct FakeSession {
     path: PathBuf,
+    stops: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl MicBackend for FakeMic {
@@ -59,12 +62,14 @@ impl MicBackend for FakeMic {
         }
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"wav").unwrap();
-        Ok(Box::new(FakeSession { path }))
+        let stops = Arc::clone(&self.stops);
+        Ok(Box::new(FakeSession { path, stops }))
     }
 }
 
 impl MicSession for FakeSession {
     fn stop(self: Box<Self>) -> Result<Finished, CaptureError> {
+        self.stops.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(Finished {
             path: self.path,
             samples: 16_000,
@@ -261,6 +266,7 @@ pub fn rig(cx: &mut TestAppContext, files: &[&str], chosen: &str) -> Rig {
     let mic_backend = Arc::new(FakeMic {
         start_error: Mutex::new(None),
         starts: std::sync::atomic::AtomicUsize::new(0),
+        stops: Arc::default(),
         sink: Mutex::default(),
     });
     let mic = cx.new(|cx| Mic::new(Rc::clone(&storage), mic_backend.clone(), cx));
@@ -335,6 +341,14 @@ pub fn rig(cx: &mut TestAppContext, files: &[&str], chosen: &str) -> Rig {
         mic_backend,
         now,
         _tmp: tmp,
+    }
+}
+
+/// Runs the two jobs of a stopped dictation: the end of its recording, and its transcription.
+pub fn run_speech(rig: &Rig) {
+    for _ in 0..2 {
+        let job = rig.work.borrow_mut().pop_front().unwrap();
+        job();
     }
 }
 
