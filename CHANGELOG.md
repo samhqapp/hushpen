@@ -153,6 +153,8 @@
 
 ### Fixed
 
+- **The microphone turns off as soon as you press Escape.** It used to stay on for
+  four more seconds after you cancelled a dictation.
 - **Parakeet 110M finishes dictation on the first try.** On phones, Windows,
   Linux and Macs, Hushpen could start the recording over after you stopped
   speaking, leaving you waiting for the text.
