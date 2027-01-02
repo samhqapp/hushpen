@@ -7,6 +7,8 @@ struct World {
     open_ms: Arc<AtomicU64>,
     fail: Arc<Mutex<Option<CaptureError>>>,
     device: Arc<Mutex<String>>,
+    /// The stream runs from the open on, as with ALSA.
+    restless: Arc<AtomicBool>,
     log: Arc<Mutex<Vec<&'static str>>>,
     route: Arc<Mutex<Option<Arc<Route>>>>,
 }
@@ -27,7 +29,17 @@ impl Playable for FakeStream {
 
 struct FakeBackend(World);
 
+impl Drop for FakeStream {
+    fn drop(&mut self) {
+        lock(&self.0).push("close");
+    }
+}
+
 impl Backend for FakeBackend {
+    fn rests(&mut self) -> bool {
+        !self.0.restless.load(Ordering::SeqCst)
+    }
+
     fn open(
         &mut self,
         _selection: &str,
@@ -496,4 +508,111 @@ fn a_stream_that_is_replaced_during_a_session_does_not_hold_up_its_stop() {
     let before = Instant::now();
     handle.shut_down();
     assert!(before.elapsed() < Duration::from_millis(500));
+}
+
+/// A stream that cannot rest is open only while something records.
+#[test]
+fn a_microphone_that_cannot_rest_opens_for_each_recording_and_closes_after_it() {
+    let world = World::default();
+    world.restless.store(true, Ordering::SeqCst);
+    world.open_ms.store(50, Ordering::SeqCst);
+    let hub = hub(&world);
+    hub.warm("default");
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(world.opens.load(Ordering::SeqCst), 0, "nothing records yet");
+
+    for round in 1..=2 {
+        let session = session();
+        let handle = hub.attach("default", &session.tx, &session.sink).unwrap();
+        assert_eq!(next_event(&session), CaptureEvent::Started);
+        assert_eq!(world.opens.load(Ordering::SeqCst), round);
+        push(&world);
+        assert!(matches!(
+            session.frames.recv_timeout(Duration::from_secs(1)),
+            Ok(Msg::Frames { .. })
+        ));
+        handle.shut_down();
+        assert_eq!(lock(&world.log).split_off(0), ["play", "close"]);
+        // The next one waits as well.
+        hub.warm("default");
+    }
+
+    // A start right behind a stop opens the stream again, and is not lost with the old one.
+    let (one, two) = (session(), session());
+    let first = hub.attach("default", &one.tx, &one.sink).unwrap();
+    assert_eq!(next_event(&one), CaptureEvent::Started);
+    first.stop.send(Command::Detach(first.id)).unwrap();
+    let second = hub.attach("default", &two.tx, &two.sink).unwrap();
+    assert_eq!(next_event(&two), CaptureEvent::Started);
+    second.shut_down();
+    assert_eq!(*lock(&world.log), ["play", "close", "play", "close"]);
+
+    *lock(&world.fail) = Some(CaptureError::unavailable("gone"));
+    let session = session();
+    let _handle = hub.attach("default", &session.tx, &session.sink).unwrap();
+    assert!(matches!(next_event(&session), CaptureEvent::StartFailed(_)));
+}
+
+/// How long the first sample takes after a start, for each sound system: with the stream opened
+/// ahead, and with one that opens at the start.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs a real microphone that always sends, through PulseAudio and ALSA"]
+fn the_first_sample_of_each_real_sound_system() {
+    struct Real(CpalBackend, bool);
+    impl Backend for Real {
+        fn rests(&mut self) -> bool {
+            self.1
+        }
+        fn open(
+            &mut self,
+            selection: &str,
+            route: &Arc<Route>,
+            last_data: &Arc<AtomicU64>,
+            epoch: Instant,
+        ) -> Result<Opened, CaptureError> {
+            self.0.open(selection, route, last_data, epoch)
+        }
+        fn resolve(&mut self, selection: &str) -> Option<String> {
+            self.0.resolve(selection)
+        }
+        fn present(&mut self, device: &str) -> bool {
+            self.0.present(device)
+        }
+    }
+    for id in [cpal::HostId::PulseAudio, cpal::HostId::Alsa] {
+        for ahead in [true, false] {
+            let hub = MicHub::with_factory(Arc::new(move || {
+                let host = cpal::host_from_id(id).map(Arc::new).ok();
+                Box::new(Real(CpalBackend { host }, ahead))
+            }));
+            let mut times = Vec::new();
+            for _ in 0..7 {
+                hub.warm("default");
+                thread::sleep(Duration::from_millis(1500));
+                let session = session();
+                let asked = Instant::now();
+                let handle = hub.attach("default", &session.tx, &session.sink).unwrap();
+                let first = session.frames.recv_timeout(Duration::from_secs(5)).unwrap();
+                let Msg::Frames {
+                    rate,
+                    channels,
+                    data,
+                    ..
+                } = first
+                else {
+                    panic!("a sound first")
+                };
+                let came = asked.elapsed().as_millis() as u64;
+                let holds = data.len() as u64 * 1000 / u64::from(rate) / u64::from(channels);
+                thread::sleep(Duration::from_millis(300));
+                let ending = Instant::now();
+                handle.shut_down();
+                times.push((came, holds, ending.elapsed().as_millis() as u64));
+            }
+            println!(
+                "{id:?} opened ahead: {ahead}, ms to the first sound, ms in it, ms to stop: {times:?}"
+            );
+        }
+    }
 }

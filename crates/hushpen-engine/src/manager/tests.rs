@@ -74,6 +74,7 @@ fn gpu_deadline_retries_even_with_pongs() {
         if loading {
             manager.gpu = false;
             manager.command(Cmd::Load {
+                auto_language: false,
                 spec: LoadSpec {
                     path: "model".into(),
                     gpu: true,

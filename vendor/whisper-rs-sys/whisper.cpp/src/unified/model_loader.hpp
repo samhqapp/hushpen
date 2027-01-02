@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
@@ -157,7 +158,7 @@ class ModelLoader {
 public:
     ModelLoader() = default;
     ~ModelLoader();
-    bool load(const std::string& path);
+    bool load(const std::string& path, bool device = false);
     // Loads one component of a bundle GGUF (docs/bundle.md). Reads only that
     // component's tensors; the tensors and keys are seen under their original
     // names. load() refuses a bundle with a message that points here.
@@ -195,6 +196,8 @@ public:
     const hushpen_decoder_model* cpu_decoder() const { return host_ctx_ ? &cpu_decoder_ : nullptr; }
 #endif
 private:
+    std::unique_ptr<FILE, decltype(&std::fclose)> source_{nullptr, std::fclose};
+    const void* weight(const ggml_tensor* t, std::vector<uint8_t>& scratch);
 #ifdef HUSHPEN_CPU_DECODER
     // Copies the predictor and joint into host_ctx_ as F32 and adds them to `map`.
     bool make_cpu_decoder(std::unordered_map<std::string, ggml_tensor*>& map);

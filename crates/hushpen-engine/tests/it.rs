@@ -18,6 +18,10 @@ use hushpen_engine::{
 mod child;
 #[path = "it/import.rs"]
 mod import;
+#[cfg(target_os = "macos")]
+#[path = "it/mac_memory.rs"]
+#[allow(unsafe_code)]
+mod mac_memory;
 #[path = "it/memory.rs"]
 mod memory;
 #[path = "it/parakeet.rs"]

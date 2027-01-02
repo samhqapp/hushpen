@@ -58,6 +58,7 @@ struct cohere_v2_result {
 struct cohere_v2_context_params cohere_v2_context_default_params(void);
 struct cohere_v2_context* cohere_v2_init_from_file(const char* path, struct cohere_v2_context_params params);
 void cohere_v2_free(struct cohere_v2_context* ctx);
+void cohere_v2_release_scratch(struct cohere_v2_context* ctx);
 
 // language: one of the supported codes, "auto" or NULL (= auto).
 // mode: "verbatim" (default when NULL) or "clean".
