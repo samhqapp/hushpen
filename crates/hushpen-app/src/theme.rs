@@ -24,24 +24,42 @@ macro_rules! tokens {
 /// The Dark colors as `0xRRGGBBAA`.
 pub mod dark {
     tokens!(TABLE: u32 {
-        CONTENT = 0x1C1C1EFF, "dark-content";
-        SIDEBAR = 0x242426FF, "dark-sidebar";
-        SIDEBAR_BLUR = 0x242426CC, "dark-sidebar-blur";
-        GROUP = 0x28282AFF, "dark-group";
+        CONTENT = 0x0D0D0EFF, "dark-content";
+        SIDEBAR = 0x141415FF, "dark-sidebar";
+        GROUP = 0x252528FF, "dark-group";
         SELECTION = 0xFFFFFF1C, "dark-selection";
-        CONTROL = 0xFFFFFF16, "dark-control";
-        LABEL = 0xFFFFFFEE, "dark-label";
-        LABEL_SECONDARY = 0xFFFFFF97, "dark-label-secondary";
-        LABEL_TERTIARY = 0xFFFFFF40, "dark-label-tertiary";
-        SEPARATOR = 0xFFFFFF14, "dark-separator";
-        ACCENT = 0x0A84FFFF, "dark-accent";
-        SUCCESS = 0x30D158FF, "dark-success";
-        WARNING = 0xFF9F0AFF, "dark-warning";
-        ERROR = 0xFF453AFF, "dark-error";
-        SCRIM = 0x00000066, "dark-scrim";
-        SEGMENT = 0xFFFFFF38, "dark-segment";
-        MENU = 0x2B2B2DFF, "dark-menu";
-        SHADOW = 0x00000080, "dark-shadow";
+        CONTROL = 0xFFFFFF19, "dark-control";
+        LABEL = 0xECECEEFF, "dark-label";
+        LABEL_SECONDARY = 0xB1B1B5FF, "dark-label-secondary";
+        LABEL_TERTIARY = 0x98989DFF, "dark-label-tertiary";
+        SEPARATOR = 0xFFFFFF18, "dark-separator";
+        ACCENT = 0x1B70E0FF, "dark-accent";
+        SUCCESS = 0x55CC73FF, "dark-success";
+        WARNING = 0xFFB13DFF, "dark-warning";
+        ERROR = 0xFF857BFF, "dark-error";
+        SCRIM = 0x000000A6, "dark-scrim";
+        SEGMENT = 0xFFFFFF2C, "dark-segment";
+        MENU = 0x2D2D30FF, "dark-menu";
+        SHADOW = 0x000000B3, "dark-shadow";
+        CARD_EDGE = 0xFFFFFF0D, "dark-card-edge";
+        CARD_TOP = 0xFFFFFF2B, "dark-card-top";
+        MENU_EDGE = 0xFFFFFF26, "dark-menu-edge";
+        SHEET_EDGE = 0xFFFFFF33, "dark-sheet-edge";
+        TRACK = 0xFFFFFF22, "dark-track";
+        MAP_EMPTY = 0xFFFFFF10, "dark-map-empty";
+        SWITCH_OFF = 0x6E6E73FF, "dark-switch-off";
+        KNOB = 0xEFEFF1FF, "dark-knob";
+        CONNECTOR = 0x808085FF, "dark-connector";
+        LABEL_SELECTED = 0xD0D0D4FF, "dark-label-selected";
+        ACCENT_TEXT = 0x5FA9FFFF, "dark-accent-text";
+        ACCENT_MARK = 0x0A84FFFF, "dark-accent-mark";
+        ERROR_SIGN = 0xFF6157FF, "dark-error-sign";
+        HOVER = 0xFFFFFF10, "dark-hover";
+        HOVER_ACCENT = 0x0000001F, "dark-hover-accent";
+        FOCUS = 0xFFFFFF2E, "dark-focus";
+        NAV_SELECTION = 0xFFFFFF1F, "dark-nav-selection";
+        KEY_FACE = 0x545458FF, "dark-key-face";
+        KEY_LIP = 0x00000073, "dark-key-lip";
     });
 }
 
@@ -96,20 +114,15 @@ pub mod chrome {
     }
 
     impl Sidebar {
-        /// The fill for an appearance, or `None` where the sidebar is see-through.
+        /// The fill for an appearance, or `None` where the native material shows. In Dark the
+        /// fill is solid on every system: a light window behind a see-through sidebar makes it
+        /// lighter than the cards.
         pub fn fill(self, dark: bool) -> Option<super::Rgba> {
             match self {
+                _ if dark => Some(super::rgba(super::dark::SIDEBAR)),
                 Sidebar::Native => None,
-                Sidebar::Blurred => Some(super::rgba(if dark {
-                    super::dark::SIDEBAR_BLUR
-                } else {
-                    super::light::SIDEBAR_BLUR
-                })),
-                Sidebar::Solid => Some(super::rgba(if dark {
-                    super::dark::SIDEBAR
-                } else {
-                    super::light::SIDEBAR
-                })),
+                Sidebar::Blurred => Some(super::rgba(super::light::SIDEBAR_BLUR)),
+                Sidebar::Solid => Some(super::rgba(super::light::SIDEBAR)),
             }
         }
 
@@ -607,6 +620,8 @@ pub struct Palette {
     pub label: Rgba,
     pub label_secondary: Rgba,
     pub label_tertiary: Rgba,
+    /// Secondary words on a selected row.
+    pub label_selected: Rgba,
     pub separator: Rgba,
     pub accent: Rgba,
     pub success: Rgba,
@@ -620,6 +635,47 @@ pub struct Palette {
     pub menu: Rgba,
     pub shadow: Rgba,
     pub on_accent: Rgba,
+    // Colors named by their job. Light takes each one from a shared token above; Dark has a
+    // value of its own where the shared one is hard to see.
+    /// The stroke around a card.
+    pub card_edge: Rgba,
+    /// The thin light along the top of a card, in a look that has one.
+    pub card_top: Option<Rgba>,
+    /// The line between two rows of a card.
+    pub line: Rgba,
+    /// The stroke around an open menu.
+    pub menu_edge: Rgba,
+    /// The stroke around a sheet.
+    pub sheet_edge: Rgba,
+    /// The square behind the icon of a step or a model.
+    pub tile: Rgba,
+    /// The empty part of a slider and of a progress bar.
+    pub track: Rgba,
+    /// A day with no words on the map of Home. It stays darker than a day with few words.
+    pub map_empty: Rgba,
+    /// The empty dots of a meter.
+    pub dot_empty: Rgba,
+    /// A switch that is off, and the knob of a switch or a slider.
+    pub switch_off: Rgba,
+    pub knob: Rgba,
+    /// The arrow between two steps, and the dashes around a step that is off.
+    pub connector: Rgba,
+    /// Blue words, such as a link. A fill needs a deeper blue than words do.
+    pub accent_text: Rgba,
+    /// The blue of a part with no words on it: a switch, a slider, a dot, a day of the map.
+    pub accent_mark: Rgba,
+    /// The small mark on something that does not work.
+    pub error_sign: Rgba,
+    /// A row or a control under the pointer, and a control under a press or the keyboard.
+    pub hover_fill: Rgba,
+    /// A blue button under the pointer. Its white words stay easy to read.
+    pub hover_accent: Rgba,
+    pub focus_fill: Rgba,
+    /// The row of the sidebar that is open.
+    pub nav_selection: Rgba,
+    /// The face of a key, and the darker lip under it.
+    pub key_face: Rgba,
+    pub key_lip: Rgba,
 }
 
 impl Palette {
@@ -636,6 +692,7 @@ impl Palette {
                     label: rgba($set::LABEL),
                     label_secondary: rgba($set::LABEL_SECONDARY),
                     label_tertiary: rgba($set::LABEL_TERTIARY),
+                    label_selected: rgba($set::LABEL_SECONDARY),
                     separator: rgba($set::SEPARATOR),
                     accent: rgba($set::ACCENT),
                     success: rgba($set::SUCCESS),
@@ -646,24 +703,80 @@ impl Palette {
                     menu: rgba($set::MENU),
                     shadow: rgba($set::SHADOW),
                     on_accent: rgba(chrome::ON_ACCENT),
+                    card_edge: rgba($set::SEPARATOR),
+                    card_top: None,
+                    line: rgba($set::SEPARATOR),
+                    menu_edge: rgba($set::SEPARATOR),
+                    sheet_edge: rgba($set::SEPARATOR),
+                    tile: rgba($set::CONTROL),
+                    track: rgba($set::CONTROL),
+                    map_empty: rgba($set::CONTROL),
+                    dot_empty: rgba($set::SEPARATOR),
+                    switch_off: rgba($set::LABEL_TERTIARY),
+                    knob: rgba(chrome::ON_ACCENT),
+                    connector: rgba($set::LABEL_TERTIARY),
+                    accent_text: rgba($set::ACCENT),
+                    accent_mark: rgba($set::ACCENT),
+                    error_sign: rgba($set::ERROR),
+                    hover_fill: faded(rgba($set::SELECTION), 0.6),
+                    hover_accent: faded(rgba($set::SELECTION), 0.6),
+                    focus_fill: faded(rgba($set::CONTROL), 2.0),
+                    nav_selection: rgba($set::SELECTION),
+                    key_face: rgba($set::SEGMENT),
+                    key_lip: rgba($set::LABEL_TERTIARY),
                 }
             };
         }
         match appearance {
-            Appearance::Dark => palette!(dark),
+            Appearance::Dark => Self {
+                card_edge: rgba(dark::CARD_EDGE),
+                card_top: Some(rgba(dark::CARD_TOP)),
+                menu_edge: rgba(dark::MENU_EDGE),
+                sheet_edge: rgba(dark::SHEET_EDGE),
+                track: rgba(dark::TRACK),
+                map_empty: rgba(dark::MAP_EMPTY),
+                dot_empty: rgba(dark::TRACK),
+                switch_off: rgba(dark::SWITCH_OFF),
+                knob: rgba(dark::KNOB),
+                connector: rgba(dark::CONNECTOR),
+                label_selected: rgba(dark::LABEL_SELECTED),
+                accent_text: rgba(dark::ACCENT_TEXT),
+                accent_mark: rgba(dark::ACCENT_MARK),
+                error_sign: rgba(dark::ERROR_SIGN),
+                hover_fill: rgba(dark::HOVER),
+                hover_accent: rgba(dark::HOVER_ACCENT),
+                focus_fill: rgba(dark::FOCUS),
+                nav_selection: rgba(dark::NAV_SELECTION),
+                key_face: rgba(dark::KEY_FACE),
+                key_lip: rgba(dark::KEY_LIP),
+                ..palette!(dark)
+            },
             Appearance::Light => palette!(light),
         }
     }
 
-    /// The fill of a row under the pointer: half the selection fill.
-    pub fn hover(&self) -> Rgba {
-        faded(self.selection, 0.6)
+    /// The palette for what a row shows: on a selected one the secondary words and a switch that
+    /// is off are lighter.
+    pub fn in_row(self, selected: bool) -> Self {
+        if !selected {
+            return self;
+        }
+        Self {
+            label_secondary: self.label_selected,
+            switch_off: self.connector,
+            ..self
+        }
     }
 
-    /// The fill of a control under keyboard focus: twice the control fill, a step above hover.
+    /// The fill of a row under the pointer, weaker than the selection fill.
+    pub fn hover(&self) -> Rgba {
+        self.hover_fill
+    }
+
+    /// The fill of a control under keyboard focus, a step above hover.
     /// No control draws a focus ring (D-32).
     pub fn focus(&self) -> Rgba {
-        faded(self.control, 2.0)
+        self.focus_fill
     }
 }
 
@@ -836,6 +949,9 @@ pub mod hud {
         pub const STATUS_SUCCESS: u32 = 0x30D158;
         /// The edge of the pill: white 10% on the pill fill, the separator of DESIGN.md.
         pub const BAR_EDGE: u32 = 0x353535;
+        /// The pill and its edge while the app is in Dark: the fill of a card.
+        pub const DARK_SURFACE: u32 = super::super::dark::GROUP >> 8;
+        pub const DARK_EDGE: u32 = 0x3B3B3E;
     }
 
     pub mod size {
@@ -927,6 +1043,117 @@ mod tests {
                 (key == field).then(|| value.trim().trim_matches('"').to_string())
             })
             .unwrap_or_else(|| panic!("DESIGN.md has no {name}.{field}"))
+    }
+
+    /// Light takes every color with a job of its own from a shared token.
+    #[test]
+    fn light_has_no_color_of_its_own_for_a_job() {
+        let palette = Palette::of(Appearance::Light);
+        for (job, shared) in [
+            (palette.card_edge, palette.separator),
+            (palette.line, palette.separator),
+            (palette.menu_edge, palette.separator),
+            (palette.sheet_edge, palette.separator),
+            (palette.dot_empty, palette.separator),
+            (palette.tile, palette.control),
+            (palette.track, palette.control),
+            (palette.map_empty, palette.control),
+            (palette.switch_off, palette.label_tertiary),
+            (palette.connector, palette.label_tertiary),
+            (palette.knob, palette.on_accent),
+            (palette.accent_text, palette.accent),
+            (palette.accent_mark, palette.accent),
+            (palette.error_sign, palette.error),
+            (palette.hover(), faded(palette.selection, 0.6)),
+            (palette.hover_accent, palette.hover()),
+            (palette.focus(), faded(palette.control, 2.0)),
+            (palette.nav_selection, palette.selection),
+            (palette.label_selected, palette.label_secondary),
+        ] {
+            assert_eq!(job, shared);
+        }
+        assert_eq!(palette.card_top, None);
+    }
+
+    /// The contrast of `front` over `back`, as WCAG counts it.
+    fn contrast(front: Rgba, back: Rgba) -> f32 {
+        let light = |color: Rgba| {
+            let part = |c: f32| {
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * part(color.r) + 0.7152 * part(color.g) + 0.0722 * part(color.b)
+        };
+        let (a, b) = (light(on(front, back)), light(back));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// What `front` looks like on `back`.
+    fn on(front: Rgba, back: Rgba) -> Rgba {
+        let mix = |f: f32, b: f32| f * front.a + b * (1.0 - front.a);
+        Rgba {
+            r: mix(front.r, back.r),
+            g: mix(front.g, back.g),
+            b: mix(front.b, back.b),
+            a: 1.0,
+        }
+    }
+
+    #[test]
+    fn every_dark_surface_is_a_clear_step_and_its_words_are_easy_to_read() {
+        let p = Palette::of(Appearance::Dark);
+        let control = on(p.control, p.group);
+        let selected = on(p.selection, p.group);
+        for (name, front, back, least) in [
+            ("page to card", p.group, p.content, 1.25),
+            ("card to control", control, p.group, 1.25),
+            ("words on a card", p.label, p.group, 7.0),
+            ("words on a control", p.label, control, 7.0),
+            ("words on a segment", p.label, on(p.segment, control), 4.5),
+            ("small words on a card", p.label_secondary, p.group, 7.0),
+            ("small words on a menu", p.label_secondary, p.menu, 4.5),
+            ("small words on a control", p.label_secondary, control, 4.5),
+            (
+                "small words on a selected row",
+                p.label_selected,
+                selected,
+                7.0,
+            ),
+            ("a link on a card", p.accent_text, p.group, 4.5),
+            ("quiet words on a menu", p.label_tertiary, p.menu, 4.5),
+            (
+                "words of the recorder",
+                p.label_selected,
+                on(p.focus(), p.group),
+                4.5,
+            ),
+            ("white words on blue", p.on_accent, p.accent, 4.5),
+            (
+                "white words on blue under the pointer",
+                p.on_accent,
+                on(p.hover_accent, p.accent),
+                4.5,
+            ),
+            ("green words", p.success, p.group, 4.5),
+            ("orange sign", p.warning, p.group, 4.5),
+            ("red words", p.error, p.group, 4.5),
+            ("red words on a menu", p.error, p.menu, 4.5),
+            ("red sign", p.error_sign, p.group, 4.5),
+            ("a switch that is on", p.accent_mark, p.group, 3.0),
+            ("a switch that is off", p.switch_off, p.group, 3.0),
+            ("the line between steps", p.connector, p.group, 3.0),
+        ] {
+            let found = contrast(front, back);
+            assert!(found >= least, "{name}: {found:.2}, want {least}");
+        }
+        let sidebar = Palette::of(Appearance::Dark).sidebar;
+        assert!(
+            sidebar.g < p.group.g,
+            "the sidebar is calmer than the cards"
+        );
     }
 
     #[test]
@@ -1086,13 +1313,13 @@ mod tests {
     #[test]
     fn the_sidebar_fills_are_the_design_sidebar_colors() {
         use chrome::Sidebar;
-        assert_eq!(chrome::SIDEBAR_SOLID_DARK, 0x242426);
+        assert_eq!(chrome::SIDEBAR_SOLID_DARK, 0x141415);
         assert_eq!(chrome::SIDEBAR_SOLID_LIGHT, 0xEDEDEF);
-        assert_eq!(Sidebar::Solid.fill(true), Some(rgba(0x242426FF)));
+        assert_eq!(Sidebar::Solid.fill(true), Some(rgba(0x141415FF)));
         assert_eq!(Sidebar::Solid.fill(false), Some(rgba(0xEDEDEFFF)));
-        assert_eq!(Sidebar::Blurred.fill(true), Some(rgba(0x242426CC)));
+        assert_eq!(Sidebar::Blurred.fill(true), Some(rgba(0x141415FF)));
         assert_eq!(Sidebar::Blurred.fill(false), Some(rgba(0xEDEDEFCC)));
-        assert_eq!(Sidebar::Native.fill(true), None);
+        assert_eq!(Sidebar::Native.fill(true), Some(rgba(0x141415FF)));
         assert_eq!(Sidebar::Native.fill(false), None);
     }
 
@@ -1136,9 +1363,9 @@ mod tests {
     fn each_appearance_reads_its_own_tokens() {
         let dark = Palette::of(Appearance::Dark);
         let light = Palette::of(Appearance::Light);
-        assert_eq!(dark.content, rgba(0x1C1C1EFF));
+        assert_eq!(dark.content, rgba(0x0D0D0EFF));
         assert_eq!(light.content, rgba(0xF4F4F5FF));
-        assert_eq!(dark.accent, rgba(0x0A84FFFF));
+        assert_eq!(dark.accent, rgba(0x1B70E0FF));
         assert_eq!(light.accent, rgba(0x007AFFFF));
         assert_eq!(dark.on_accent, light.on_accent);
         assert_ne!(dark.label, light.label);
@@ -1178,6 +1405,7 @@ mod tests {
     #[test]
     fn the_flow_bar_is_a_dark_hud_whatever_the_window_shows() {
         assert_eq!(hud::color::SURFACE_ELEVATED, 0x1F1F1F);
+        assert_eq!(hud::color::DARK_SURFACE, 0x252528);
     }
 
     #[test]

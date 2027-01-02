@@ -387,7 +387,7 @@ pub fn sheet(history: &Entity<History>, window: &mut Window, cx: &mut App) -> Op
             .rounded(px(radius::GROUP))
             .bg(palette.group)
             .border_1()
-            .border_color(palette.separator)
+            .border_color(palette.card_edge)
             .text_token(BODY)
             .text_color(palette.label)
             .children(text.lines().map(|line| {

@@ -407,7 +407,7 @@ impl Render for TalkBar {
                     |_, _, _| (),
                     move |area, (), window, cx| {
                         bounds.set(area);
-                        paint(area, place, phases, palette.accent, window);
+                        paint(area, place, phases, palette.accent_mark, window);
                         follow_pointer(&bar, window);
                         let sight = window.content_mask().bounds;
                         let seen = sight.top() <= area.top() && area.bottom() <= sight.bottom();

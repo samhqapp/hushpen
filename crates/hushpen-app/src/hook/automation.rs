@@ -798,10 +798,7 @@ mod tests {
         );
         // The test window has no native view, so it has no material on any system.
         assert_eq!(state["window"]["sidebar_material"], "none");
-        assert_eq!(
-            state["window"]["sidebar_fill"],
-            if translucent { "none" } else { "#242426" }
-        );
+        assert_eq!(state["window"]["sidebar_fill"], "#141415");
         if translucent {
             assert_eq!(state["window"]["root_fill"], "none");
         } else {
@@ -839,9 +836,9 @@ mod tests {
             hushpen_core::os::Os::current() == hushpen_core::os::Os::Mac,
             light,
         ) {
-            (true, _) => "none",
+            (_, false) => "#141415",
+            (true, true) => "none",
             (false, true) => "#EDEDEF",
-            (false, false) => "#242426",
         };
         let root_fill = |light: bool| match (
             hushpen_core::os::Os::current() == hushpen_core::os::Os::Mac,
@@ -849,7 +846,7 @@ mod tests {
         ) {
             (true, _) => "none",
             (false, true) => "#F4F4F5",
-            (false, false) => "#1C1C1E",
+            (false, false) => "#0D0D0E",
         };
 
         let before = state(cx, &fixture);

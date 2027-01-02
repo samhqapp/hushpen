@@ -8,16 +8,23 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Where a token may be used: a file under `src`, the function that holds the use, the token.
-const ALLOWED: [(&str, &str, &str); 47] = [
-    // The drop zone outlines in it while files are dragged over the window, as a drop target.
-    ("import/panel.rs", "drop_zone", "accent"),
+const ALLOWED: [(&str, &str, &str); 53] = [
+    // A drop target and the files on it, while files are dragged over the window.
+    ("files/drop.rs", "target", "accent"),
+    ("files/drop.rs", "fan", "accent"),
+    // Talk back: Play, how much of a text was heard, the voice in use, and the sentence you hear.
+    ("read_aloud/page.rs", "recent_row", "accent"),
+    ("read_aloud/page.rs", "play", "accent"),
+    ("read_aloud/page.rs", "voice_row", "accent"),
+    ("read_aloud/reader.rs", "sentence_mark", "accent"),
     // The default button fills with it; the plain button is a link and takes it for text.
     ("ui/controls.rs", "push_button", "accent"),
     // The track of a switch that is on, and the filled part of a slider.
     ("ui/controls.rs", "switch", "accent"),
-    ("ui/controls.rs", "slider", "accent"),
+    ("ui/controls.rs", "slider_frame", "accent"),
     // Status words: Ready, Failed. The warning token also colors the attention icon.
     ("ui/rows.rs", "notice_row", "error"),
+    ("agents_page/panel.rs", "talk", "error"),
     ("dictation/panel.rs", "status_tone", "success"),
     ("dictation/panel.rs", "status_tone", "error"),
     ("import/panel.rs", "status_of", "success"),
@@ -56,9 +63,8 @@ const ALLOWED: [(&str, &str, &str); 47] = [
     ("devices/panel.rs", "render", "accent"),
     ("devices/panel.rs", "route_section", "accent"),
     ("devices/add.rs", "steps", "error"),
-    // Progress and data: the file stack on the drop card, a file's progress ring, the Home
+    // Progress and data: a file's progress ring, the Home
     // activity map, and the blue accuracy dots of a model row.
-    ("import/panel.rs", "stack", "accent"),
     ("import/panel.rs", "item_row", "accent"),
     ("home.rs", "map", "accent"),
     ("models/panel.rs", "meters", "accent"),
@@ -80,6 +86,7 @@ const ALLOWED: [(&str, &str, &str); 47] = [
     // A step of the path in Settings that cannot work.
     ("settings/panel/path.rs", "render", "error"),
     ("settings/panel/path.rs", "tile", "error"),
+    ("settings/panel/path.rs", "mark", "error"),
     // The caret in the small screen, and the text the example shows as the result.
     ("settings/panel/screen.rs", "document", "accent"),
     ("settings/panel/example.rs", "example", "accent"),

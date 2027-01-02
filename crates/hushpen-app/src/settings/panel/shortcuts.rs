@@ -12,8 +12,10 @@ use hushpen_core::shortcut::Slot;
 const COLUMN_FIELD: f32 = 160.0;
 
 pub fn keys_off(page: &Page, cx: &mut App) -> Option<AnyElement> {
-    let button = super::open_permissions(page, "shortcut.permissions");
-    panel::keys_off_row(page.shortcuts.as_ref()?, button, cx)
+    let shortcuts = page.shortcuts.as_ref()?;
+    let message = shortcuts.read(cx).why_off()?.to_owned();
+    let button = super::open_permissions(page, "shortcut.permissions", &message);
+    panel::keys_off_row(shortcuts, button, cx)
 }
 
 pub fn slot(page: &Page, slot: Slot, cx: &mut App) -> Vec<AnyElement> {

@@ -336,7 +336,7 @@ fn profile_line(
             svg()
                 .path(IconName::Check.path())
                 .size(px(size::GLYPH))
-                .text_color(palette.accent)
+                .text_color(palette.accent_text)
         }));
     // The two stand beside each other, so they share a width. The one of the menus in this card
     // would leave no room for the name.

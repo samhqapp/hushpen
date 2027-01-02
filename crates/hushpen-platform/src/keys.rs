@@ -53,6 +53,9 @@ impl Reason {
     }
 }
 
+/// What the app says everywhere while the system keeps the shortcut key from it.
+pub const NEEDS_PERMISSION: &str = "Allow Hushpen to see your shortcut key.";
+
 /// Why global keys are off, in words the user can read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unavailable {

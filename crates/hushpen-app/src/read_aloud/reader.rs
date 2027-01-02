@@ -282,7 +282,7 @@ fn sentence_mark(
     } else {
         0.13
     };
-    let tone: Hsla = theme::faded(palette.accent, depth).into();
+    let tone: Hsla = theme::faded(palette.accent_mark, depth).into();
     canvas(
         |_, _, _| (),
         move |_, _, window, _| {

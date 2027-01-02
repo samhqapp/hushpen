@@ -5,12 +5,12 @@
 use super::{Page, settings_id};
 use crate::motion;
 use crate::settings::{Settings, slots};
-use crate::theme::{self, Palette, SECONDARY, StyledType, radius, size, space};
+use crate::theme::{self, Palette, SECONDARY, StyledType, hud, radius, size, space};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, Entity, FocusHandle, InteractiveElement, IntoElement,
     ParentElement, RenderOnce, Rgba, Role, StatefulInteractiveElement, Styled, Toggled, Window,
-    div, px, relative, rgba,
+    div, px, relative, rgb, rgba,
 };
 
 const HEIGHT: f32 = 178.0;
@@ -44,12 +44,12 @@ impl Paint {
     fn of(palette: Palette) -> Self {
         if palette.appearance.is_dark() {
             Self {
-                desk: rgba(0x2B313AFF),
-                menu_bar: rgba(0x454A52FF),
+                desk: rgba(0x3A414CFF),
+                menu_bar: rgba(0x555B65FF),
                 paper: rgba(0x1C1E22FF),
                 text: rgba(0x3A3D44FF),
                 words: rgba(0xB4BCC8FF),
-                pill: rgba(0x0B0B0CFF),
+                pill: rgb(hud::color::DARK_SURFACE),
                 wave: rgba(0xEEEEEEFF),
                 ghost: rgba(0xFFFFFF14),
                 ghost_edge: rgba(0x8A94A3FF),
@@ -222,7 +222,11 @@ fn document(palette: Palette, paint: &Paint) -> Div {
             .rounded(px(3.0))
             .bg(paint.text)
     };
-    let caret = div().flex_none().w(px(1.5)).h(px(13.0)).bg(palette.accent);
+    let caret = div()
+        .flex_none()
+        .w(px(1.5))
+        .h(px(13.0))
+        .bg(palette.accent_mark);
     div()
         .absolute()
         .top(px(48.0))

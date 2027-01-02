@@ -309,7 +309,7 @@ fn parts(palette: Palette, page: &Entity<AgentsPage>, no_voice: bool, cx: &App) 
                     .child(part.name()),
             )
             .child(div().flex_none().child(ui::switch(
-                palette,
+                palette.in_row(picked),
                 id(&format!("allow.{}", part.key())),
                 part.name(),
                 on,

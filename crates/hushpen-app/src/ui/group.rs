@@ -10,9 +10,9 @@ use crate::theme::{
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AbsoluteLength, AnyElement, App, Div, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Transformation, div, px,
-    radians, svg,
+    AbsoluteLength, AnyElement, App, BoxShadow, Div, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, Role, SharedString, StatefulInteractiveElement, Styled, Transformation, div,
+    point, px, radians, svg,
 };
 
 /// A section with a stroke and a soft fill. `rows` go in as they are; a line is drawn between
@@ -37,7 +37,7 @@ pub fn group_frame(
     id: SharedString,
     palette: Palette,
 ) -> impl IntoElement + ParentElement + Styled + InteractiveElement {
-    let mut group = div()
+    let group = div()
         .id(id)
         .test_support()
         .role(Role::Group)
@@ -47,12 +47,28 @@ pub fn group_frame(
         .overflow_hidden()
         .bg(palette.group)
         .rounded(px(radius::GROUP))
-        .border_1()
-        .border_color(palette.separator);
+        .border_1();
+    let mut group = edged(group, palette);
     let stroke = Some(AbsoluteLength::from(px(space::HAIRLINE)));
     let widths = &mut group.style().border_widths;
     (widths.top, widths.right, widths.bottom, widths.left) = (stroke, stroke, stroke, stroke);
     group
+}
+
+/// The color of the stroke of a card, and the thin light along its top in a look that has one.
+pub fn edged<T: Styled>(card: T, palette: Palette) -> T {
+    let card = card.border_color(palette.card_edge);
+    let Some(light) = palette.card_top else {
+        return card;
+    };
+    // Inside the card, so the light follows its round corners.
+    card.shadow(vec![BoxShadow {
+        color: light.into(),
+        offset: point(px(0.0), px(1.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(0.0),
+        inset: true,
+    }])
 }
 
 /// The room under the last row of a card, so its control ends as far from the bottom edge of the
@@ -261,7 +277,7 @@ pub fn line(palette: Palette) -> Div {
         .mx(px(size::ROW_PADDING))
         .flex_none()
         .h(theme::hairline())
-        .bg(palette.separator)
+        .bg(palette.line)
 }
 
 /// The title above a group, like a group title in System Settings: one line in the heading type

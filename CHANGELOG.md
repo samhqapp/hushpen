@@ -16,10 +16,9 @@
 - **A new main window.** Cards with round corners, more room in each row, and a calmer
   sidebar. It opens at 1175 x 750 instead of 940 x 600, and Settings, App & updates,
   Window size makes it smaller or larger.
-<!-- 2.9.0 wait #466
-- **A deep dark look.** The page is nearly black, cards and menus stand out from it,
-  and the sidebar has its own color.
--->
+- **A deep dark look with its own sidebar color.** The page is nearly black, and cards,
+  buttons and menus stand out from it. Small text is easier to read, and shortcut keys
+  look like keys.
 - **Settings starts from the problem,** such as "It does not hear me" or "It is slow".
   On top you see the steps from the key to your app, and a step that needs a fix is red
   and opens it. Models, Devices and About are in Settings now.
