@@ -60,6 +60,8 @@ private func part(_ value: Double, of goal: Double?) -> Double {
 struct RingsCard: View {
     let summary: StatsSummary
     let size: CGFloat
+    /// The three numbers side by side, for a card as wide as an upright iPad.
+    var across = false
 
     var body: some View {
         let rings = rings
@@ -68,6 +70,12 @@ struct RingsCard: View {
             Spacer(minLength: 0)
             // A narrow screen gets smaller rings, and large text goes below them.
             ViewThatFits(in: .horizontal) {
+                if across {
+                    HStack(spacing: 32) {
+                        RingStack(rings: rings, size: size)
+                        Legend(rings: rings, across: true)
+                    }
+                }
                 HStack(spacing: 22) {
                     RingStack(rings: rings, size: size)
                     Legend(rings: rings)
@@ -126,9 +134,11 @@ struct SmallRings: View {
 
 private struct Legend: View {
     let rings: [Ring]
+    var across = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let layout = across ? AnyLayout(HStackLayout(alignment: .top, spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+        layout {
             ForEach(Array(rings.enumerated()), id: \.offset) { _, ring in
                 VStack(alignment: .leading, spacing: 0) {
                     Text(ring.name).font(.subheadline.weight(.semibold)).foregroundStyle(ring.color)
@@ -138,6 +148,7 @@ private struct Legend: View {
                     }
                 }
                 .lineLimit(1)
+                .frame(maxWidth: across ? .infinity : nil, alignment: .leading)
                 .accessibilityElement(children: .combine)
             }
         }

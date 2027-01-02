@@ -45,6 +45,8 @@
   cards on Home, History, Settings, and Models now match it.
 - **The tab bar is at the bottom on Android tablets,** as on a phone. The sidebar
   is gone, and the list beside the page stays.
+- **Home on an upright tablet shows this week's numbers at once.** The rings, your
+  words, the time saved, and the days are open without a tap. Phones stay as they were.
 - **The icons over the phone keyboard are one even row.** They have one size and
   one line weight, and the gaps are the same from the settings icon to the
   microphone, with a few tools or with all of them.

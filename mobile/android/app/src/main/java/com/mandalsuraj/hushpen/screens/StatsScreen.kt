@@ -165,14 +165,21 @@ private fun short(goal: Int) = if (goal < 10_000) "%,d".format(goal) else "%,dK"
 
 @Composable
 internal fun Legend(rings: List<Ring>, modifier: Modifier) = Column(modifier, Arrangement.spacedBy(10.dp)) {
-    rings.forEach { ring ->
-        Column(Modifier.semantics(mergeDescendants = true) { }) {
-            Text(ring.name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = ring.color, maxLines = 1)
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(ring.value, style = MaterialTheme.typography.titleLarge, letterSpacing = DigitGap, maxLines = 1, modifier = Modifier.alignByBaseline())
-                Text(ring.goal, style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.alignByBaseline())
-            }
-        }
+    rings.forEach { LegendMark(it, Modifier) }
+}
+
+/** The same side by side, for a card as wide as an upright tablet. */
+@Composable
+internal fun LegendRow(rings: List<Ring>, modifier: Modifier) = Row(modifier, Arrangement.spacedBy(12.dp)) {
+    rings.forEach { LegendMark(it, Modifier.weight(1f)) }
+}
+
+@Composable
+private fun LegendMark(ring: Ring, modifier: Modifier) = Column(modifier.semantics(mergeDescendants = true) { }) {
+    Text(ring.name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = ring.color, maxLines = 1)
+    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(ring.value, style = MaterialTheme.typography.titleLarge, letterSpacing = DigitGap, maxLines = 1, modifier = Modifier.alignByBaseline())
+        Text(ring.goal, style = MaterialTheme.typography.bodyMedium, color = LocalIos.current.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.alignByBaseline())
     }
 }
 
