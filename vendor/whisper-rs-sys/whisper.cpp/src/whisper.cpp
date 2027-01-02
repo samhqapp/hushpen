@@ -7023,7 +7023,8 @@ static int whisper_full_with_state_impl(
         const auto & hp = ctx->model.hparams;
         const bool turbo = hp.n_audio_layer == 32 && hp.n_text_layer == 4;
         const bool base = hp.n_audio_layer == 6 && hp.n_text_layer == 6;
-        opening_features_ready = (turbo || base) &&
+        const bool small = hp.n_audio_layer == 12 && hp.n_text_layer == 12;
+        opening_features_ready = (turbo || base || small) &&
                 state->exp_n_audio_ctx == params.audio_ctx && ctx->params.use_gpu;
 #elif defined(__ANDROID__)
         // Detection encodes the same input at offset zero in this state.
